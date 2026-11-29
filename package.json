@@ -1,0 +1,35 @@
+{
+  "name": "independent-windows-browser",
+  "version": "0.8.1",
+  "private": true,
+  "type": "module",
+  "description": "Independent Windows MCP browser automation server (Camoufox / Firefox 158 default, Electron 44.9.1 WebHID/WebUSB fallback).",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build:native": "node scripts/build-native.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/shared/*.test.mjs tests/companion/*.test.mjs tests/scripts/*.test.mjs tests/setup/*.test.mjs",
+    "test:browser": "node tests/browser/run.mjs",
+    "test:native": "node --test tests/native/*.test.mjs",
+    "test:live": "node --test tests/live/*.test.mjs",
+    "test:package": "node --test tests/package/*.test.mjs",
+    "package": "node scripts/package.mjs",
+    "package:clean": "node scripts/clean-package.mjs",
+    "install:local": "node scripts/install-local.mjs",
+    "setup:camoufox": "node scripts/setup-camoufox.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1"
+  },
+  "devDependencies": {
+    "electron": "44.9.1",
+    "esbuild": "0.28.2"
+  },
+  "allowScripts": {
+    "electron@44.9.1": true,
+    "esbuild@0.28.2": true
+  }
+}

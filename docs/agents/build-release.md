@@ -1,0 +1,108 @@
+# Build and release
+
+Owns: pins, build and package pipeline, clean package build, versioning, release
+procedure, local install and licensing upkeep.
+Not here: notice texts (`THIRD_PARTY_NOTICES.md`, `third_party/mixdog/`), verification
+(`testing.md`), package contents (`architecture.md` Package layout).
+Update when: a pin, build or package step, version location, release or install step
+or notice section changes.
+
+## Pins
+
+| Item | Pin | Source of truth |
+| --- | --- | --- |
+| Platform | Windows x64 | guard in `scripts/build-native.mjs` |
+| Node.js | ≥ 22.19.0 | `package.json` `engines` |
+| Camoufox (default engine) | 158.0.1-beta.41 (Firefox 158, MPL-2.0) | `third_party/camoufox/provenance.json` |
+| Electron (Node runtime + fallback engine) | 44.9.1 | `package.json` `devDependencies`, `allowScripts` |
+| esbuild | 0.28.2 | `package.json` |
+| MCP SDK (bundled, patched) | 1.32.1 | `package.json`; `scripts/sdk-adapter.mjs` |
+| Mixdog fork point (not tracked) | 1.3.4 at `968ee08965e75c3fa1999ab8d18d20e45229fc89` | `third_party/mixdog/provenance.json` |
+| Native compiler | MinGW-w64 `g++` on PATH, not pinned, so rebuilds are not byte-identical | package `licenses/native/provenance.json` |
+
+Not needed: Visual Studio, ATL/MFC, depot_tools, a custom Electron build.
+
+## Pipeline
+
+| Step | Command | Produces |
+| --- | --- | --- |
+| deps | `npm ci` | `node_modules/` |
+| runtime | `node node_modules/electron/install.js` (when install scripts were skipped) | `node_modules/electron/dist/` |
+| bundle | `npm run build` | `build/app/{mcp,companion,companion-camoufox,setup}.cjs` + maps, `build/app/toolbar-preload.cjs`, `build/app/runner-preload.cjs`, `build/bundle-inputs.json` |
+| native | `npm run build:native -- "<licenses dir>"` | `build/bridge.exe`, `build/native-consent.exe`, `build/licenses/native/*` |
+| package | `npm run package` | a new `dist/win-browser-XXXXXX/win-browser/`; prints `{directory}` |
+| clean package | `npm run package:clean -- "<abs licenses dir>"` | native, bundle and package in a temp copy of the working tree (Clean package build); a new `dist/win-browser-XXXXXX/win-browser/`; prints `{directory}` |
+| release folder | `npm run package:clean -- "<abs licenses dir>" --release` | the same from the committed `HEAD`: `dist/releases/v<ver>/` (Release) |
+| verify | `$env:WB_PACKAGE_DIR="<directory>"; npm run test:package` | — |
+
+- The licenses dir must contain `gcc/COPYING3`, `gcc/COPYING.RUNTIME`, `mingw-w64/COPYING.MinGW-w64-runtime.txt` and `winpthreads/COPYING`. MinGW-w64 ships it next to `bin`: `"$(Split-Path (Split-Path (Get-Command g++).Source))\licenses"`.
+- `scripts/package.mjs` ships Mixdog's `LICENSE` and `NOTICE.md` and the fork record from `third_party/mixdog/` as `licenses/mixdog/`; `tests/package/layout.test.mjs` checks the notices against the blob ids in the record.
+- The SDK patch (`adaptSdkCancellation`) matches files under `<repo>/node_modules/@modelcontextprotocol/sdk` by real path. In a copied tree, copy `node_modules` (only `electron` may be a junction); otherwise the patch silently skips and package cancellation tests fail.
+- `scripts/package.mjs` copies an explicit list. A new shipped file needs `package.mjs` and `tests/package/layout.test.mjs`. npm license texts come from the real bundle graph (`build/bundle-inputs.json`); a bundled package without a LICENSE or NOTICE file fails packaging.
+
+## Clean package build
+
+Build in an isolated copy so the repo `build/` stays free of native helpers (live-test caveat in `testing.md`). `npm run package:clean -- "<abs licenses dir>"` (`scripts/clean-package.mjs`) does steps 1–4 and prints `{directory}`; run `test:package` from the repo with `WB_PACKAGE_DIR` set to it.
+
+1. Copy `src`, `scripts`, `native`, `third_party`, `browser-policy.json`, `README.md`, `THIRD_PARTY_NOTICES.md`, `package.json` and `LICENSE` (`SOURCES`) to a fresh temp dir (`%TEMP%\win-browser-build-*`).
+2. Copy `node_modules` there; only `electron` may be a junction.
+3. In that dir run `node scripts/build-native.mjs <licenses dir>`, `node scripts/build.mjs`, `node scripts/package.mjs`.
+4. Copy the printed `dist/win-browser-XXXXXX` allocation into the repo `dist/`. Remove the `electron` junction first, then the temp copy, so no recursive delete reaches the repository runtime.
+
+## Versioning
+
+Bump together: `package.json` `version`, `package-lock.json` (root and `packages[""]`), `VERSION` in `src/mcp/main.mjs` (the MCP handshake and `status` report it), and `AGENTS.md` Identity.
+
+## Release (explicit user request only)
+
+1. Bump the version (Versioning) and commit. All suites pass on that tree.
+2. `npm run package:clean -- "<abs licenses dir>" --release` refuses uncommitted tracked changes, a version that differs between `package.json` and `src/mcp/main.mjs`, and an existing `dist/releases/v<ver>`. It runs the clean package build on `git archive` of `HEAD` with `core.autocrlf=false`, after checking every exported file against its blob id in the commit, and writes `dist/releases/v<ver>/`:
+   - `win-browser/`: the package. This path has no random part and matches the ZIP content.
+   - `win-browser-v<ver>-windows-x64.zip`: `tar -a -c -f` (Windows `tar.exe`) of `win-browser`, the folder at the archive root with `/` separators; `<zip>.sha256` holds `<sha256>  <zip name>` (two spaces, LF).
+   - `win-browser-v<ver>-files.sha256`: one `<sha256>  win-browser/<path>` line per packaged file; `release.json`: version, source commit, ZIP name and digest.
+3. Run `test:package` on `dist/releases/v<ver>/win-browser`, and on the `win-browser` of the ZIP extracted to a fresh temp dir.
+4. On explicit request only: tag `v<ver>` on that commit, push, then create the GitHub release on `eerraa/win-browser` with the ZIP and its `.sha256`. Release notes: English summary (optional Korean section) covering interface, default policy, per-layer verification counts, limits, and unpinned compiler. Check that the uploaded asset digest equals the local sha256.
+5. MCP hosts receive the release through Local install: hosts registered at the stable path start it on their next connection, with no registration change.
+
+Published releases are the `v<ver>` git tags and their GitHub releases.
+
+## Local install
+
+One single-root home directory per machine holds the stable `current` junction, versioned immutable installs, and shared versioned engines (D29, D35). `npm run install:local -- "<abs install root>" [<release dir>] [<camoufox dir>] [--no-prune]` (`scripts/install-local.mjs`; default release dir `dist/releases/v<package.json version>`):
+
+| Path | Content |
+| --- | --- |
+| `<root>\win-browser` | real managed install home directory |
+| `<root>\win-browser\current` | directory junction to `versions\v<ver>\win-browser`; the stable path every host registers (`...\current\bin\bridge.exe`) |
+| `<root>\win-browser\versions\v<ver>\win-browser` | one SHA-256 verified immutable install per version (includes bundled Electron `runtime\`); never overwritten |
+| `<root>\win-browser\engines\camoufox\<pin>` | shared versioned Camoufox runtime (`158.0.1-beta.41`) provisioned once via `current\bin\bridge.exe --setup-camoufox` or hard-link adopted from legacy `win-browser-runtime\camoufox` |
+
+1. Verify the release folder's `win-browser/` against `win-browser-v<ver>-files.sha256`: exactly the listed files, each with its sha256.
+2. Stage `win-browser/` by NTFS hard-linking byte-identical files (e.g. the 368 MB Electron `runtime/`) from verified immutable sibling versions (including legacy `win-browser-versions\v*` during migration) on the same volume and copying changed/new files, verify every staged file again, then publish into `versions\v<ver>`. An existing `v<ver>` is reused only when it verifies; it may be running, so it is never replaced or modified in place.
+3. Adopt a verified Camoufox runtime (from explicit `<camoufox dir>` or legacy `<root>\win-browser-runtime\camoufox` when `version.json` matches pinned version + `sha256`) into `engines\camoufox\<pin>` via NTFS hard links, keeping the legacy directory intact for live v0.7.0 processes.
+4. Atomically swap `current` (or migrate a legacy `<root>\win-browser` junction to the real managed home with rollback on error). An unrelated real folder at `<root>\win-browser` is refused.
+5. Remove each idle `v<ver>` (managed and legacy) that no running process has its image in (`Win32_Process.ExecutablePath`) and whose name can be detached by rename; report the rest as `inUse` for a later install. Remove unused `engines\camoufox\*` when no remaining installed version pins them, and remove legacy `win-browser-runtime` only after zero legacy versions remain and no process runs from it.
+
+A running connection keeps its version: the launcher resolves the junction when it starts (`architecture.md` Processes). The next connection (new session, `/mcp` reconnect, host restart) starts the new version; `status.version` shows which one runs.
+
+Registrations at the stable path (user steps unless the user asks the agent; data dirs stay per host and per registration; pin both `WB_ENGINE=camoufox` on `win-browser` and `WB_ENGINE=electron` on `win-browser-hid` when WebHID/WebUSB hardware workflows are needed):
+
+| Host | Registration |
+| --- | --- |
+| Claude Code | `claude mcp add --scope user win-browser -e WB_ENGINE=camoufox -e WB_DATA_DIR=<abs dir> -- <root>\win-browser\current\bin\bridge.exe --mcp` (optional WebHID sibling: `win-browser-hid` with `WB_ENGINE=electron` and `<abs dir>-hid`); replace with `claude mcp remove --scope user <name>` first; check with `claude mcp get <name>` |
+| Codex | `codex mcp add win-browser --env WB_ENGINE=camoufox --env WB_DATA_DIR=<abs dir> -- <root>\win-browser\current\bin\bridge.exe --mcp` or `~/.codex/config.toml` `[mcp_servers.win-browser]` / `[mcp_servers.win-browser-hid]` |
+| Pi | `pi mcp add win-browser --env WB_ENGINE=camoufox --env WB_DATA_DIR=<abs dir> -- <root>\win-browser\current\bin\bridge.exe --mcp` or `~/.pi/agent/mcp.json` |
+| Antigravity | `~/.gemini/config/mcp_config.json` `mcpServers.win-browser` (`WB_ENGINE: "camoufox"`) and optional `mcpServers.win-browser-hid` (`WB_ENGINE: "electron"`, separate `WB_DATA_DIR`): `command: "<root>\\win-browser\\current\\bin\\bridge.exe"`, `args: ["--mcp"]` |
+| Generic MCP host | Configure a local stdio server with `command: "<root>\\win-browser\\current\\bin\\bridge.exe"`, `args: ["--mcp"]`, and `env.WB_DATA_DIR` (absolute path) |
+
+## Licensing
+
+| `THIRD_PARTY_NOTICES.md` section | Update when |
+| --- | --- |
+| Mixdog browser source (independent fork) | a derived file changes, moves or is added (`third_party/mixdog/provenance.json` `derived`) |
+| Electron | the Electron pin changes |
+| Bundled MCP dependencies | the SDK pin or `sdk-adapter.mjs` patch changes, or new bundled npm packages appear |
+| Native helpers | `native/` or `scripts/build-native.mjs` changes |
+
+- The package `LICENSE` is the repository `LICENSE` (Apache-2.0). `licenses/mixdog/` ships Mixdog's unmodified `LICENSE` and `NOTICE.md` and the fork record.
+- The bundle banner in `scripts/build.mjs` and each derived file's header cite the fork point; keep them equal to `third_party/mixdog/provenance.json`.

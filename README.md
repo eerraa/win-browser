@@ -1,0 +1,203 @@
+**English** | [한국어](README.ko.md)
+
+# win-browser
+
+**A Windows x64 MCP browser for AI agents, with compact text diffs, explicit human handoff, and WebHID/WebUSB hardware support.**
+
+[![Latest Release](https://img.shields.io/github/v/release/eerraa/win-browser?label=release)](https://github.com/eerraa/win-browser/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4.svg)](#quick-start)
+
+> Download the latest Windows x64 package from [**GitHub Releases**](https://github.com/eerraa/win-browser/releases/latest). No Node.js install, no build toolchain, and no host-app patching required.
+
+---
+
+## Why `win-browser`
+
+Most browser MCP servers either burn thousands of tokens per step on full DOM/accessibility dumps and screenshots, or run headless sessions that break real sign-ins and leave no safe way for a human to step in. `win-browser` is built around five principles:
+
+- **Compact text diffs, not pixels**: Every page view is rendered as a bounded text snapshot with persistent `e<n>` element references. Clicks and form inputs return only the **diff** (`+` / `~` / `-`), keeping multi-step workflows cheap; screenshots are strictly opt-in (`screenshot: true`).
+- **Explicit human-in-the-loop in the same window**: Windows open visibly in the background without stealing OS keyboard focus (with a taskbar highlight cue). When a login, 2FA, or CAPTCHA appears, click **Take control** (or let the agent call `handoff`) and interact directly in the exact same live page. An agent can never take control back or auto-resume a **Stop**.
+  - On **Camoufox (default)**, the Agent Control capsule mounts directly into Firefox's native `#nav-bar` (0 px height change, zero webpage DOM injection) and pauses on unexpected trusted page input.
+  - On **Electron (`win-browser-hid`)**, a native top toolbar and a transparent input shield cover the page during automation and lift cleanly on handoff.
+- **Right engine per job**:
+  - **Camoufox (patched Firefox 158, default)** for ordinary interactive websites, sign-in compatibility, named persistent profiles, native `alert`/`confirm`/`prompt`, and Juggler + read-only Firefox RDP DevTools.
+  - **Electron 44.9.1 (bundled, explicit opt-in via `WB_ENGINE=electron`)** for physical hardware workflows over **WebHID / WebUSB** (such as VIA/QMK keyboard configurators and USB/HID tools).
+- **Own profiles only — never touches your personal browser**: Profiles live strictly under your configured `WB_DATA_DIR`. `win-browser` never copies cookies, accounts, or profiles from Chrome, Edge, or Firefox, and protects named persistent Camoufox profiles (`default`, `work`, `personal`, or custom slugs) with atomic PID locks.
+- **Contained & fail-closed**: A native Windows launcher (`bin\bridge.exe`) runs every child inside a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object so no orphan browser processes survive when the MCP host exits. Companions start lazily on the first operational call and communicate over a per-connection named pipe authenticated with an in-memory 32-byte PSK.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Host["MCP Host<br/>(Claude Code, Codex, Pi, Antigravity, ...)"] -->|stdio MCP| Bridge["bin/bridge.exe --mcp<br/>(Windows Job Object + MCP Gateway)"]
+  Bridge <-->|"Named Pipe<br/>(32-byte in-memory PSK)"| Comp["Lazy Browser Companion<br/>(spawned on first action)"]
+  Comp -->|"default (WB_ENGINE=camoufox)"| CFX["Camoufox / Firefox 158<br/>Juggler Pipe + local RDP<br/>Native #nav-bar Control Bar"]
+  Comp -->|"explicit (WB_ENGINE=electron)"| EL["Electron 44.9.1 / Chromium<br/>CDP + Input Shield<br/>WebHID / WebUSB Hardware"]
+```
+
+- **Bundled Electron (`runtime\`)** doubles as the zero-prerequisite Node runtime (`ELECTRON_RUN_AS_NODE=1`) for the MCP gateway, the Camoufox companion, and `--setup-camoufox`, as well as the explicit WebHID/WebUSB browser engine.
+- **Shared Camoufox (`engines\camoufox\158.0.1-beta.41`)** is provisioned once outside the versioned package so updates stay ~152 MB instead of re-downloading ~1.32 GB on every release.
+
+---
+
+## Quick Start
+
+### 1. Download & verify the Windows x64 package
+
+Download `win-browser-v0.8.1-windows-x64.zip` and `win-browser-v0.8.1-windows-x64.zip.sha256` from [GitHub Releases](https://github.com/eerraa/win-browser/releases/latest), verify the digest, and extract to e.g. `C:\Tools\win-browser`:
+
+```powershell
+(Get-FileHash .\win-browser-v0.8.1-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+Get-Content .\win-browser-v0.8.1-windows-x64.zip.sha256
+```
+
+### 2. Provision the pinned Camoufox 158 runtime (one-time)
+
+Open PowerShell inside the extracted `win-browser` folder and run:
+
+```powershell
+& .\bin\bridge.exe --setup-camoufox
+```
+
+This downloads the pinned upstream Windows x64 Camoufox build (`v158.0.1-beta.41`, ~1.32 GB) from [`daijro/camoufox`](https://github.com/daijro/camoufox), verifies its exact byte size, SHA-256, and archive entries before extraction, and installs it under `%LOCALAPPDATA%\independent-windows-browser\engines\camoufox\158.0.1-beta.41` (or `<home>\engines\camoufox\158.0.1-beta.41` in a [managed single-root install](https://github.com/eerraa/win-browser/blob/main/docs/usage.md#upgrading-with-the-managed-single-root-layout)).
+
+> **Offline install**: Download `camoufox-158.0.1-beta.41-win.x86_64.zip` separately and run:
+> `& .\bin\bridge.exe --setup-camoufox --zip "C:\path\to\camoufox-158.0.1-beta.41-win.x86_64.zip"`
+
+### 3. Register in your MCP host
+
+Give each host its own absolute `WB_DATA_DIR`.
+
+<details open>
+<summary><strong>Claude Code / Codex / Pi (CLI)</strong></summary>
+
+```powershell
+$bridge = 'C:\Tools\win-browser\bin\bridge.exe'
+$data   = "$env:LOCALAPPDATA\independent-windows-browser"
+
+# Claude Code
+claude mcp add --scope user win-browser -e "WB_DATA_DIR=$data\claude-code" -- $bridge --mcp
+
+# Codex
+codex mcp add win-browser --env "WB_DATA_DIR=$data\codex" -- $bridge --mcp
+
+# Pi
+pi mcp add win-browser --env "WB_DATA_DIR=$data\pi" -- $bridge --mcp
+```
+
+</details>
+
+<details>
+<summary><strong>Antigravity & Generic MCP Hosts (JSON)</strong></summary>
+
+In **Antigravity**, open **MCP Servers → Manage MCP Servers → View raw config** (`~/.gemini/config/mcp_config.json`) and merge this entry (or use the same `command` / `args` / `env` in any stdio MCP host):
+
+```json
+{
+  "mcpServers": {
+    "win-browser": {
+      "command": "C:\\Tools\\win-browser\\bin\\bridge.exe",
+      "args": ["--mcp"],
+      "env": {
+        "WB_DATA_DIR": "C:\\Tools\\win-browser-data\\antigravity"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Optional: Add WebHID / WebUSB hardware registration (<code>win-browser-hid</code>)</strong></summary>
+
+Because Firefox does not implement WebHID/WebUSB, register a second pinned server with `WB_ENGINE=electron` and a separate `WB_DATA_DIR` when you need physical device workflows (such as VIA/QMK keyboard configurators):
+
+```powershell
+claude mcp add --scope user win-browser-hid `
+  -e WB_ENGINE=electron `
+  -e "WB_DATA_DIR=$env:LOCALAPPDATA\independent-windows-browser\claude-code-hid" `
+  -- "C:\Tools\win-browser\bin\bridge.exe" --mcp
+```
+
+Both registrations use lazy companion startup (`companionState: "not-started"`), so idle registrations consume zero browser processes.
+
+</details>
+
+### 4. Verify
+
+Reconnect or start a new session in your host, then ask your agent to call `browse` with `status` and open `https://example.com/`. A working setup returns `state: "connected"` with `engine: "camoufox"` and opens the page with a compact text result like:
+
+```text
+executed open tab=t1 snap=s1 session=ctx1 name="Default"
+url https://example.com/
+title "Example Domain"
+e1 heading "Example Domain"
+e2 link "More information..."
+```
+
+*(If Camoufox has not been provisioned yet, the MCP server still connects cleanly: `status` reports the exact `--setup-camoufox` command, and `open` fails with `CAMOUFOX_NOT_INSTALLED`.)*
+
+---
+
+## The `browse` Tool
+
+`win-browser` exposes a single static MCP tool named `browse` with 33 actions:
+
+| Category | Actions |
+| --- | --- |
+| Pages & tabs | `open`, `navigate`, `list_tabs`, `close_tab` |
+| Isolated sessions & persistent profiles | `list_profiles`, `create_session`, `list_sessions`, `close_session` |
+| Observation & reading | `observe`, `read`, `evaluate` |
+| Agent DevTools (compact JSON) | `console`, `network`, `inspect`, `performance` |
+| Input & forms | `click`, `fill`, `type`, `press`, `select`, `scroll` |
+| Uploads, downloads & dialogs | `upload`, `downloads`, `handle_dialog` |
+| Native requests & permissions | `requests`, `respond`, `permissions` |
+| Visibility, handoff & teardown | `hide`, `show`, `handoff`, `status`, `revoke` |
+| Sandboxed multi-step script | `run` |
+
+---
+
+## Safety Model & Configuration
+
+- **Default `standard` mode**: Password, OTP, card, and other sensitive inputs refuse non-empty agent `fill`/`type` (`SENSITIVE_INPUT_REFUSED`), and `evaluate`/`console(expression)` are blocked whenever secrets are present (`SENSITIVE_PRESENT`). Use `handoff` for sensitive sign-ins, CAPTCHA, and 2FA.
+- **Explicit `elevated` opt-in**: Only a human can opt in (via `WB_AUTOMATION_MODE=elevated`, `browser-policy.json`, or the 1-click **Elevate** button on the browser toolbar). Masking, `SENSITIVE_PRESENT`, manual CAPTCHA handoff, and 1-click one-way **Revert** stay enforced.
+- **Environment variables**:
+
+| Variable | Required | Values / Default | Purpose |
+| --- | --- | --- | --- |
+| `WB_DATA_DIR` | **Yes** | Absolute directory path | Per-host profiles, downloads, and `user-preferences.json` |
+| `WB_ENGINE` | No | `camoufox` (default) \| `electron` | Override engine configured in `browser-policy.json` |
+| `WB_AUTOMATION_MODE` | No | `standard` (default) \| `elevated` | Pin automation mode (overrides policy and saved toolbar preference) |
+| `WB_PERSISTENT_PROFILE` | No | `1` (default) \| `0` / `false` | Enable or disable persistent Camoufox profiles on disk |
+| `WB_CAMOUFOX_PATH` | No | Absolute path to `camoufox.exe` or dir | Explicit override for a custom Camoufox binary |
+
+- **Policy file (`browser-policy.json`)**: Loaded once at connection start from the package folder. Ships with `"mode": "delegated"` for `hid`, `usb`, `notifications`, and `geolocation`; change to `"manual"` or `"disabled"` before starting the server if desired.
+
+For full details on persistent profiles, human handoff & return recovery, DevTools redaction, the sandboxed `run` runner, managed single-root `current` junction upgrades, and `elevated` guardrails, see [**Usage & Operational Reference (`docs/usage.md`)**](https://github.com/eerraa/win-browser/blob/main/docs/usage.md).
+
+---
+
+## Limitations
+
+- Windows x64 only.
+- File System Access API pickers (`showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`) are not supported; standard DOM `<input type="file">` uploads are supported (local drive paths only — UNC `\\server\share` paths are rejected).
+- `window.prompt()` works natively in Camoufox, but is unsupported in Electron 44.9.1 (`alert` and `confirm` work in both).
+- Agent DevTools intentionally excludes pausing debuggers/breakpoints, request interception/modification, and cookie/storage extraction APIs.
+
+---
+
+## Building from Source & Contributing
+
+See [**`CONTRIBUTING.md`**](https://github.com/eerraa/win-browser/blob/main/CONTRIBUTING.md) for prerequisites (Node.js ≥ 22.19, MinGW-w64 `g++`), build/test commands, and [**`AGENTS.md`**](https://github.com/eerraa/win-browser/blob/main/AGENTS.md) for the full architecture and engineering documentation under `docs/agents/`.
+
+---
+
+## License & Third-Party Notices
+
+Licensed under the [**Apache License 2.0**](LICENSE).
+
+This project includes an independent fork of select browser helpers from Mixdog 1.3.4 (Apache-2.0), bundles Electron 44.9.1 (MIT / Chromium notices) as its Node runtime and WebHID/WebUSB fallback, and drives unmodified Camoufox 158 (MPL-2.0) out-of-process. See [**`THIRD_PARTY_NOTICES.md`**](THIRD_PARTY_NOTICES.md) and `licenses/` for full provenance and redistribution notices.
