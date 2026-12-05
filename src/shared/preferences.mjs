@@ -41,6 +41,7 @@ export function isProtectedInternalPath(resolvedFile, { dataRoot = null, connect
       || (path.dirname(file) === norm && base.startsWith('endpoint.json.'))) return true;
     if (isWithinDir(file, path.join(norm, 'profiles'))) return true;
     if (isWithinDir(file, path.join(norm, 'electron'))) return true;
+    if (isWithinDir(file, path.join(norm, 'analysis'))) return true;
     return false;
   };
 

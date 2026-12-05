@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { PassThrough } from 'node:stream';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { JugglerTransport, CamoufoxProcess, chunkCamouEnv, defaultCamouConfig, defaultCamouPrefs } from '../../src/browser/camoufox/juggler.mjs';
@@ -15,6 +16,7 @@ import { CAMOUFOX_BOOTSTRAP_URL, createCamoufoxRunnerSandboxFactory } from '../.
 import { deflateSync } from 'node:zlib';
 import { acquireProfileLock, releaseProfileLock } from '../../src/shared/profile-lock.mjs';
 import { loadUserPreferences } from '../../src/shared/preferences.mjs';
+import { connectionPaths } from '../../src/shared/paths.mjs';
 import { DevToolsRecorder, PrivacyWindows, responseBody } from '../../src/browser/devtools.mjs';
 
 function makeCaller(sessionId = 'caller-1') {
@@ -334,7 +336,10 @@ test('CamoufoxPresentation transitions fail closed and reflect elevated/return-f
 });
 
 test('CamoufoxHost with mock Juggler+RDP enforces standard vs elevated mode, one-way revert, prompt dialogs, and isolated sessions', async () => {
-  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'wb-cfx-host-unit-'));
+  const dataRoot = mkdtempSync(path.join(os.tmpdir(), 'wb-cfx-host-unit-'));
+  const channel = randomUUID();
+  const { directory: dataDir } = connectionPaths(dataRoot, channel);
+  mkdirSync(dataDir, { recursive: true });
   try {
     class MockProc extends EventEmitter {
       closed = false;
@@ -447,6 +452,8 @@ test('CamoufoxHost with mock Juggler+RDP enforces standard vs elevated mode, one
     const proc = new MockProc();
     const host = new CamoufoxHost({
       dataDir,
+      dataRoot,
+      channel,
       executablePath: 'C:\\fake\\camoufox.exe',
       headless: true,
       enableRdp: false,
@@ -466,6 +473,9 @@ test('CamoufoxHost with mock Juggler+RDP enforces standard vs elevated mode, one
     // Open page & verify elevated fill into password succeeds
     const opened = await host.execute({ action: 'open', url: 'https://app.test/login' }, caller);
     assert.equal(opened.disposition, 'executed');
+    const report = { action: 'report', op: 'export', tabId: opened.tabId };
+    await assert.rejects(host.analyze(report, makeCaller('other')), { code: 'FOREIGN_TAB', requestedInputDispatched: false });
+    assert.equal((await host.analyze(report, caller)).disposition, 'executed');
     assert.match(opened.text, /e1 textbox "Password"/);
     const fillElevated = await host.execute({ action: 'fill', tabId: opened.tabId, ref: 'e1', text: 'hunter2' }, caller);
     assert.equal(fillElevated.disposition, 'executed');
@@ -503,7 +513,7 @@ test('CamoufoxHost with mock Juggler+RDP enforces standard vs elevated mode, one
 
     await host.close();
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataRoot, { recursive: true, force: true });
   }
 });
 

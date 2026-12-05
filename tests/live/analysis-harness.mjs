@@ -1,0 +1,34 @@
+import { app, BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { BrowserHost } from '../../src/browser/host.mjs';
+import { FrameDriver } from '../../src/browser/frames.mjs';
+import { connectionPaths } from '../../src/shared/paths.mjs';
+import { frameOf, menu, pageContents, toolbarPreloadPath } from './presentation.mjs';
+import { runAnalysisScenarios } from './analysis-scenarios.mjs';
+
+const root = process.argv[2];
+const channel = randomUUID();
+const paths = connectionPaths(root, channel);
+app.setPath('userData', path.join(root, 'electron'));
+app.on('window-all-closed', () => {});
+const setMenu = BrowserWindow.prototype.setMenu;
+BrowserWindow.prototype.setMenu = function(value) {
+  this.__independentBrowserTestMenu = value;
+  return setMenu.call(this, value);
+};
+
+app.whenReady().then(async () => {
+  await mkdir(paths.directory, { recursive: true });
+  await runAnalysisScenarios({ engine: 'electron', root, directory: paths.analysis, driver: FrameDriver, bodyMethod: 'devtoolsCommand',
+    createHost: () => new BrowserHost({ dataRoot: root, dataDir: paths.directory, channel, toolbarPreloadPath,
+      consentHelperPath: path.resolve('build/not-invoked.exe'), onRevokeConnection() {} }),
+    control: (_host, _tabId, url, action) => menu(frameOf(pageContents(url)), action === 'resume' ? 'Resume automation' : 'Stop automation'),
+  });
+  console.log('ANALYSIS_CONTRACT_PASSED');
+  app.exit(0);
+}).catch(error => {
+  console.error(error);
+  app.exit(1);
+});

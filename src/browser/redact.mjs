@@ -132,6 +132,18 @@ const redactValue = value => typeof value === 'string' ? redactText(value)
       .map(([key, item]) => [key, SENSITIVE_FIELD.test(key) ? REDACTED : redactValue(item)]))
       : value;
 
+export function maskCompleteJson(text, maxBytes) {
+  if (typeof text !== 'string') return { omitted: 'unavailable' };
+  const size = Buffer.byteLength(text);
+  if (size > maxBytes) return { omitted: 'too-large' };
+  try {
+    const body = JSON.stringify(redactValue(JSON.parse(text)));
+    return Buffer.byteLength(body) <= maxBytes ? { body, size } : { omitted: 'too-large' };
+  } catch {
+    return { omitted: 'invalid-json' };
+  }
+}
+
 // Multipart: a sensitive part's value lines up to the next boundary.
 function redactMultipart(text) {
   const lines = text.split('\n');

@@ -6,7 +6,8 @@
 // they never carry observations or screenshots and never invalidate refs.
 // Nothing produced while the person controls the page is recorded or exposed.
 import { fail } from '../shared/contract.mjs';
-import { clip, redactBody, redactClip, redactHeaders, redactText, redactURL } from './redact.mjs';
+import { ANALYSIS_LIMITS } from '../shared/analysis-contract.mjs';
+import { clip, maskCompleteJson, redactBody, redactClip, redactHeaders, redactText, redactURL } from './redact.mjs';
 
 export const DEVTOOLS_LIMITS = Object.freeze({
   console: 500, network: 1000, rows: 30, maxRows: 100, chars: 8192, maxChars: 65536,
@@ -20,6 +21,7 @@ export const DEVTOOLS_LIMITS = Object.freeze({
   discardEvery: 200, evaluationMs: 2000, commandMs: 5000, enableMs: 2000, flushMs: 1000,
 });
 const L = DEVTOOLS_LIMITS;
+const A = ANALYSIS_LIMITS;
 // One object group per read: releasing it can never free an object that a
 // concurrent read (a console expression beside an inspect) still uses.
 let groupSequence = 0;
@@ -34,6 +36,58 @@ const FILTERS = {
   network: { status: null, type: null, method: null, is: ['failed', 'running', 'cached'] },
 };
 const TEXT_MIME = /^text\/|json|javascript|ecmascript|xml|html|css|svg|x-www-form-urlencoded|graphql|csv/i;
+const header = (headers, name) => Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1];
+const mime = value => /^[a-z0-9!#$&^_.+-]{1,63}\/[a-z0-9!#$&^_.+-]{1,63}$/.test(value) ? value : '';
+const safeMime = value => mime(String(value ?? '').split(';', 1)[0].trim().toLowerCase());
+const isJson = type => type === 'application/json' || /^application\/[^/]+\+json$/.test(type);
+const HTTP_TERMINAL = new Set(['done', 'fail', 'redirected']);
+
+function exportUrl(value, protocols) {
+  try {
+    const url = new URL(value);
+    if (!protocols.includes(url.protocol)) return null;
+    url.username = url.password = url.search = url.hash = '';
+    return redactText(url.href).slice(0, L.storedURL);
+  } catch { return null; }
+}
+
+function requestJson(text, headers, type, postDataEntries) {
+  if (!isJson(type) || typeof text !== 'string') return { omitted: 'unavailable' };
+  if (text.length > L.requestBody || Buffer.byteLength(text) > A.bodyBytes) return { omitted: 'too-large' };
+  // Request events may omit or truncate post data. A parseable prefix does
+  // not prove completeness, especially for top-level JSON primitives.
+  const length = String(header(headers, 'content-length') ?? '').trim();
+  const bytes = Buffer.from(text);
+  if (length) {
+    if (!/^\d+$/.test(length) || Number(length) !== bytes.length) return { omitted: 'unavailable' };
+  } else {
+    // Chromium also reports the original upload elements. Missing bytes
+    // (such as file-backed elements) cannot establish a complete JSON body.
+    if (!postDataEntries?.length) return { omitted: 'unavailable' };
+    let offset = 0;
+    for (const entry of postDataEntries) {
+      if (typeof entry.bytes !== 'string' || entry.bytes.length > A.bodyBytes * 2) return { omitted: 'unavailable' };
+      const part = Buffer.from(entry.bytes, 'base64');
+      if (part.toString('base64') !== entry.bytes || !part.equals(bytes.subarray(offset, offset + part.length))) {
+        return { omitted: 'unavailable' };
+      }
+      offset += part.length;
+    }
+    if (offset !== bytes.length) return { omitted: 'unavailable' };
+  }
+  const result = maskCompleteJson(text, A.bodyBytes);
+  return result.body?.length > L.requestBody ? { omitted: 'too-large' } : result;
+}
+
+function cdpTimings(timing) {
+  if (!timing) return undefined;
+  const duration = (start, end) => start >= 0 && end >= start ? end - start : undefined;
+  return {
+    dnsMs: duration(timing.dnsStart, timing.dnsEnd), tcpMs: duration(timing.connectStart, timing.connectEnd),
+    tlsMs: duration(timing.sslStart, timing.sslEnd), sendMs: duration(timing.sendStart, timing.sendEnd),
+    ttfbMs: duration(timing.sendEnd, timing.receiveHeadersStart ?? timing.receiveHeadersEnd),
+  };
+}
 const compact = object => Object.fromEntries(Object.entries(object)
   .filter(([, value]) => value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && !value.length)));
 const sessionKey = sessionId => sessionId ?? '';
@@ -170,6 +224,8 @@ export class DevToolsRecorder {
   #childFrames = new Set();
   #cutoffs = new Map();
   #buffers = new Map();
+  #attachmentIds = new Map();
+  #nextAttachment = 0;
   #seq = 0;
   #rev = 0;
   #nextId = 0;
@@ -177,6 +233,8 @@ export class DevToolsRecorder {
   #withheld = { console: 0, network: 0 };
   #windows;
   #sharedAllowed = true;
+  #sharedRevision = 0;
+  #droppedFrames = 0;
   #attached = false;
 
   constructor(mode, targetType, shared) {
@@ -194,6 +252,7 @@ export class DevToolsRecorder {
   // buffers come from the page budget (DEVTOOLS_LIMITS).
   attach(sessionId, type, replays = false) {
     const key = sessionKey(sessionId);
+    this.#attachmentIds.set(key, ++this.#nextAttachment);
     if (sessionId === undefined) { replays ||= this.#attached; this.#attached = true; }
     if (replays) this.#cutoffs.set(key, Date.now()); else this.#cutoffs.delete(key);
     this.css.delete(key);
@@ -209,6 +268,7 @@ export class DevToolsRecorder {
   }
   detach(sessionId) {
     const key = sessionKey(sessionId);
+    this.#attachmentIds.delete(key);
     this.#buffers.delete(key);
     this.#cutoffs.delete(key);
     this.css.delete(key);
@@ -243,7 +303,9 @@ export class DevToolsRecorder {
   }
   boundary() {
     const page = this.#windows.update();
+    const sharedWasAllowed = this.#sharedAllowed;
     this.#sharedAllowed = this.shared === this.#windows ? page : this.shared.update();
+    if (sharedWasAllowed !== this.#sharedAllowed) this.#sharedRevision++;
     if (!page || !this.#sharedAllowed) {
       for (const entry of this.#running) if (!page || entry.shared) this.#freeze(entry);
     }
@@ -312,6 +374,9 @@ export class DevToolsRecorder {
       resHeaders: redactHeaders(response.headers),
       c: response.fromDiskCache ? 'disk' : response.fromServiceWorker ? 'sw' : response.fromPrefetchCache ? 'prefetch' : entry.c,
       proto: response.protocol, ip: response.remoteIPAddress,
+      exportTimings: cdpTimings(response.timing),
+      exportHeadersEnd: response.timing?.receiveHeadersEnd >= 0 && response.timing?.requestTime >= 0
+        ? response.timing.requestTime + response.timing.receiveHeadersEnd / 1000 : undefined,
     });
   }
   #finish(entry, timestamp) {
@@ -357,6 +422,7 @@ export class DevToolsRecorder {
     } else if (method === 'Network.requestWillBeSent') {
       const key = params.requestId;
       const previous = this.#requests.get(key);
+      let redirect;
       // A redirect ends the previous hop; Chromium keeps one requestId per chain
       // and replaces its response data, so that hop's body is never served.
       if (params.redirectResponse && previous?.st === 'run') {
@@ -366,6 +432,7 @@ export class DevToolsRecorder {
           hop.st = 'redirected';
           this.#running.delete(hop);
           this.#finish(hop, params.timestamp);
+          redirect = hop;
         }
       } else if (previous?.st === 'run' && previous.session !== sessionId
         && previous.url === clip(redactURL(params.request.url), L.storedURL)) {
@@ -387,6 +454,7 @@ export class DevToolsRecorder {
         return;
       }
       const request = params.request;
+      const requestMime = safeMime(header(request.headers, 'content-type'));
       const entry = {
         id: `n${++this.#nextId}`, key, session: sessionId, requestId: params.requestId,
         url: clip(redactURL(request.url), L.storedURL), m: clip(request.method, 20), ty: params.type?.toLowerCase(),
@@ -395,7 +463,11 @@ export class DevToolsRecorder {
         body: request.postData === undefined ? undefined : redactBody(request.postData, L.requestBody),
         hasBody: request.hasPostData, init: initiator(params.initiator), in: this.#target(sessionId, params.frameId),
         shared: this.#isShared(sessionId) || undefined,
+        attachmentId: this.#attachmentIds.get(sessionKey(sessionId)),
+        requestMime, requestJson: requestJson(request.postData, request.headers, requestMime, request.postDataEntries),
+        exportRedirectFrom: redirect?.id,
       };
+      if (redirect) redirect.exportRedirectTo = entry.id;
       this.#pushNetwork(entry);
     } else if (method === 'Network.requestServedFromCache') {
       const entry = this.#live(sessionId, params.requestId);
@@ -411,6 +483,10 @@ export class DevToolsRecorder {
       if (!entry) return;
       entry.st = 'done';
       entry.sz = params.encodedDataLength;
+      entry.exportTransferSize = params.encodedDataLength;
+      if (entry.exportTimings && params.timestamp >= entry.exportHeadersEnd) {
+        entry.exportTimings.receiveMs = (params.timestamp - entry.exportHeadersEnd) * 1000;
+      }
       this.#running.delete(entry);
       this.#finish(entry, params.timestamp);
     } else if (method === 'Network.loadingFailed') {
@@ -580,7 +656,9 @@ export class DevToolsRecorder {
         redirectedFrom.rev = ++this.#rev;
       }
       const headers = Object.fromEntries((params.headers ?? []).map(h => [h.name, h.value]));
-      const rawPost = params.postData === undefined ? undefined : Buffer.from(params.postData, 'base64').toString('utf8');
+      const postBytes = params.postData === undefined ? undefined : Buffer.from(params.postData, 'base64');
+      const rawPost = postBytes?.toString('utf8');
+      const requestMime = safeMime(header(headers, 'content-type'));
       const entry = {
         id: `n${++this.#nextId}`, key, source: 'juggler', session: sessionId, requestId: key,
         url: clip(redactURL(params.url), L.storedURL),
@@ -592,6 +670,7 @@ export class DevToolsRecorder {
         hasBody: rawPost !== undefined,
         in: this.#target(sessionId, params.frameId),
         redirectFrom: redirectedFrom?.id,
+        requestMime, requestJson: requestJson(postBytes?.equals(Buffer.from(rawPost)) ? rawPost : undefined, headers, requestMime),
       };
       if (redirectedFrom) redirectedFrom.redirectTo = entry.id;
       this.#pushNetwork(entry);
@@ -625,6 +704,7 @@ export class DevToolsRecorder {
         timing: timing && Object.keys(timing).length ? timing : entry.timing,
         tls: tls && Object.keys(tls).length ? tls : entry.tls,
         jugglerStartUs: t?.startTime,
+        exportResponseStartUs: t?.responseStart,
       });
       entry.rev = ++this.#rev;
       return;
@@ -635,6 +715,10 @@ export class DevToolsRecorder {
       if (entry.st !== 'redirected') entry.st = entry.redirectTo ? 'redirected' : 'done';
       entry.sz = params.encodedBodySize ?? params.transferSize ?? entry.sz;
       entry.transferSize = params.transferSize;
+      entry.exportBodySize = params.encodedBodySize;
+      if (entry.timing && entry.exportResponseStartUs >= 0 && params.responseEndTime >= entry.exportResponseStartUs) {
+        entry.exportTimings = { ...entry.timing, receiveMs: (params.responseEndTime - entry.exportResponseStartUs) / 1000 };
+      }
       if (params.protocolVersion) entry.proto = params.protocolVersion;
       this.#running.delete(entry);
       if (typeof params.responseEndTime === 'number' && typeof entry.jugglerStartUs === 'number' && params.responseEndTime >= entry.jugglerStartUs) {
@@ -731,6 +815,7 @@ export class DevToolsRecorder {
       if (entry.ws.frames.length > L.wsFrames) {
         entry.ws.frames.shift();
         entry.ws.dropped++;
+        this.#droppedFrames++;
       }
       entry.sz = entry.ws.sentBytes + entry.ws.recvBytes;
       entry.rev = ++this.#rev;
@@ -816,7 +901,7 @@ export class DevToolsRecorder {
       if (u.mimeType !== undefined) entry.mt = String(u.mimeType).split(';')[0].trim();
       if (u.httpVersion) entry.proto = u.httpVersion;
       if (u.remoteAddress) entry.ip = u.remotePort ? `${u.remoteAddress}:${u.remotePort}` : u.remoteAddress;
-      if (u.contentSize !== undefined) entry.sz = u.contentSize;
+      if (u.contentSize !== undefined) entry.exportContentSize = entry.sz = u.contentSize;
       if (u.transferredSize !== undefined) entry.transferSize = u.transferredSize;
       if (u.totalTime !== undefined) entry.ms = Math.round(u.totalTime);
       if (u.blockedReason) { entry.st = 'fail'; entry.err = clip(String(u.blockedReason), 100); this.#running.delete(entry); }
@@ -887,11 +972,77 @@ export class DevToolsRecorder {
     }
     return entry;
   }
+
+  exportSnapshot({ bodies, webSocketFrames }) {
+    this.boundary();
+    const capturedAt = new Date().toISOString();
+    const http = [];
+    const sockets = [];
+    let incomplete = 0;
+    for (const entry of this.#network) {
+      if (entry.st === 'incomplete' || (entry.st === 'run' && !entry.ws)) { incomplete++; continue; }
+      if (this.#frozen.has(entry.key) || this.#windows.holds(entry.wall) || (entry.shared && this.shared.holds(entry.wall))) continue;
+      if (entry.ws) {
+        const url = webSocketFrames && exportUrl(entry.url, ['ws:', 'wss:']);
+        if (url) sockets.push({ entry, url });
+        continue;
+      }
+      const url = exportUrl(entry.url, ['http:', 'https:']);
+      if (url && HTTP_TERMINAL.has(entry.st)) http.push({ entry, url });
+    }
+    const entries = http.slice(-A.httpEntries).map(({ entry: e, url }) => ({
+      id: e.id, rev: e.rev, sharedRevision: this.#sharedRevision,
+      url, method: e.m, status: e.s, type: safeMime(e.mt || header(e.resHeaders, 'content-type')),
+      protocol: e.proto, wall: e.wall, elapsed: e.ms, timings: { ...(e.exportTimings ?? e.timing) },
+      bodySize: e.exportBodySize, transferSize: e.exportTransferSize ?? e.transferSize, contentSize: e.exportContentSize,
+      redirectFrom: e.exportRedirectFrom ?? e.redirectFrom, redirectTo: e.exportRedirectTo ?? e.redirectTo,
+      requestType: e.requestMime ?? safeMime(header(e.reqHeaders, 'content-type')),
+      hasRequestBody: Boolean(e.hasBody || e.body !== undefined || header(e.reqHeaders, 'content-length') > 0),
+      requestJson: bodies ? e.requestJson : undefined,
+    }));
+    const selected = sockets.slice(-A.webSocketConnections);
+    const frames = selected.flatMap(({ entry, url }, index) => entry.ws.frames.slice(-A.framesPerConnection)
+      .map(frame => ({ socketId: `ws${index + 1}`, url, direction: frame.dir, bytes: frame.sz,
+        ...(Number.isInteger(frame.op) ? { opcode: frame.op } : {}) })));
+    return { capturedAt, entries, frames, counts: {
+      httpEntries: entries.length, webSocketFrames: frames.length, dropped: this.#dropped.network + this.#droppedFrames,
+      withheld: this.#withheld.network, incomplete,
+      omitted: http.length - entries.length + sockets.length - selected.length
+        + selected.reduce((sum, { entry }) => sum + Math.max(0, entry.ws.frames.length - A.framesPerConnection), 0),
+    } };
+  }
+
+  exportBodyTarget(snapshot) {
+    this.boundary();
+    const entry = this.#ids.get(snapshot.id);
+    if (!entry || entry.rev !== snapshot.rev || !this.#windows.allowed()
+      || (entry.shared && (!this.#sharedAllowed || snapshot.sharedRevision !== this.#sharedRevision))) return null;
+    if (!entry.source && entry.attachmentId !== this.#attachmentIds.get(sessionKey(entry.session))) return null;
+    try { return this.bodyTarget(snapshot.id); }
+    catch { return null; }
+  }
 }
 
 const command = (driver, signal) => (method, params = {}, sessionId) => driver.devtoolsCommand(method, params, sessionId, signal);
 
-export async function responseBody(driver, entry, limit, signal) {
+export async function responseBody(driver, entry, limit, signal, { jsonOnly = false } = {}) {
+  const format = ({ bytes, text, mt = entry.mt, size, complete = true }) => {
+    if (jsonOnly) {
+      signal?.throwIfAborted();
+      const length = bytes?.length ?? (typeof text === 'string' ? Buffer.byteLength(text) : 0);
+      if (length > limit || size > limit) return { omitted: 'too-large' };
+      if (!complete) return { omitted: 'unavailable' };
+      if (bytes) {
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+        catch { return { omitted: 'invalid-json' }; }
+      }
+      return maskCompleteJson(text, limit);
+    }
+    if (bytes && (entry.source !== 'juggler' || bytes.length) && !TEXT_MIME.test(String(mt ?? '').slice(0, 200))) {
+      return compact({ id: entry.id, mt, size, binary: true });
+    }
+    return compact({ id: entry.id, mt, size, body: redactBody(bytes ? bytes.toString('utf8') : text, limit) });
+  };
   if (entry.source === 'juggler') {
     let reply;
     try { reply = await driver.jugglerResponseBody(entry.requestId, signal); }
@@ -901,18 +1052,14 @@ export async function responseBody(driver, entry, limit, signal) {
     }
     if (reply.evicted) fail('BODY_UNAVAILABLE', 'The response body was evicted from the browser buffer');
     const bytes = Buffer.from(reply.base64body ?? '', 'base64');
-    if (bytes.length && !TEXT_MIME.test(String(entry.mt ?? '').slice(0, 200))) {
-      return compact({ id: entry.id, mt: entry.mt, size: bytes.length, binary: true });
-    }
-    return compact({ id: entry.id, mt: entry.mt, size: bytes.length, body: redactBody(bytes.toString('utf8'), limit) });
+    return format({ bytes, size: bytes.length, complete: typeof reply.base64body === 'string' && !reply.truncated });
   }
   if (entry.source === 'rdp' && entry.rdpActor) {
     const reply = await driver.rdpResponseBody(entry.rdpActor, limit, signal);
     const bytes = reply.base64Encoded ? Buffer.from(reply.text ?? '', 'base64') : null;
     const size = reply.size ?? (bytes ? bytes.length : Buffer.byteLength(reply.text ?? ''));
     const mt = entry.mt ?? reply.mimeType;
-    if (bytes && !TEXT_MIME.test(String(mt ?? '').slice(0, 200))) return compact({ id: entry.id, mt, size, binary: true });
-    return compact({ id: entry.id, mt, size, body: redactBody(bytes ? bytes.toString('utf8') : reply.text, limit) });
+    return format({ bytes, text: reply.text, mt, size, complete: reply.complete === true });
   }
   let reply;
   try { reply = await driver.devtoolsCommand('Network.getResponseBody', { requestId: entry.requestId }, entry.session, signal); }
@@ -922,9 +1069,7 @@ export async function responseBody(driver, entry, limit, signal) {
   }
   const bytes = reply.base64Encoded ? Buffer.from(reply.body, 'base64') : null;
   const size = bytes ? bytes.length : Buffer.byteLength(reply.body);
-  if (bytes && !TEXT_MIME.test(String(entry.mt ?? '').slice(0, 200))) return compact({ id: entry.id, mt: entry.mt, size, binary: true });
-  // The same bounded redaction as request bodies (JSON, form, free text).
-  return compact({ id: entry.id, mt: entry.mt, size, body: redactBody(bytes ? bytes.toString('utf8') : reply.body, limit) });
+  return format({ bytes, text: reply.body, size, complete: !reply.truncated });
 }
 
 function mapJugglerCause(cause, internalCause) {

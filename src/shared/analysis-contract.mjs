@@ -1,5 +1,10 @@
 import { fail } from './contract.mjs';
 
+export const ANALYSIS_LIMITS = Object.freeze({
+  httpEntries: 100, webSocketConnections: 10, framesPerConnection: 10, bodyBytes: 16 * 1024,
+  bundleBytes: 4 * 1024 * 1024, exportsPerConnection: 20, timeoutMs: 30000,
+});
+
 const catalog = Object.freeze({
   help: 'List the analysis actions.',
   status: 'Report the engine, companion state and export capabilities.',

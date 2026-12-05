@@ -742,16 +742,21 @@ export class FirefoxRdpClient {
     const content = reply?.content;
     if (!content) fail('BODY_UNAVAILABLE', 'Response content unavailable');
     let text = content.text;
+    let complete = typeof text === 'string';
     if (text && typeof text === 'object' && text.type === 'longString' && text.actor) {
+      const length = text.length;
       const cap = Math.min(text.length ?? limit * 2, L.resourceBuffer);
       const full = await this.#transport.request(text.actor, 'substring', { start: 0, end: cap }, { signal }).catch(() => null);
       text = full?.substring ?? text.initial ?? '';
+      complete = typeof full?.substring === 'string' && full.substring.length === length;
     }
     return {
       text: typeof text === 'string' ? text : '',
       base64Encoded: content.encoding === 'base64',
       mimeType: content.mimeType,
       size: content.size,
+      complete: complete && !reply.contentDiscarded && !content.discarded && !content.truncated
+        && (!Number.isFinite(content.size) || content.size === Buffer.byteLength(text ?? '', content.encoding === 'base64' ? 'base64' : 'utf8')),
     };
   }
 

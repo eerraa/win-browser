@@ -8,6 +8,7 @@ import { BrowserPermissions } from './permissions.mjs';
 import { BrowserPolicy, ELECTRON_LIST_PROFILES, electronCapabilities } from '../shared/policy.mjs';
 import { BrowserRequests } from './requests.mjs';
 import { BrowserDialogs } from './dialogs.mjs';
+import { AnalysisExporter } from './analysis-export.mjs';
 import { confirmDisconnectDialog, installPageMenu } from './consent.mjs';
 import { PagePresentation, TOOLBAR_HEIGHT } from './presentation.mjs';
 import {
@@ -45,6 +46,7 @@ export class BrowserHost {
   #sessionSequence = 0;
   #queue = new FenceQueue();
   #closed = false;
+  #analysis;
   #revoking = false;
   #revokeFlight;
   #automationMode = 'standard';
@@ -61,7 +63,7 @@ export class BrowserHost {
   #snapshotSequence = 0;
   #firstTopLevelCued = false;
 
-  constructor({ dataDir, dataRoot = null, connectionId = null, consentHelperPath, toolbarPreloadPath, onRevokeConnection, policy = new BrowserPolicy(),
+  constructor({ dataDir, dataRoot = null, channel = null, connectionId = null, consentHelperPath, toolbarPreloadPath, onRevokeConnection, policy = new BrowserPolicy(),
     automationMode = policy.automationMode ?? 'standard',
     automationModeSource = policy.explicitAutomationMode ? 'policy' : 'default',
     automationModePinned = undefined,
@@ -77,6 +79,7 @@ export class BrowserHost {
     }
     this.dataDir = dataDir;
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
+    this.#analysis = new AnalysisExporter({ dataRoot: this.dataRoot, channel, engine: 'electron' });
     this.toolbarPreloadPath = toolbarPreloadPath;
     this.runnerPreloadPath = runnerPreloadPath;
     this.createRunnerSandbox = sandboxFactory;
@@ -236,6 +239,7 @@ export class BrowserHost {
   // Page events withdraw permissions, dialogs and DevTools as needed. Refs are
   // not voided here: each one is validated against its own node at use (C7).
   #invalidate(p, reason) {
+    this.#analysis.invalidate(p);
     p.modelFresh = null;
     if (reason === 'handoff-draining') this.#beginPrivate(p);
     if (reason === 'debugger-disconnected' && p.presentation?.mode !== 'automation') p.detachedWhilePrivate = true;
@@ -871,6 +875,7 @@ export class BrowserHost {
     p.driver = new FrameDriver(p, reason => this.#invalidate(p, reason));
     p.onNativePicker = (params, sessionId) => this.#nativeFilePicker(p, params, sessionId);
     p.onNativeDialog = record => {
+      this.#analysis.invalidate(p);
       this.#signal(p, { kind: 'dialog', type: record.type, message: record.message });
       // A dialog ends a running settle at once; the result reports it.
       p.settleInterrupt?.('dialog');
@@ -954,6 +959,10 @@ export class BrowserHost {
       tagNotDispatchedError(error, unchecked);
       throw error;
     }
+  }
+
+  analyze(args, caller, signal) {
+    return this.#analysis.export(args, caller, signal, tabId => this.#owned(tabId, caller, signal));
   }
   async #execute(args, caller, requestSignal) {
     this.#assertCaller(caller, requestSignal);
@@ -1830,6 +1839,7 @@ export class BrowserHost {
     if (this.#revokeFlight) return this.#revokeFlight;
     // Synchronous fail-closed admission stop BEFORE any callback/await.
     this.#revoking = true;
+    this.#analysis.close();
     for (const p of this.#pages.values()) this.#pause(p, 'permission-revocation');
     this.permissions.close();
     const disposition = {
@@ -1845,6 +1855,7 @@ export class BrowserHost {
   async close() {
     if (this.#closed) return;
     this.#closed = true;
+    const analysisClosed = this.#analysis.close();
     this.permissions.close();
     for (const p of this.#pages.values()) {
       this.#queue.abort(p.id, new BrowserHostError('CONNECTION_CLOSED', 'Browser connection closed'));
@@ -1852,5 +1863,6 @@ export class BrowserHost {
     }
     this.dialogs.close();
     await Promise.all([...this.#sessions.values()].filter(profile => profile.temporary).map(profile => this.#disposeSession(profile)));
+    await analysisClosed;
   }
 }

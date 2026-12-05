@@ -15,6 +15,7 @@ import { bounded, pause } from '../../shared/async.mjs';
 import { BrowserPolicy, camoufoxCapabilities } from '../../shared/policy.mjs';
 import { BrowserRequests } from '../requests.mjs';
 import { DEVTOOLS_LIMITS, DevToolsRecorder, PrivacyWindows, responseBody } from '../devtools.mjs';
+import { AnalysisExporter } from '../analysis-export.mjs';
 import { composeModel } from '../perception/model.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { quote } from '../perception/render.mjs';
@@ -59,6 +60,7 @@ export class CamoufoxHost {
   #sessionSequence = 0;
   #queue = new FenceQueue();
   #closed = false;
+  #analysis;
   #revoking = false;
   #revokeFlight;
   #automationMode = 'standard';
@@ -78,7 +80,7 @@ export class CamoufoxHost {
   #firstWindowCued = false;
 
   constructor({
-    dataDir, dataRoot = null, connectionId = null, profilesRoot = null, persistentProfileDir = null,
+    dataDir, dataRoot = null, channel = null, connectionId = null, profilesRoot = null, persistentProfileDir = null,
     persistentProfilesEnabled = undefined,
     executablePath, camoufoxVersion = '158.0.1-beta.41',
     onRevokeConnection, policy = new BrowserPolicy(),
@@ -98,6 +100,7 @@ export class CamoufoxHost {
     }
     this.dataDir = path.resolve(dataDir);
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
+    this.#analysis = new AnalysisExporter({ dataRoot: this.dataRoot, channel, engine: 'camoufox' });
     this.defaultProfileSlug = 'default';
     if (typeof profilesRoot === 'string' && path.isAbsolute(profilesRoot)) {
       this.profilesRoot = path.resolve(profilesRoot);
@@ -730,6 +733,7 @@ export class CamoufoxHost {
   }
 
   #invalidate(p, reason) {
+    this.#analysis.invalidate(p);
     p.modelFresh = null;
     if (reason === 'handoff-draining') this.#beginPrivate(p);
     this.#devtoolsMode(p);
@@ -1087,6 +1091,7 @@ export class CamoufoxHost {
     p.onDialogOpened = evt => {
       if (p.closed) return;
       p.dialog = { ...evt, attempted: false };
+      this.#analysis.invalidate(p);
       if (p.presentation.mode !== 'automation') return;
       const req = this.#nativeDialog(p, p.dialog);
       this.#signal(p, { kind: 'dialog', type: evt.type, message: evt.message, requestRef: req?.requestRef });
@@ -1564,6 +1569,7 @@ export class CamoufoxHost {
   async #revoke() {
     if (this.#revokeFlight) return this.#revokeFlight;
     this.#revoking = true;
+    this.#analysis.close();
     for (const p of this.#pages.values()) {
       if (!p.closed) this.#pause(p, 'permission-revocation');
     }
@@ -1587,6 +1593,10 @@ export class CamoufoxHost {
       tagNotDispatchedError(error, unchecked);
       throw error;
     }
+  }
+
+  analyze(args, caller, signal) {
+    return this.#analysis.export(args, caller, signal, tabId => this.#owned(tabId, caller, signal));
   }
 
   async #closeProfileSession(caller, profile) {
@@ -2371,6 +2381,7 @@ export class CamoufoxHost {
   async close() {
     if (this.#closed) return;
     this.#closed = true;
+    const analysisClosed = this.#analysis.close();
     this.nativeRequests.close();
     for (const coord of this.#slugCoords.values()) {
       coord.closing = true;
@@ -2388,6 +2399,7 @@ export class CamoufoxHost {
     await Promise.allSettled([
       ...this.#runtimes.values().map(runtime => this.#disposeRuntime(runtime)),
       this.#defaultReleaseFlight,
+      analysisClosed,
       Promise.resolve(this.createRunnerSandbox?.close?.()),
     ]);
     // Release any locks still held by dormant named persistent profiles.

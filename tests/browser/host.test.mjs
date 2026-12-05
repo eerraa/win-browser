@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { connectionPaths } from '../../src/shared/paths.mjs';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -137,11 +139,12 @@ function tabFor(contents) {
     toolbarState: () => frame.webContents.sent.findLast(([channel]) => channel === TOOLBAR_STATE)?.[1],
   };
 }
-async function setup({ policy = BrowserPolicy.manual(), automationMode, automationModeSource, dataRoot } = {}) {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'independent-browser-unit-'));
+async function setup({ policy = BrowserPolicy.manual(), automationMode, automationModeSource, dataRoot, channel } = {}) {
+  const dataDir = channel ? connectionPaths(dataRoot, channel).directory : await mkdtemp(path.join(os.tmpdir(), 'independent-browser-unit-'));
+  if (channel) await mkdir(dataDir, { recursive: true });
   const revoked = [];
   const host = new BrowserHost({
-    dataDir, dataRoot: dataRoot ?? null, consentHelperPath: path.join(dataDir, 'not-invoked.exe'), toolbarPreloadPath, policy,
+    dataDir, dataRoot: dataRoot ?? null, channel, consentHelperPath: path.join(dataDir, 'not-invoked.exe'), toolbarPreloadPath, policy,
     ...(automationMode !== undefined ? { automationMode } : {}),
     ...(automationModeSource !== undefined ? { automationModeSource } : {}),
     onRevokeConnection: disposition => { revoked.push(disposition); },
@@ -152,6 +155,22 @@ async function setup({ policy = BrowserPolicy.manual(), automationMode, automati
   const { webContents } = ownedViews.findLast(v => v.webContents.url === 'http://127.0.0.1:8000/');
   return { host, call, authority, tabId: result.tabId, tab: tabFor(webContents), revoked, dataDir };
 }
+
+test('Electron analysis uses the owned tab and refuses stale, foreign, temporary and revoked tabs', async t => {
+  const dataRoot = await mkdtemp(path.join(os.tmpdir(), 'independent-browser-unit-'));
+  const { host, tabId, authority, call } = await setup({ dataRoot, channel: randomUUID() });
+  t.after(() => host.close());
+  const report = { action: 'report', op: 'export', tabId };
+  await assert.rejects(host.analyze(report, caller('other')), { code: 'FOREIGN_TAB', requestedInputDispatched: false });
+  const temporary = await call({ action: 'create_session', name: 'Temporary' });
+  const other = await call({ action: 'open', sessionId: temporary.sessionId, url: 'http://127.0.0.1:8000/temp' });
+  await assert.rejects(host.analyze({ ...report, tabId: other.tabId }, authority), { code: 'ANALYSIS_TEMPORARY_SESSION' });
+  assert.equal((await host.analyze(report, authority)).disposition, 'executed');
+  await call({ action: 'close_tab', tabId });
+  await assert.rejects(host.analyze(report, authority), { code: 'CLOSED_TAB' });
+  await call({ action: 'revoke' });
+  await assert.rejects(host.analyze(report, authority), { code: 'CONNECTION_CLOSED' });
+});
 
 test('cancelling creation during startup closes the owned page and prevents late presentation', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'browser-startup-cancel-'));

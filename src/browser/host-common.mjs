@@ -115,7 +115,7 @@ export async function validateUploadFiles(files, multiple, { dataRoot, connectio
     try { resolved = await realpath(file); } catch { refuse(); }
     if (!local(resolved)) refuse();
     if (isProtectedInternalPath(resolved, { dataRoot, connectionDataDir })) {
-      fail('INVALID_UPLOAD_FILE', 'Uploading internal browser profile, preference, or connection control files is refused');
+      fail('INVALID_UPLOAD_FILE', 'Uploading internal browser profile, preference, connection control, or analysis files is refused');
     }
     try { info = await stat(resolved); } catch { refuse(); }
     if (!info.isFile()) refuse();
