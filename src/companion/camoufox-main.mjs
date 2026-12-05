@@ -34,6 +34,7 @@ const server = createCompanionServer({
     const resolvedMode = resolveAutomationMode({ envMode: envAutomationMode, policy, prefs });
     return new CamoufoxHost({
       dataDir: paths.directory,
+      channel,
       dataRoot,
       connectionId: validChannel(connectionId) ? connectionId : null,
       profilesRoot,

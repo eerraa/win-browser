@@ -37,6 +37,7 @@ const server = createCompanionServer({
     const resolvedMode = resolveAutomationMode({ envMode: envAutomationMode, policy, prefs });
     return new BrowserHost({
       dataDir: paths.directory,
+      channel,
       dataRoot,
       connectionId: validChannel(connectionId) ? connectionId : null,
       consentHelperPath: path.join(root, 'bin', 'native-consent.exe'),

@@ -11,6 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
+import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 
 const artifact = process.env.WB_PACKAGE_DIR;
 assert.ok(artifact && path.isAbsolute(artifact), 'Set WB_PACKAGE_DIR to the exact packaged win-browser folder');
@@ -60,7 +61,7 @@ function processes(name) {
 async function connectionEnvironment(t, { omitAuthority = false } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'browser-package-한글-'));
   const env = {};
-  for (const key of ['SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'USERPROFILE', 'COMSPEC']) {
+  for (const key of ['SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'USERPROFILE', 'COMSPEC', 'WB_CAMOUFOX_PATH']) {
     if (process.env[key]) env[key] = process.env[key];
   }
   // The child must use its bundled Node/Chromium/native runtime, not developer
@@ -90,6 +91,90 @@ async function plainClient(t, context) {
   const status = async () => dataOf(await call({ action: 'status' }));
   const channel = (await status()).channel;
   return { client, descriptor, channel, call, status };
+}
+
+for (const engine of ['camoufox', 'electron']) {
+  test(`packaged ${engine} analysis is opt-in, cold until browse, and publishes connection-scoped bundles`, { timeout: 60000 }, async t => {
+    const context = await connectionEnvironment(t);
+    if (engine === 'electron') context.env.WB_ENGINE = engine;
+    const report = { action: 'report', op: 'export', tabId: 't1', bodies: true };
+    const disabled = await plainClient(t, context);
+    assert.deepEqual((await disabled.client.listTools()).tools.map(tool => tool.name), ['browse']);
+    const analyze = (connection, args) => connection.client.callTool({ name: 'analyze', arguments: args });
+    const disabledCall = await analyze(disabled, { action: 'status' });
+    assert.equal(disabledCall.isError, true);
+    assert.match(textOf(disabledCall), /Unknown browser tool/);
+    await disabled.client.close();
+
+    context.env.WB_ANALYSIS = '1';
+    const enabled = await plainClient(t, context);
+    const descriptors = (await enabled.client.listTools()).tools;
+    assert.deepEqual(descriptors.map(tool => tool.name), ['browse', 'analyze']);
+    assert.equal(JSON.stringify(descriptors[0]), JSON.stringify(disabled.descriptor));
+    assert.ok(descriptors[1].description.length < 600);
+    assert.match(enabled.client.getInstructions(), /analyze help/);
+    const help = await analyze(enabled, { action: 'help' });
+    assert.deepEqual(textOf(help).split('\n').map(line => line.split(' ')[0]), ['help', 'status', 'report']);
+    const meta = dataOf(await analyze(enabled, { action: 'status' }));
+    assert.deepEqual(meta, { engine, companionState: 'not-started', capabilities: { http: 'supported', jsonBodies: 'best-effort',
+      webSocketFrames: engine === 'camoufox' ? 'supported' : 'unsupported' } });
+    const refused = async (connection, args, code) => {
+      const result = await analyze(connection, args);
+      assert.equal(result.isError, true, textOf(result));
+      const data = dataOf(result);
+      assert.equal(data.disposition, 'not-executed');
+      assert.equal(data.code, code);
+    };
+    await refused(enabled, { action: 'status', _lease: 'forged' }, 'INVALID_ARGUMENT');
+    await refused(enabled, { action: 'help', tabId: 't1' }, 'INVALID_ARGUMENT');
+    await refused(enabled, report, 'CLOSED_TAB');
+    assert.equal((await enabled.status()).companionState, 'not-started');
+    await assert.rejects(stat(path.join(context.directory, 'connections')), { code: 'ENOENT' });
+
+    const site = await analysisFixture();
+    t.after(() => site.close());
+    const open = await enabled.call({ action: 'open', url: `${site.url}/` });
+    assert.equal(open.isError, false, textOf(open));
+    const tabId = tabOf(open);
+    await waitForAnalysis(async () => (await enabled.call({ action: 'observe', tabId, mode: 'full' })).content[0].text.includes('Echo received'), 'echo frame');
+    await waitForAnalysis(async () => (dataOf(await enabled.call({ action: 'network', tabId })).rows ?? [])
+      .some(row => row.u?.includes('/json?') && row.s === 200 && !row.st), 'completed JSON request');
+    assert.equal(dataOf(await analyze(enabled, { action: 'status' })).companionState, 'running');
+    const exported = await analyze(enabled, { ...report, tabId, _channel: 'stale' });
+    assert.equal(Boolean(exported.isError), false, textOf(exported));
+    const result = dataOf(exported);
+    const bundle = await readBundle(context.directory, result, engine);
+    assert.equal(bundle.manifest.tabId, tabId);
+    assert.equal(JSON.parse(bundle.entries.find(row => new URL(row.request.url).pathname === '/json').response.content.text).normal, 'ordinary value');
+    if (engine === 'camoufox') assert.ok(bundle.frames.length >= 2);
+
+    const filepath = path.join(bundle.dir, 'har.json');
+    const upload = { action: 'upload', tabId, target: { selector: 'input[type=file]' }, files: [filepath] };
+    assert.match(textOf(await enabled.call(upload)), /INVALID_UPLOAD_FILE/);
+    const choose = await enabled.call({ action: 'click', tabId, target: { name: 'Choose attachment', exact: true } });
+    assert.equal(choose.isError, false, textOf(choose));
+    const { requestRef } = await waitForAnalysis(async () => dataOf(await enabled.call({ action: 'requests', tabId }))
+      .pending.find(item => item.kind === 'file-picker'), 'file picker request');
+    const response = await enabled.call({ action: 'respond', tabId, requestRef, response: { files: [filepath] } });
+    assert.equal(dataOf(response).code, 'INVALID_UPLOAD_FILE');
+
+    const other = await plainClient(t, context);
+    assert.notEqual(other.channel, enabled.channel);
+    await refused(other, { ...report, tabId, _channel: enabled.channel }, 'CLOSED_TAB');
+    await refused(other, { ...report, tabId, directory: result.directory }, 'INVALID_ARGUMENT');
+    const openOther = await other.call({ action: 'open', url: `${site.url}/independent` });
+    assert.equal(openOther.isError, false, textOf(openOther));
+    const otherId = tabOf(openOther);
+    assert.match(textOf(await other.call({ ...upload, tabId: otherId })), /INVALID_UPLOAD_FILE/);
+    const otherResult = dataOf(await analyze(other, { ...report, tabId: otherId, _channel: enabled.channel }));
+    assert.ok(otherResult.directory.startsWith(`connections/${other.channel}/analysis/`));
+    assert.ok(result.directory.startsWith(`connections/${enabled.channel}/analysis/`));
+    await readBundle(context.directory, otherResult, engine);
+    await enabled.client.close();
+    await other.client.close();
+    await readBundle(context.directory, result, engine);
+    await readBundle(context.directory, otherResult, engine);
+  });
 }
 async function fixture(t) {
   const state = { count: 0, started: 0, shadowPhase: '', shadowApplies: 0, userAgents: [], nativeResults: [] };
@@ -724,6 +809,8 @@ test('a server without a valid authority and data root refuses to start and brid
     [{ ...base, WB_AUTHORITY: 'hooks', WB_DATA_DIR: data }, /WB_AUTHORITY must be connection/],
     [{ ...base, WB_DATA_DIR: data, WB_AUTOMATION_MODE: 'admin' }, /WB_AUTOMATION_MODE must be standard or elevated/],
     [{ ...base, WB_DATA_DIR: data, WB_ENGINE: 'chromium' }, /WB_ENGINE must be camoufox or electron/],
+    [{ ...base, WB_DATA_DIR: data, WB_ENGINE: 'camoufox', WB_ANALYSIS: 'true' }, /WB_ANALYSIS must be 0 or 1/],
+    [{ ...base, WB_DATA_DIR: data, WB_ENGINE: 'electron', WB_ANALYSIS: 'true' }, /WB_ANALYSIS must be 0 or 1/],
   ]) {
     const child = spawn(executable, ['--mcp'], { env, cwd: os.tmpdir(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';

@@ -4,8 +4,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createGateway } from './gateway.mjs';
 import { fail, validateArgs } from '../shared/contract.mjs';
-import { authorityMode, automationMode, engineMode, pluginData } from '../shared/paths.mjs';
-import { browserTool, connectionInstructions, errorResult, toolResult } from './tool.mjs';
+import { analysisEnabled, authorityMode, automationMode, engineMode, pluginData } from '../shared/paths.mjs';
+import { analysisResult, analysisTool, browserTool, connectionInstructions, errorResult, toolResult } from './tool.mjs';
 
 // The package version: the MCP handshake and `status` report it, so a host that
 // still runs an earlier install is visible to the agent and the person.
@@ -17,17 +17,20 @@ async function main() {
   authorityMode();
   automationMode();
   engineMode();
-  const gateway = await createGateway(root, pluginData());
+  const analysis = analysisEnabled();
+  const gateway = await createGateway(root, pluginData(), { analysis });
   const server = new Server({ name: 'win-browser', version: VERSION }, {
     capabilities: { tools: {} },
-    instructions: connectionInstructions(gateway.engine),
+    instructions: connectionInstructions(gateway.engine, analysis),
   });
   const descriptor = browserTool({ engine: gateway.engine });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [descriptor] }));
+  const tools = analysis ? [descriptor, analysisTool()] : [descriptor];
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    const { name, arguments: args } = request.params;
     try {
-      if (request.params.name !== 'browse') throw new Error('Unknown browser tool');
-      const args = request.params.arguments;
+      if (name === 'analyze' && analysis) return analysisResult(await gateway.analyze(args, extra.signal));
+      if (name !== 'browse') throw new Error('Unknown browser tool');
       if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Browse arguments must be an object');
       // Enforce explicit _lease refusal BEFORE any metadata shortcut (including `status`).
       if (Object.hasOwn(args, '_lease')) {
@@ -43,8 +46,7 @@ async function main() {
       const result = await gateway.execute(args, extra.signal);
       return toolResult(result, args.action);
     } catch (error) {
-      const args = request.params.arguments;
-      return errorResult(error, args && typeof args === 'object' ? args : {});
+      return errorResult(error, name === 'browse' && args && typeof args === 'object' ? args : {});
     }
   });
   server.onclose = () => { gateway.close().catch(error => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }); };

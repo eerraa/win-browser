@@ -50,7 +50,7 @@ export function analysisTool() {
   };
 }
 
-export const analysisResult = result => ({ content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }] });
+export const analysisResult = result => ({ isError: false, content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }] });
 
 const TOOL_DESCRIPTIONS = {
   camoufox: 'Primary independent browser (Camoufox / Firefox 158) for ordinary interactive websites, sign-in flows, named persistent profiles, forms, tabs, HTML uploads, downloads, native alert/confirm/prompt dialogs, and DevTools debugging. Do NOT use this server for WebHID/WebUSB hardware configurators (e.g. VIA/QMK WebHID keyboard configurators) — use the Electron hardware browser registration (win-browser-hid) instead. File System Access pickers and general OS file operations are unsupported. Results are text: a status line, signals, page header, and on-screen snapshot with e<n> refs; actions return diffs. Refs stay valid while unchanged. observe supports find, scope, mode full|text, screenshot. run executes a short Playwright-like script in a hardened sandbox. DevTools reads (console, network, inspect, performance) return compact JSON rows. Inspect status (engine, automationMode: standard|elevated, capabilities) and browser-generated requests, then respond with offered refs. Not for plain URL text retrieval. Standard mode requires handoff for sensitive inputs; elevated mode allows sensitive fill/type/click/observe with masking while CAPTCHA/OS identity and Stop/Revert stay human boundaries; never bypass refusal, resume a stopped page, switch registrations to escape Stop/denial, or repeat an executed/uncertain input.',

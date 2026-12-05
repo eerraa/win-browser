@@ -6,6 +6,7 @@ import net from 'node:net';
 import { RpcPeer } from '../shared/rpc.mjs';
 import { bounded } from '../shared/async.mjs';
 import { fail, validateArgs } from '../shared/contract.mjs';
+import { analysisCapabilities, analysisHelp, validateAnalysisArgs } from '../shared/analysis-contract.mjs';
 import { automationMode, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
 import { BrowserPolicy, ELECTRON_LIST_PROFILES, camoufoxCapabilities, electronCapabilities } from '../shared/policy.mjs';
 import { inspectProfiles } from '../shared/profile-lock.mjs';
@@ -44,7 +45,7 @@ function awaitWithSignal(promise, signal) {
   });
 }
 
-export async function createGateway(root, data) {
+export async function createGateway(root, data, { analysis = false } = {}) {
   const policy = await BrowserPolicy.load(root);
   const engine = engineMode() ?? policy.engine;
   // Defer spawning the companion (both Camoufox and Electron) until the first
@@ -85,7 +86,7 @@ export async function createGateway(root, data) {
     let startup = '', errors = '';
     const proc = spawn(path.join(root, 'bin', 'bridge.exe'), [flag], {
       cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1' },
+      env: { ...process.env, WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_ANALYSIS: analysis ? '1' : '0' },
     });
     child = proc;
     const procExit = new Promise(resolve => {
@@ -175,6 +176,26 @@ export async function createGateway(root, data) {
   return {
     channel,
     engine,
+    async analyze(unchecked, signal) {
+      if (!analysis) fail('INVALID_ARGUMENT', 'Unknown browser tool', { requestedInputDispatched: false });
+      if (unchecked && Object.hasOwn(unchecked, '_lease')) {
+        fail('INVALID_ARGUMENT', 'This server does not accept _lease; send the call without _lease',
+          { requestedInputDispatched: false });
+      }
+      const { _channel, ...body } = unchecked ?? {};
+      const args = validateAnalysisArgs(unchecked && typeof unchecked === 'object' && !Array.isArray(unchecked) ? body : unchecked);
+      if (signal?.aborted) throw abortError(signal);
+      if (args.action === 'status') {
+        return { engine, companionState: ended() ? 'ended' : started ? 'running' : startFlight ? 'starting' : 'not-started',
+          capabilities: analysisCapabilities(engine) };
+      }
+      if (ended()) throw connectionClosedError();
+      if (args.action === 'help') return analysisHelp();
+      if (!started) fail('CLOSED_TAB', 'Unknown or closed tab', { requestedInputDispatched: false });
+      const current = await livePeer();
+      if (signal?.aborted) throw abortError(signal);
+      return current.request('call', { tool: 'analyze', args: { ...args, _channel: channel } }, { signal, timeoutMs: 35000 });
+    },
     async status() {
       if (terminated || terminationReason || startFailed) {
         return {

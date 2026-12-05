@@ -5,6 +5,7 @@ import net from 'node:net';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { BrowserPolicy } from '../shared/policy.mjs';
 import { loadUserPreferences } from '../shared/preferences.mjs';
+import { analysisEnabled } from '../shared/paths.mjs';
 import { RpcPeer } from '../shared/rpc.mjs';
 
 // Under MCP stdio connection authority the gateway connection is the sole caller.
@@ -23,6 +24,7 @@ export function normalizePrefsSnapshot(snapshot) {
 
 export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazyInit = false, buildHost, onExit }) {
   if (!key || !/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error('Companion launch credential is missing');
+  const analysis = analysisEnabled();
 
   const connectionController = new AbortController();
   const peers = new Set();
@@ -108,6 +110,8 @@ export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazy
               connectionController.signal.throwIfAborted();
             },
           };
+          if (params.tool === 'analyze' && analysis) return host.analyze(body, caller, signal);
+          if (params.tool !== undefined && params.tool !== 'browse') throw new Error('Unknown browser tool');
           return host.execute(body, caller, signal);
         }
         throw new Error('Unsupported local operation for this connection role');
