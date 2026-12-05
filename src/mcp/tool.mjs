@@ -1,4 +1,5 @@
 import { actions, keys } from '../shared/contract.mjs';
+import { analysisSchema } from '../shared/analysis-contract.mjs';
 
 // These results stay compact JSON; every other action returns text (D13).
 export const JSON_ACTIONS = new Set(['status', 'list_tabs', 'create_session', 'list_sessions', 'close_session', 'list_profiles', 'requests', 'respond', 'permissions', 'downloads', 'revoke',
@@ -33,11 +34,23 @@ Results: first line is status. not-executed with dispatched=false means nothing 
 
 Sign-in, passwords, CAPTCHA, 2FA: check status.automationMode. In standard mode, call handoff on that tab for passwords, OTP, CAPTCHA, or 2FA (non-empty sensitive fill/type fails SENSITIVE_INPUT_REFUSED; empty fill "" clears). In explicit elevated mode (WB_AUTOMATION_MODE=elevated, browser-policy.json, or user-saved toolbar Elevate preference), fill/type/click/observe continue on sensitive fields with masking while evaluate/console expressions stay blocked beside secrets; still call handoff for CAPTCHA and respect Revert/Stop/Take control immediately. On handoff the window flashes without taking focus; tell the person which window needs them and wait until they return control (Return to agent / Return all / Retry return on returnFailure). Stop, denial, cancellation, and handoff are never bypassed; revoke (or confirmed toolbar Disconnect / 연결 종료) closes every window and ends this connection (state:"connection-ended", requiring explicit reconnect), so use revoke only when asked. Report completion only from observed effects.`;
 
-export function connectionInstructions(engine = 'camoufox') {
-  return engine === 'electron' ? ELECTRON_INSTRUCTIONS : CAMOUFOX_INSTRUCTIONS;
+export function connectionInstructions(engine = 'camoufox', analysis = false) {
+  const instructions = engine === 'electron' ? ELECTRON_INSTRUCTIONS : CAMOUFOX_INSTRUCTIONS;
+  return analysis ? instructions.replace('DevTools withheld counts are cumulative privacy exclusions.',
+    'DevTools withheld counts are cumulative. See analyze help for exports.') : instructions;
 }
 
 export const CONNECTION_INSTRUCTIONS = CAMOUFOX_INSTRUCTIONS;
+
+export function analysisTool() {
+  return {
+    name: 'analyze',
+    description: 'Opt-in read-only DevTools analysis. Call help for the action catalog. Export a bounded recorder snapshot from one owned tab to a local HAR bundle, with optional masked JSON bodies. Check status for engine capabilities.',
+    inputSchema: analysisSchema,
+  };
+}
+
+export const analysisResult = result => ({ content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }] });
 
 const TOOL_DESCRIPTIONS = {
   camoufox: 'Primary independent browser (Camoufox / Firefox 158) for ordinary interactive websites, sign-in flows, named persistent profiles, forms, tabs, HTML uploads, downloads, native alert/confirm/prompt dialogs, and DevTools debugging. Do NOT use this server for WebHID/WebUSB hardware configurators (e.g. VIA/QMK WebHID keyboard configurators) — use the Electron hardware browser registration (win-browser-hid) instead. File System Access pickers and general OS file operations are unsupported. Results are text: a status line, signals, page header, and on-screen snapshot with e<n> refs; actions return diffs. Refs stay valid while unchanged. observe supports find, scope, mode full|text, screenshot. run executes a short Playwright-like script in a hardened sandbox. DevTools reads (console, network, inspect, performance) return compact JSON rows. Inspect status (engine, automationMode: standard|elevated, capabilities) and browser-generated requests, then respond with offered refs. Not for plain URL text retrieval. Standard mode requires handoff for sensitive inputs; elevated mode allows sensitive fill/type/click/observe with masking while CAPTCHA/OS identity and Stop/Revert stay human boundaries; never bypass refusal, resume a stopped page, switch registrations to escape Stop/denial, or repeat an executed/uncertain input.',

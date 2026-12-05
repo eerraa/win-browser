@@ -1,6 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { analysisHelp, validateAnalysisArgs } from '../../src/shared/analysis-contract.mjs';
+import { analysisTool } from '../../src/mcp/tool.mjs';
 import { validateArgs, pageURL, addressURL, matchesTarget } from '../../src/shared/contract.mjs';
+
+test('analysis discovery and arguments preserve both baseline browse descriptors', async () => {
+  const { browserTool, connectionInstructions } = await import('../../src/mcp/tool.mjs');
+  const baseline = {
+    camoufox: 'ff6ca0f390332fcb1a41b036f850af06628ce8098edf98e1867d41722e953736',
+    electron: 'aff605fafe5f03a0ab9405bf3807bca80c5b0d2368aafe29ac0513176bb461c9',
+  };
+  for (const [engine, digest] of Object.entries(baseline)) {
+    for (const enabled of [false, true]) {
+      assert.equal(createHash('sha256').update(JSON.stringify(browserTool({ engine }))).digest('hex'), digest);
+      const instructions = connectionInstructions(engine, enabled);
+      assert.ok(instructions.length <= 4096, `${engine}: ${instructions.length}`);
+      assert.equal(instructions.includes('analyze help'), enabled);
+    }
+  }
+  const descriptor = analysisTool();
+  assert.equal(descriptor.name, 'analyze');
+  assert.ok(descriptor.description.length < 600 && descriptor.description.includes('help'));
+  assert.deepEqual(descriptor.inputSchema.properties.action.enum, ['help', 'status', 'report']);
+  assert.deepEqual(analysisHelp().split('\n').map(line => line.split(' ')[0]), ['help', 'status', 'report']);
+  const report = { action: 'report', op: 'export', tabId: 't1' };
+  assert.deepEqual(validateAnalysisArgs(report), { ...report, bodies: false });
+  assert.deepEqual(validateAnalysisArgs({ ...report, bodies: true }), { ...report, bodies: true });
+  for (const args of [null, [], { action: 'help', tabId: 't1' }, { action: 'status', bodies: false },
+    { action: 'report', tabId: 't1' }, { ...report, op: 'read' }, { ...report, bodies: 1 },
+    { ...report, path: 'C:/output' }, { ...report, _lease: '' }]) {
+    assert.throws(() => validateAnalysisArgs(args), { code: 'INVALID_ARGUMENT' });
+  }
+});
 
 test('strict action shapes exclude model authority and tool approval/resume aliases', () => {
   for (const action of ['approve', 'resume', 'stop', 'new_tab', '__proto__']) {

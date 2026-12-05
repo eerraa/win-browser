@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import {
   DEFAULT_CAMOUFOX_PROVENANCE,
+  analysisEnabled,
   authorityMode,
   automationMode,
   camoufoxExecutable,
@@ -19,6 +20,12 @@ import {
 const legacy = path.resolve('C:\\legacy-data');
 const own = path.resolve('C:\\wb-data');
 const PIN_SHA = DEFAULT_CAMOUFOX_PROVENANCE.asset.sha256;
+
+test('analysis is opt-in only through the registration environment', () => {
+  for (const env of [{}, { WB_ANALYSIS: '' }, { WB_ANALYSIS: '0' }]) assert.equal(analysisEnabled(env), false);
+  assert.equal(analysisEnabled({ WB_ANALYSIS: '1' }), true);
+  for (const value of ['true', ' 1', '2', 'off']) assert.throws(() => analysisEnabled({ WB_ANALYSIS: value }), /WB_ANALYSIS/);
+});
 
 test('connection authority is the sole mode; WB_AUTHORITY is optional and hook/unknown values fail closed', () => {
   assert.equal(authorityMode({}), 'connection');

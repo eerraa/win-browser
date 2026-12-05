@@ -67,6 +67,13 @@ export function persistentProfilesEnabled(env = process.env) {
   return pref !== '0' && pref !== 'false';
 }
 
+export function analysisEnabled(env = process.env) {
+  const value = env.WB_ANALYSIS;
+  if (value === undefined || value === '' || value === '0') return false;
+  if (value === '1') return true;
+  throw new Error('WB_ANALYSIS must be 0 or 1');
+}
+
 export function camoufoxPinId(provenance = DEFAULT_CAMOUFOX_PROVENANCE) {
   const ver = provenance?.version ?? DEFAULT_CAMOUFOX_PROVENANCE.version;
   const build = provenance?.build ?? provenance?.release ?? DEFAULT_CAMOUFOX_PROVENANCE.build;
@@ -373,6 +380,7 @@ export function connectionPaths(data, channel) {
   const digest = createHash('sha256').update(`${data}\0${channel}`).digest('hex').slice(0, 32);
   return {
     directory,
+    analysis: path.join(directory, 'analysis'),
     pipe: `\\\\.\\pipe\\independent-browser-${digest}`,
   };
 }
