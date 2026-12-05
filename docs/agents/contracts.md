@@ -153,7 +153,7 @@ outside this contract.
 | --- | --- |
 | `{action:"help"}` | Complete action catalog, one line of semantics each |
 | `{action:"status"}` | JSON containing `engine`, `companionState` and `capabilities` for `http`, `jsonBodies` and `webSocketFrames` |
-| `{action:"report",op:"export",tabId,bodies?:boolean}` | JSON with `disposition:"executed"`, `exportId`, a directory path relative to `WB_DATA_DIR` and aggregate `counts`. `bodies` defaults to false |
+| `{action:"report",op:"export",tabId,bodies?:boolean}` | JSON with `disposition:"executed"`, `exportId`, `directory` relative to `WB_DATA_DIR` and aggregate `counts`. `bodies` defaults to false |
 
 `help` and `status` have no tab selector and never start a companion or create
 an artifact. An export before companion startup fails `CLOSED_TAB` without
@@ -204,12 +204,17 @@ empty file. Frame payloads are outside v1 on both engines.
   Standard HAR `headers`, `cookies` and `queryString` arrays are empty. Free-form
   status text, initiator stacks, certificate details and console output are
   outside the export. Unknown sizes and timing components use HAR's `-1` value.
-  Use safe HAR defaults for required fields with missing measurements and
-  mark missing timings in the manifest. Extensions use the HAR `_` prefix.
+  Unknown required HAR timing phases (`send`, `wait`, `receive`) use zero and
+  contribute to `missingTimings`. The HAR `time` sums measured phases without
+  counting TLS twice. `_elapsed` carries a recorder total when available.
+  Extensions use the HAR `_` prefix.
 - Optional bodies: include only complete request and response JSON
   (`application/json` or `application/*+json`), at most 16 KiB of UTF-8 each
   before and after redaction and within the recorder's own ceilings.
   Require evidence of completeness where the engine or recorder may truncate.
+  Recorded request data must match its content length or all recorded Chromium
+  upload elements with their bytes present. Response data must come from the
+  matching completed engine request without truncation or eviction.
   Apply the existing URL, sensitive-name and credential-shape masking and
   omit any body that cannot be parsed and redacted as a complete JSON value.
   Unknown names and opaque values can evade pattern masking, so the manifest
@@ -226,8 +231,9 @@ empty file. Frame payloads are outside v1 on both engines.
 | `ws.ndjson` | One object per frame with bundle-local `socketId`, redacted `url`, `direction` (`in`/`out`), `bytes`, and numeric `opcode` when recorded |
 
 `counts` contains `httpEntries`, `webSocketFrames`, `dropped` (recorder
-eviction), `withheld` (the recorder's cumulative privacy exclusions),
-`incomplete`, `omitted` (export caps), `bodyOmissions` by code, and
+row and frame eviction), `withheld` (the recorder's cumulative privacy exclusions),
+`incomplete`, `omitted` (HTTP rows, sockets and frames of included sockets
+discarded by export caps), `bodyOmissions` by code, and
 `missingTimings`. Include `withheldReason:"human-control"` when `withheld`
 is positive. Use `null` for unknown counters. `limits` contains `httpEntries`,
 `webSocketConnections`, `framesPerConnection`, `bodyBytes`, `bundleBytes`,

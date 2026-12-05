@@ -145,7 +145,7 @@ e2 link "More information..."
 
 ## The `browse` Tool
 
-`win-browser` exposes a single static MCP tool named `browse` with 33 actions:
+The `browse` MCP tool has 33 actions.
 
 | Category | Actions |
 | --- | --- |
@@ -159,6 +159,26 @@ e2 link "More information..."
 | Visibility, handoff & teardown | `hide`, `show`, `handoff`, `status`, `revoke` |
 | Sandboxed multi-step script | `run` |
 
+
+## Opt-in analysis exports
+
+Add `WB_ANALYSIS=1` to the MCP registration's environment and start a new
+connection. The default registration exposes `browse`. With analysis enabled,
+use `analyze {action:"help"}` for the action catalog and `analyze {action:"status"}`
+for engine capabilities. Both work before a browser starts.
+
+Open a page with `browse`, then call
+`analyze {action:"report",op:"export",tabId:"t1"}` with its actual tab ID. The
+tool returns a directory relative to `WB_DATA_DIR`. It contains HAR 1.2 and a
+manifest. Camoufox also writes WebSocket frame metadata. Electron reports
+`webSocketFrames:"unsupported"`.
+
+The default export omits bodies. `bodies:true` includes eligible complete JSON
+up to 16 KiB per body, with best-effort masking. A connection can publish up to
+20 bundles of 4 MiB each. Stop, handoff or a tab closing during export cancels
+publication. Explicitly temporary sessions are ineligible. Completed bundles
+stay on disk after disconnect, and browser uploads refuse them.
+
 ---
 
 ## Safety Model & Configuration
@@ -171,6 +191,7 @@ e2 link "More information..."
 | --- | --- | --- | --- |
 | `WB_DATA_DIR` | **Yes** | Absolute directory path | Per-host profiles, downloads, and `user-preferences.json` |
 | `WB_ENGINE` | No | `camoufox` (default) \| `electron` | Override engine configured in `browser-policy.json` |
+| `WB_ANALYSIS` | No | `0` (default) \| `1` | Enable the separate `analyze` tool for this registration |
 | `WB_AUTOMATION_MODE` | No | `standard` (default) \| `elevated` | Pin automation mode (overrides policy and saved toolbar preference) |
 | `WB_PERSISTENT_PROFILE` | No | `1` (default) \| `0` / `false` | Enable or disable persistent Camoufox profiles on disk |
 | `WB_CAMOUFOX_PATH` | No | Absolute path to `camoufox.exe` or dir | Explicit override for a custom Camoufox binary |

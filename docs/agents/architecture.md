@@ -36,11 +36,13 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 5. `BrowserHost.execute` / `CamoufoxHost.execute` → `validateArgs` → immediate actions (including DevTools buffer reads), or `#run` (per-tab `FenceQueue` lane, 25 s): input → `#validate` (after `inputReady`) → `#perform` (dispatch guard) → `settle` → `#perceive` → `#present`; observe/read → `#read` → `#perceive` → `#present`. `run` → `#runScript` → `runner/run.mjs runScript`: a sandbox renderer (`runner/sandbox.mjs` or `camoufox/runner-sandbox.mjs`) whose bridge ops (`runner/bridge.mjs`) each call `execute` under the run's caller (`keepSignals`), then one final `#run` observe-after per touched tab.
 6. `toolResult` (`src/mcp/tool.mjs`) renders page results as text (`statusLine` + body), adds the screenshot as image content only on request, keeps `JSON_ACTIONS` as JSON, and sets `isError` (`contracts.md` Result vocabulary).
 
-- Analysis export path (R23): discovery and cold metadata stay at the gateway.
-  An eligible export uses the same authenticated companion pipe and a separate
-  validator. The selected browser host owns admission and lifecycle checks.
-  An engine-neutral export module consumes the recorder projection and
-  publishes the connection-scoped files defined in `contracts.md`.
+- Analysis export path (R23): `src/mcp/main.mjs` fixes `analysisEnabled` at
+  startup. `gateway.analyze` serves discovery and cold metadata, and forwards
+  `call{tool:"analyze",args}` on the authenticated companion pipe for reports.
+  `BrowserHost.analyze` and `CamoufoxHost.analyze` supply tab ownership checks
+  to `AnalysisExporter.export` outside the lane. The exporter consumes
+  `DevToolsRecorder.exportSnapshot` and uses `exportBodyTarget` around bounded
+  body reads. Host invalidation, dialog and shutdown events fence publication.
 - Teardown: MCP stdin EOF → `server.close` → `gateway.close` → `shutdown` → companion exits (profiles stay). Closing the last page window never ends the companion (`window-all-closed` is handled in `src/companion/main.mjs`; Camoufox respawns on next `open` per AC18).
 - Revoke: companion `terminate` aborts the connection caller signal and exits → gateway waits up to 8 s for exit and reports `processTeardownConfirmed`.
 
@@ -96,8 +98,8 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 | `src/browser/cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the actual dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
 | `src/browser/actionability.mjs` | retries read-only preflight failures until a deadline (derived, R13) | `waitForBrowserActionable`, `BrowserActionabilityError` |
 | `src/browser/devtools.mjs` | agent DevTools: per-page bounded console/exception/log/network records with page and profile privacy windows (using pure `redact.mjs`); page-world best-effort side-effect-free reads; element inspection; performance snapshot | `DevToolsRecorder` (`attach`, `detach`, `boundary`, `record`), `PrivacyWindows`, `DEVTOOLS_LIMITS`, `pageRead`, `responseBody`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
-| `src/shared/analysis-contract.mjs` | R23 action validation, help catalog, capability and limits definitions shared by MCP and companion | `contracts.md` Analysis exports |
-| `src/browser/analysis-export.mjs` | R23 engine-neutral serialization of the masked projection and atomic publication of export directories | `contracts.md` Analysis exports |
+| `src/shared/analysis-contract.mjs` | R23 action validation, help catalog, capabilities and limits shared by MCP and companion | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS` |
+| `src/browser/analysis-export.mjs` | R23 masked projection, connection budget and atomic publication | `AnalysisExporter.export`, `invalidate`, `close`, `publish` |
 | `src/browser/requests.mjs` | native request registry: requestRef/optionRef, 120 s TTL, withdraw | `BrowserRequests` |
 | `src/browser/permissions.mjs` | Chromium permission and device handlers → broker, requests, consent; policy gating | `BrowserPermissions` |
 | `src/browser/dialogs.mjs` | JS dialog adapter: wraps `dialog.showMessageBox`, pairs CDP events | `BrowserDialogs`, `showManualMessageBox` |

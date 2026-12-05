@@ -145,7 +145,7 @@ e2 link "More information..."
 
 ## 제공되는 `browse` 도구
 
-단일 정적 MCP 도구 `browse`가 33개 action을 제공합니다.
+MCP 도구 `browse`가 33개 action을 제공합니다.
 
 | 범위 | action |
 | --- | --- |
@@ -159,6 +159,26 @@ e2 link "More information..."
 | 표시·사람 인계·상태·회수 | `hide`, `show`, `handoff`, `status`, `revoke` |
 | 격리 멀티스텝 스크립트 | `run` |
 
+
+## Opt-in analysis exports
+
+Add `WB_ANALYSIS=1` to the MCP registration's environment and start a new
+connection. The default registration exposes `browse`. With analysis enabled,
+use `analyze {action:"help"}` for the action catalog and `analyze {action:"status"}`
+for engine capabilities. Both work before a browser starts.
+
+Open a page with `browse`, then call
+`analyze {action:"report",op:"export",tabId:"t1"}` with its actual tab ID. The
+tool returns a directory relative to `WB_DATA_DIR`. It contains HAR 1.2 and a
+manifest. Camoufox also writes WebSocket frame metadata. Electron reports
+`webSocketFrames:"unsupported"`.
+
+The default export omits bodies. `bodies:true` includes eligible complete JSON
+up to 16 KiB per body, with best-effort masking. A connection can publish up to
+20 bundles of 4 MiB each. Stop, handoff or a tab closing during export cancels
+publication. Explicitly temporary sessions are ineligible. Completed bundles
+stay on disk after disconnect, and browser uploads refuse them.
+
 ---
 
 ## 안전 모델 및 설정
@@ -171,6 +191,7 @@ e2 link "More information..."
 | --- | --- | --- | --- |
 | `WB_DATA_DIR` | **필수** | 절대 경로 | 호스트별 프로필·다운로드·`user-preferences.json` 저장소 |
 | `WB_ENGINE` | 선택 | `camoufox`(기본) \| `electron` | `browser-policy.json`의 기본 엔진 재정의 |
+| `WB_ANALYSIS` | No | `0` (default) \| `1` | Enable the separate `analyze` tool for this registration |
 | `WB_AUTOMATION_MODE` | 선택 | `standard`(기본) \| `elevated` | 자동화 모드 고정(정책·저장 설정보다 우선) |
 | `WB_PERSISTENT_PROFILE` | 선택 | `1`(기본) \| `0` / `false` | 디스크 영구 Camoufox 프로필 사용 여부 |
 | `WB_CAMOUFOX_PATH` | 선택 | `camoufox.exe` 또는 폴더 절대 경로 | 사용자 지정 Camoufox 바이너리 경로 |

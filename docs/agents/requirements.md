@@ -25,7 +25,7 @@ when tests pass.
 | C8 | Isolation: each MCP stdio connection owns its companion, tabs and browser sessions; browser sessions isolate login/storage and share it only among their own tabs; input is serialized per tab; revoked or ended connections abort admitted work and reject late calls. |
 | C9 | Reuse boundary: only the Mixdog browser code forked at 1.3.4 (`third_party/mixdog/provenance.json`), not tracked afterwards; no Mixdog core, ASAR or private bridge; no agent runner or agent settings; provenance and licenses preserved. |
 | C10 | Honest verification: unit, live Electron, live Camoufox, packaged MCP and real-device evidence are reported separately. |
-| C11 | Analysis export: an opted-in registration can publish a bounded, masked snapshot of eligible DevTools records from one owned tab as a local bundle. Presentation and profile privacy apply through publication, capability gaps are explicit, and another connection cannot select the artifact through MCP. |
+| C11 | Analysis export: an opted-in registration can publish a bounded, masked snapshot of eligible DevTools records from one owned tab as a local bundle. Presentation and profile privacy apply through publication, capability gaps are explicit, and another connection cannot select the artifact through MCP. See `contracts.md` Analysis exports and `testing.md` Analysis exports. |
 
 ## Acceptance criteria
 

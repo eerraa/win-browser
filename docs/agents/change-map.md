@@ -117,18 +117,17 @@ Order: the `package.json` dependency → the version-pinned exact patch in `sdk-
   `src/mcp/tool.mjs` (`connectionInstructions`, analyze descriptor, JSON results).
   Keep `browserTool` and its argument parser unchanged.
 - Routing: extend `src/mcp/main.mjs` (`ListToolsRequestSchema` and
-  `CallToolRequestSchema`) and `src/mcp/gateway.mjs` (`status`,
-  `execute`, cold companion and cancellation paths). Pass the tool identity
+  `CallToolRequestSchema`) and `src/mcp/gateway.mjs` (`analyze`,
+  cold companion and cancellation paths). Pass the tool identity
   through the authenticated `call` in `src/companion/server.mjs`. Keep the
   existing caller construction, channel stamp and `assertLive` abort. Dispatch
   analysis to the selected engine's host outside `browse` argument validation.
 - Admission and snapshot: in `src/browser/{host,camoufox/host}.mjs`, reuse the
   ownership check and presentation state used by DevTools reads and the
   presentation invalidation paths for Stop, handoff, close and revoke.
-  Expose a bounded export snapshot from `DevToolsRecorder` without changing the
-  live ring or `browse network` rendering. Reuse `bodyTarget`, `responseBody`
-  and `PrivacyWindows`. Require complete JSON evidence before export and reuse
-  the masking rules from `src/browser/redact.mjs`.
+  `DevToolsRecorder.exportSnapshot` projects the live ring. `exportBodyTarget`
+  verifies record identity and privacy around `responseBody`. Check complete
+  JSON evidence before using `src/browser/redact.mjs` `maskCompleteJson`.
 - Publication: in `src/browser/analysis-export.mjs`, serialize the export
   projection to the versioned files and enforce the connection budget at
   publication. Derive the directory from
@@ -138,8 +137,7 @@ Order: the `package.json` dependency → the version-pinned exact patch in `sdk-
   `respond` through normal host entry points.
 - Keep: `contracts.md` Authority and isolation, Browser sessions, DevTools
   reads and Analysis exports. Cover C11 with the fixtures in `testing.md`
-  Analysis exports. Update the README limitations and opt-in instructions
-  in both languages when the tool ships.
+  Analysis exports. Update the opt-in instructions in both shipped READMEs.
 
 ## R18 Script runner (`run`)
 
