@@ -296,6 +296,14 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   const failedRows = rec.networkRows({ filter: 'is:failed' }).rows;
   assert.ok(!failedRows.some(r => r.u.includes('/telemetry') && !r.u.includes('-fail')), '204 beacon must not count as failed');
   assert.ok(failedRows.some(r => r.u.includes('/telemetry-fail')), 'real failed beacon must still count as failed');
+  rec.recordJuggler('Network.requestWillBeSent', {
+    requestId: 'r-beacon-json', frameId: 'f-root', method: 'POST', url: 'https://api.test/beacon-json', cause: 'TYPE_BEACON',
+  });
+  rec.recordJuggler('Network.responseReceived', { requestId: 'r-beacon-json', status: 200, headers: [{ name: 'Content-Type', value: 'application/json' }] });
+  rec.recordJuggler('Network.requestFailed', { requestId: 'r-beacon-json', errorCode: 'NS_ERROR_DOM_NETWORK_ERR' });
+  const beacon = rec.exportSnapshot({ bodies: true }).entries.find(row => row.url.endsWith('/beacon-json'));
+  assert.equal(beacon.status, 200);
+  assert.equal(rec.exportBodyTarget(beacon), null);
 
   // Handoff privacy: drop all Juggler HTTP, WebSocket, and RDP events during native-handoff
   mode = 'native-handoff';

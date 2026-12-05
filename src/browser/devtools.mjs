@@ -737,6 +737,9 @@ export class DevToolsRecorder {
       // 204/2xx beacons even after the HTTP response succeeded.
       if (entry.ty === 'beacon' && typeof entry.s === 'number' && entry.s >= 200 && entry.s < 400) {
         entry.st = 'done';
+        // Keep the HTTP status in browse, but a failure event does not prove
+        // that the recorder can supply a complete response body.
+        entry.exportResponseFailed = true;
         this.#running.delete(entry);
         this.#finish(entry, Date.now() / 1000);
         return;
@@ -904,7 +907,12 @@ export class DevToolsRecorder {
       if (u.contentSize !== undefined) entry.exportContentSize = entry.sz = u.contentSize;
       if (u.transferredSize !== undefined) entry.transferSize = u.transferredSize;
       if (u.totalTime !== undefined) entry.ms = Math.round(u.totalTime);
-      if (u.blockedReason) { entry.st = 'fail'; entry.err = clip(String(u.blockedReason), 100); this.#running.delete(entry); }
+      if (u.blockedReason) {
+        entry.st = 'fail';
+        entry.exportResponseFailed = true;
+        entry.err = clip(String(u.blockedReason), 100);
+        this.#running.delete(entry);
+      }
       else if (u.eventTimingsAvailable || u.responseContentAvailable || u.responseEndAvailable) {
         entry.st = entry.s >= 300 && entry.s < 400 ? 'redirected' : 'done';
         this.#running.delete(entry);
@@ -1015,7 +1023,7 @@ export class DevToolsRecorder {
   exportBodyTarget(snapshot) {
     this.boundary();
     const entry = this.#ids.get(snapshot.id);
-    if (!entry || entry.rev !== snapshot.rev || !this.#windows.allowed()
+    if (!entry || entry.rev !== snapshot.rev || entry.exportResponseFailed || !this.#windows.allowed()
       || (entry.shared && (!this.#sharedAllowed || snapshot.sharedRevision !== this.#sharedRevision))) return null;
     if (!entry.source && entry.attachmentId !== this.#attachmentIds.get(sessionKey(entry.session))) return null;
     try { return this.bodyTarget(snapshot.id); }
