@@ -36,6 +36,11 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 5. `BrowserHost.execute` / `CamoufoxHost.execute` → `validateArgs` → immediate actions (including DevTools buffer reads), or `#run` (per-tab `FenceQueue` lane, 25 s): input → `#validate` (after `inputReady`) → `#perform` (dispatch guard) → `settle` → `#perceive` → `#present`; observe/read → `#read` → `#perceive` → `#present`. `run` → `#runScript` → `runner/run.mjs runScript`: a sandbox renderer (`runner/sandbox.mjs` or `camoufox/runner-sandbox.mjs`) whose bridge ops (`runner/bridge.mjs`) each call `execute` under the run's caller (`keepSignals`), then one final `#run` observe-after per touched tab.
 6. `toolResult` (`src/mcp/tool.mjs`) renders page results as text (`statusLine` + body), adds the screenshot as image content only on request, keeps `JSON_ACTIONS` as JSON, and sets `isError` (`contracts.md` Result vocabulary).
 
+- Analysis export path (R23): discovery and cold metadata stay at the gateway.
+  An eligible export uses the same authenticated companion pipe and a separate
+  validator. The selected browser host owns admission and lifecycle checks.
+  An engine-neutral export module consumes the recorder projection and
+  publishes the connection-scoped files defined in `contracts.md`.
 - Teardown: MCP stdin EOF → `server.close` → `gateway.close` → `shutdown` → companion exits (profiles stay). Closing the last page window never ends the companion (`window-all-closed` is handled in `src/companion/main.mjs`; Camoufox respawns on next `open` per AC18).
 - Revoke: companion `terminate` aborts the connection caller signal and exits → gateway waits up to 8 s for exit and reports `processTeardownConfirmed`.
 
@@ -43,7 +48,7 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 
 | Path | Role | Key symbols |
 | --- | --- | --- |
-| `src/mcp/main.mjs` | MCP stdio server; validates env vars fail-closed; single `browse` tool with engine-tuned server instructions; `_lease` refusal; error envelope; EOF shutdown | `main` |
+| `src/mcp/main.mjs` | MCP stdio server; validates env vars fail-closed; `browse` by default with engine-tuned server instructions; R23 opt-in tool discovery; `_lease` refusal; error envelope; EOF shutdown | `main` |
 | `src/mcp/tool.mjs` | static `browse` tool schema (action enum from contract; no `_channel`/`_lease`; identical schema across engines with routing-first descriptions); result shaping and the status line; engine-tuned server instructions | `browserTool`, `connectionInstructions`, `CONNECTION_INSTRUCTIONS`, `toolResult`, `errorResult`, `statusLine` |
 | `src/mcp/gateway.mjs` | lazily spawn and own the companion (both Camoufox and Electron with frozen policy/preference snapshot, cold `status`/`list_profiles` metadata, shared concurrent startup, latched failure/teardown), single PSK-authenticated `gateway` pipe, reconnect for new calls only, revoke confirmation | `createGateway`, `CONNECTION_CALLER` |
 | `src/companion/server.mjs` | Shared companion named-pipe RPC server, constant-time `sameKey`, single `gateway`-role auth, per-call caller construction (`CONNECTION_CALLER` + fresh `callId` + connection-scoped `AbortController`), and graceful teardown (Electron-free) | `createCompanionServer`, `CONNECTION_CALLER`, `normalizePrefsSnapshot` |
@@ -91,6 +96,8 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 | `src/browser/cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the actual dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
 | `src/browser/actionability.mjs` | retries read-only preflight failures until a deadline (derived, R13) | `waitForBrowserActionable`, `BrowserActionabilityError` |
 | `src/browser/devtools.mjs` | agent DevTools: per-page bounded console/exception/log/network records with page and profile privacy windows (using pure `redact.mjs`); page-world best-effort side-effect-free reads; element inspection; performance snapshot | `DevToolsRecorder` (`attach`, `detach`, `boundary`, `record`), `PrivacyWindows`, `DEVTOOLS_LIMITS`, `pageRead`, `responseBody`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
+| `src/shared/analysis-contract.mjs` | R23 action validation, help catalog, capability and limits definitions shared by MCP and companion | `contracts.md` Analysis exports |
+| `src/browser/analysis-export.mjs` | R23 engine-neutral serialization of the masked projection and atomic publication of export directories | `contracts.md` Analysis exports |
 | `src/browser/requests.mjs` | native request registry: requestRef/optionRef, 120 s TTL, withdraw | `BrowserRequests` |
 | `src/browser/permissions.mjs` | Chromium permission and device handlers → broker, requests, consent; policy gating | `BrowserPermissions` |
 | `src/browser/dialogs.mjs` | JS dialog adapter: wraps `dialog.showMessageBox`, pairs CDP events | `BrowserDialogs`, `showManualMessageBox` |
@@ -163,6 +170,7 @@ Root: `WB_DATA_DIR`, an absolute directory set by the MCP host registration (`sr
 | memory-only `independent-session-<uuid>` partition | Temporary browser session's Chromium storage | cleared on session close/connection end; partition object lives until companion exit |
 | `connections/<channel>/downloads/<sha256(callerId)>/` | Default session's `<uuid>-<sanitized name>` | kept |
 | `connections/<channel>/downloads/<sha256(callerId + NUL + ctxId)>/` | Temporary session's downloaded files | kept; pending downloads cancelled on session close |
+| `connections/<channel>/analysis/<exportId>/` | Opt-in local files defined by `contracts.md` Analysis exports | kept after connection end |
 
 ## Package layout
 

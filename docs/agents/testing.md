@@ -102,6 +102,20 @@ an attended physical foreground-idle result is reported separately.
 | real Electron behavior | `tests/live/scenarios.mjs` |
 | packaged folder, MCP end to end | `tests/package/*.test.mjs` |
 
+## Analysis exports
+
+R23 checks use synthetic data and local fixtures. Changes to suite counts and
+temp prefixes belong in Suites when the corresponding test files are added.
+
+| Layer | Checks |
+| --- | --- |
+| Core units | Extend `tests/shared/paths.test.mjs` for startup settings. In `tests/shared/contract.test.mjs`, compare each enabled and default `browse` descriptor to its baseline, assert the `analyze` action catalog and description budget, and check server instructions for all four engine and setting combinations |
+| Browser units | Add `tests/browser/analysis.test.mjs` to `tests/browser/run.mjs`. Check admission and cancellation via both hosts, capability and omission fields, privacy filtering, serialized limits, path refusals, exclusive publication, cleanup and connection isolation. Normalize IDs and times in HAR and manifest comparisons. Pause just before publication to exercise cancellation after staging |
+| Live Camoufox and Electron | Drive a shared local fixture from `tests/live/analysis.test.mjs`. Serve JSON with planted credential canaries and ordinary values, a redirect, an unsupported content type, a delayed response, a shared worker and a WebSocket echo. Exercise the default tab, a temporary session refusal, a stopped tab, handoff during a request, and successful export after a new call. Check preserved ordinary JSON fields and absence of canaries in artifacts and tool output. Require HTTP on both engines, WebSocket metadata on Camoufox and the explicit capability state on Electron |
+| Fresh packaged MCP | Extend `tests/package/mcp.test.mjs` on both engines. Cover disabled discovery, invalid startup, cold metadata and export refusal, then open through `browse` and export through `analyze`. Validate the files, check a second connection sharing the fixture data root, exercise both upload refusals and confirm successful artifacts survive EOF |
+
+Real host tool selection remains a separate real-device check (AC21 and AC24).
+
 ## Real-device checks
 
 Criteria with a Real device status in `requirements.md` need the package registered

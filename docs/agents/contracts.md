@@ -1,10 +1,10 @@
 # Contracts
 
 Owns: the binding behavior rules: authority and isolation, observation and input,
-DevTools reads, script runner, human DevTools, handoff state machine, native requests
-and permissions, result vocabulary. A change that breaks a rule is a defect even when
-tests pass.
-Not here: requirements C1–C10 and acceptance criteria (`requirements.md`), rationale
+DevTools reads, analysis exports, script runner, human DevTools, handoff state
+machine, native requests and permissions, result vocabulary. A change that
+breaks a rule is a defect even when tests pass.
+Not here: requirements C1–C11 and acceptance criteria (`requirements.md`), rationale
 (`decisions.md`), code locations (`architecture.md`).
 Update when: a rule, state, error code or result field changes, in the same change as
 the code.
@@ -125,6 +125,135 @@ Actions `console`, `network`, `inspect`, `performance` (`src/browser/devtools.mj
   - Privacy: 32 private windows (merged), 5000 frozen request keys.
   - Inspect: 2000 stylesheet headers, 8 rules of 200 characters, 20 listener types.
 
+## Analysis exports
+
+R23 and D36–D38 define the opt-in MCP tool `analyze`. Its sole browser data source
+is the selected tab's existing `DevToolsRecorder`. Export reads that recorder
+and may retrieve a recorded response body through the existing bounded DevTools
+body path. It never starts a capture, sends or repeats a page request, runs page
+code, or enables another protocol domain. Cookie and storage extraction, source
+inventory, instrumentation, debugger control and browser identification are
+outside this contract.
+
+- Registration: only the host-supplied `WB_ANALYSIS=1` enables `analyze`. Unset,
+  empty, and `0` leave it disabled. Other values fail startup. The setting is fixed
+  for the registration and applied on connection startup. MCP arguments, browser
+  policy, user preferences and automation mode cannot enable it. The default
+  registration lists only `browse`; an enabled registration lists `browse` and
+  `analyze` with static schemas. A direct call to an unlisted tool is refused
+  as an unknown tool. Both tools follow Authority and isolation, including
+  the early `_lease` refusal and gateway ownership of the channel.
+- Discovery: the `analyze` description is under 600 characters and points to
+  `help`. Server instructions remain at most 4096 characters for both engines
+  with analysis enabled or disabled. The two `browse` descriptors match their
+  pre-R23 versions byte for byte. Existing actions keep their contracts. The
+  analysis directory joins the reserved internal paths for upload protection.
+
+| Call | Result |
+| --- | --- |
+| `{action:"help"}` | Complete action catalog, one line of semantics each |
+| `{action:"status"}` | JSON containing `engine`, `companionState` and `capabilities` for `http`, `jsonBodies` and `webSocketFrames` |
+| `{action:"report",op:"export",tabId,bodies?:boolean}` | JSON with `disposition:"executed"`, `exportId`, a directory path relative to `WB_DATA_DIR` and aggregate `counts`. `bodies` defaults to false |
+
+`help` and `status` have no tab selector and never start a companion or create
+an artifact. An export before companion startup fails `CLOSED_TAB` without
+launching the companion. After revocation or connection loss, the existing
+connection termination contract applies. Action-inapplicable fields and
+caller-supplied destination paths fail `INVALID_ARGUMENT`.
+
+| Capability | Camoufox | Electron |
+| --- | --- | --- |
+| `http` | `supported` | `supported` |
+| `jsonBodies` | `best-effort` | `best-effort` |
+| `webSocketFrames` | `supported` | `unsupported` |
+
+`status` and the manifest use these values. Electron exports still contain HAR;
+the manifest omits `ws.ndjson` from `files` and reports
+`webSocketFrames:"unsupported"`. A supported empty WebSocket export produces an
+empty file. Frame payloads are outside v1 on both engines.
+
+- Admission and cancellation: require an owned, open tab in `automation` that
+  passes `assertObservable` and has no pause. The default session and named
+  persistent profiles are eligible. Explicit temporary sessions fail
+  `ANALYSIS_TEMPORARY_SESSION`. Popups use their browser session's eligibility.
+  A pending dialog rejects a request with `bodies:true` as `DIALOG_OPEN`.
+  Use the tab's presentation generation and its Stop/cancellation state, plus
+  the caller and request signals, to fence the export. Recheck them after
+  engine awaits and at publication. Abort an outstanding body read if a dialog
+  makes the target unsafe to read. Stop or handoff that occurs mid-export
+  invalidates it even if the page returns before the call settles. Tab or
+  session close, generation change, revoke and cancellation also invalidate
+  it. A new export is required after the boundary. Stop keeps the existing
+  in-memory recorder behavior. Once resumed, a new call can export entries
+  that the recorder admitted under its normal privacy rules.
+- Snapshot: take a stable view of the recorder at admission, the newest 100
+  terminal HTTP entries from that tab and the newest 10 eligible WebSocket
+  rows with up to 10 of the newest frames per socket. Write HTTP rows and
+  sockets in recorder insertion order and frames in order within each socket.
+  Completed, failed and redirected HTTP entries are eligible. Private and
+  handoff-frozen entries, including their late events and redirect hops, are
+  excluded. The frame subset can include open sockets that still pass the
+  recorder's privacy checks. Retain the recorder's profile-wide rule for
+  shared and service workers. Related entries use IDs local to the export.
+  A body read after admission must still match its snapshotted, eligible
+  request; an evicted, incomplete or reused engine request ID cannot supply
+  a body. No request or event admitted after the snapshot is exported.
+- Field selection: write the bounded HTTP method, redacted URL with userinfo,
+  query and fragment removed, status, protocol, normalized MIME type, sizes,
+  redirect links between included entries, and measured timings when present.
+  Standard HAR `headers`, `cookies` and `queryString` arrays are empty. Free-form
+  status text, initiator stacks, certificate details and console output are
+  outside the export. Unknown sizes and timing components use HAR's `-1` value.
+  Use safe HAR defaults for required fields with missing measurements and
+  mark missing timings in the manifest. Extensions use the HAR `_` prefix.
+- Optional bodies: include only complete request and response JSON
+  (`application/json` or `application/*+json`), at most 16 KiB of UTF-8 each
+  before and after redaction and within the recorder's own ceilings.
+  Require evidence of completeness where the engine or recorder may truncate.
+  Apply the existing URL, sensitive-name and credential-shape masking and
+  omit any body that cannot be parsed and redacted as a complete JSON value.
+  Unknown names and opaque values can evade pattern masking, so the manifest
+  labels redaction `best-effort`. Serialization, staging, logs, diagnostics
+  and MCP output use only the export projection, never the raw body or
+  headers. `_bodyOmitted` on the HAR request or response, where applicable,
+  uses `disabled`, `unsupported-type`, `too-large`, `unavailable` or
+  `invalid-json`. Never retry or fetch the URL to fill a missing body.
+
+| File | Contents |
+| --- | --- |
+| `manifest.json` | `formatVersion:1`, `exportId`, `engine`, `tabId`, `sessionId`, `capturedAt` (UTC snapshot time), `files` (relative file names other than the manifest), `capabilities`, `redaction:"best-effort"`, `counts` and `limits` |
+| `har.json` | HAR 1.2 archive. Per-entry `_id` and optional `_redirectFrom`/`_redirectTo` refer only to exported rows |
+| `ws.ndjson` | One object per frame with bundle-local `socketId`, redacted `url`, `direction` (`in`/`out`), `bytes`, and numeric `opcode` when recorded |
+
+`counts` contains `httpEntries`, `webSocketFrames`, `dropped` (recorder
+eviction), `withheld` (the recorder's cumulative privacy exclusions),
+`incomplete`, `omitted` (export caps), `bodyOmissions` by code, and
+`missingTimings`. Include `withheldReason:"human-control"` when `withheld`
+is positive. Use `null` for unknown counters. `limits` contains `httpEntries`,
+`webSocketConnections`, `framesPerConnection`, `bodyBytes`, `bundleBytes`,
+`recorderUrlChars`, `recorderRequestBodyChars` and `earlyWorkerTrafficMayBeMissing`.
+
+- Storage: stage in `<WB_DATA_DIR>/connections/<channel>/analysis/.partial-<id>/`
+  and publish the completed directory as `analysis/<id>/` by a same-directory
+  atomic rename. Only the authenticated connection supplies `<channel>`.
+  The server generates an `exp_<uuid>` ID and opens new output files
+  exclusively. Verify path containment and reject links, junctions and
+  existing destination directories. Use only final directories as completed
+  exports. Abort before publication on a failed write, invalidated authority
+  or exhausted budget, removing staging on normal failures and cancellation.
+  A process crash can leave a partial directory for local removal.
+- Budget and lifetime: one export in progress per connection, at most
+  30 seconds per export, 4 MiB across the serialized files and 20 completed
+  exports over the connection's lifetime. A concurrent call fails
+  `ANALYSIS_BUSY`; another export past a count or size limit fails
+  `ANALYSIS_LIMIT`. Removing completed files does not restore the count.
+  A completed directory remains a local file artifact after the tab, browser
+  session or connection closes. Its owner can read or remove it on disk. The tool has no
+  cross-connection archive, path input, reread, retention sweep or purge.
+  Internal bundles and staging directories are protected from both browser
+  upload paths. A lost acknowledgement for a completed publication does not
+  authorize a retry.
+
 ## Script runner
 
 Action `run` (`src/browser/runner/`; rationale D20): `{script, tabId?, timeoutMs?}` runs a short Playwright-like script in one call.
@@ -213,4 +342,14 @@ for the trusted return check). Every transition increments `generation`.
 - `isError`: true for `not-executed`, `uncertain`, `failed` and `failed-or-unknown`, and for a text result carrying a `code` (page-script error, failed navigation, `WAIT_TIMEOUT`). `executed` with `observed:false` is not an error.
 - Errors: `BrowserHostError(code)` from `contract.fail()`. Text actions answer `failed <action> … code=<C>` (or `not-executed … dispatched=false`) plus `reason …` and candidates. JSON actions answer `{disposition, code, reason, replaySafe:false}` with disposition `failed-or-unknown` or `not-executed`. Code inventory: `grep "fail('" src` (not mirrored here).
 - Runtime capability report: `BrowserHost.status().capabilities`.
+- Analysis: the `analyze` export refusal codes `ANALYSIS_TEMPORARY_SESSION`,
+  `ANALYSIS_BUSY`, `ANALYSIS_LIMIT` and `ANALYSIS_WRITE_FAILED` denote an
+  ineligible session, concurrent export, exceeded budget, and refused/failed
+  destination write respectively. Pre-publication refusals return
+  `not-executed`. Reuse `AUTOMATION_PAUSED`, `PRIVATE_HANDOFF`,
+  `PRESENTATION_CHANGED`, `CLOSED_TAB`, `FOREIGN_TAB`, `DIALOG_OPEN`,
+  `CONNECTION_CLOSED`, `ABORTED` and `TIMEOUT` at the corresponding gates.
+  Transport failure with unknown publication outcome is `failed-or-unknown`
+  with `replaySafe:false`. Analysis capabilities and per-body omission
+  codes are defined in Analysis exports.
 - `STALE_REF`/`STALE_FRAME` errors include recovery guidance (a `note` in text, `recovery` in JSON): observe the same tab again for current element and iframe refs after handoff/return. This never authorizes replaying an executed or uncertain input.

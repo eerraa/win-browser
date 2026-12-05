@@ -105,6 +105,41 @@ Order: the `package.json` dependency → the version-pinned exact patch in `sdk-
 - Human DevTools: `consent.mjs installPageMenu` (`open-devtools` item), `host.mjs` (`#openDevTools` with `devtoolsOpening`, `#closeDevTools` from `#devtoolsMode` and `#resume`, `devtools-opened` guard, frame `closed`).
 - Result signals: `DevToolsRecorder.since(cursor)` → `host.mjs #drainSignals` (counts only). Dialog-first refusals: `host.mjs #dialogFirst`.
 - Keep: `contracts.md` DevTools reads and Human DevTools; D11, D12 exclusions; no observation, PNG or ref change in DevTools outputs; nothing recorded outside `automation`.
+- R23 may read the existing recorder through an export projection. Changes to
+  `browse` arguments, page results or recording admission stay in R17.
+
+## R23 Analysis exports
+
+- Shared contract and startup: define the independent `analyze` schema, action
+  catalog, capabilities and validation in `src/shared/analysis-contract.mjs`.
+  Read and freeze the registration setting
+  in `src/shared/paths.mjs` and `src/mcp/main.mjs`. Update
+  `src/mcp/tool.mjs` (`connectionInstructions`, analyze descriptor, JSON results).
+  Keep `browserTool` and its argument parser unchanged.
+- Routing: extend `src/mcp/main.mjs` (`ListToolsRequestSchema` and
+  `CallToolRequestSchema`) and `src/mcp/gateway.mjs` (`status`,
+  `execute`, cold companion and cancellation paths). Pass the tool identity
+  through the authenticated `call` in `src/companion/server.mjs`. Keep the
+  existing caller construction, channel stamp and `assertLive` abort. Dispatch
+  analysis to the selected engine's host outside `browse` argument validation.
+- Admission and snapshot: in `src/browser/{host,camoufox/host}.mjs`, reuse the
+  ownership check and presentation state used by DevTools reads and the
+  presentation invalidation paths for Stop, handoff, close and revoke.
+  Expose a bounded export snapshot from `DevToolsRecorder` without changing the
+  live ring or `browse network` rendering. Reuse `bodyTarget`, `responseBody`
+  and `PrivacyWindows`. Require complete JSON evidence before export and reuse
+  the masking rules from `src/browser/redact.mjs`.
+- Publication: in `src/browser/analysis-export.mjs`, serialize the export
+  projection to the versioned files and enforce the connection budget at
+  publication. Derive the directory from
+  `src/shared/paths.mjs` `connectionPaths`. Add it to the existing real-path
+  upload protection (`src/shared/preferences.mjs` `isProtectedInternalPath`,
+  `src/browser/host-common.mjs`). Test standard upload and file-picker
+  `respond` through normal host entry points.
+- Keep: `contracts.md` Authority and isolation, Browser sessions, DevTools
+  reads and Analysis exports. Cover C11 with the fixtures in `testing.md`
+  Analysis exports. Update the README limitations and opt-in instructions
+  in both languages when the tool ships.
 
 ## R18 Script runner (`run`)
 
