@@ -104,7 +104,7 @@ Order: the `package.json` dependency → the version-pinned exact patch in `sdk-
 - Arguments: R1 (`shared/contract.mjs` `fields`, `devtoolsActions`, `validateArgs`; `mcp/tool.mjs`). Keep schema growth to one-line descriptions.
 - Human DevTools: `consent.mjs installPageMenu` (`open-devtools` item), `host.mjs` (`#openDevTools` with `devtoolsOpening`, `#closeDevTools` from `#devtoolsMode` and `#resume`, `devtools-opened` guard, frame `closed`).
 - Result signals: `DevToolsRecorder.since(cursor)` → `host.mjs #drainSignals` (counts only). Dialog-first refusals: `host.mjs #dialogFirst`.
-- Keep: `contracts.md` DevTools reads and Human DevTools; D11, D12 exclusions; no observation, PNG or ref change in DevTools outputs; nothing recorded outside `automation`.
+- Keep: `contracts.md` DevTools reads and Human DevTools; D11; no observation, PNG or ref change in DevTools outputs; nothing recorded outside `automation`.
 - R23 may read the existing recorder through an export projection. Changes to
   `browse` arguments, page results or recording admission stay in R17.
 

@@ -83,7 +83,7 @@ Budgets are estimated tokens everywhere (ASCII/3.7 + 1.1 per non-ASCII character
 
 ## DevTools reads
 
-Actions `console`, `network`, `inspect`, `performance` (`src/browser/devtools.mjs`; rationale D11, exclusions D12).
+Actions `console`, `network`, `inspect`, `performance` (`src/browser/devtools.mjs`; rationale D11).
 
 - Gates: tab ownership and `presentation.assertObservable()`, the same as `observe` and `read`; otherwise `FOREIGN_TAB` or `PRIVATE_HANDOFF`. Reads that waited on the browser re-check ownership, observability and `generation` before answering.
 - Never an observation or PNG, never a new `snapshotId`, never a ref change, never `uncertain`. Results are compact JSON rows.
