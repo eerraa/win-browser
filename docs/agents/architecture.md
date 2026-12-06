@@ -268,6 +268,49 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/common/settle.mjs` | `settle` | Readiness counts only after the latest navigation start, and a navigation the action starts late is awaited, so the old document is never observed as the new one. |
 | `src/browser/analysis/source-maps.mjs` | `tracePositions` | Source map deltas may move backwards; each requested UTF-16 position keeps the greatest-lower-bound mapping on its generated line. |
 
+### Rule mechanisms
+
+Where the code enforces `contracts.md` rules.
+
+| Module | Symbol | Fact |
+| --- | --- | --- |
+| `src/browser/electron/host.mjs` | `#perform` | Input admission (`#owned` with `input`, `presentation.assertAutomation(generation)`) and `markSent` run inside the guarded CDP command just before it is sent. |
+| `src/browser/perception/walker.mjs` | `armGuardExpression` | A press the dispatch guard catches on another element is released far outside the viewport so no click forms; stray keys and text are cancelled in the same turn. |
+| `src/browser/perception/walker.mjs` | `isSensitive` | Flags `type=password`, `AUTOCOMPLETE_SECRET`, `SECRET` in name, id, `aria-label`, `placeholder` or label, numeric `inputmode` with `maxlength` ≤ 8, 4+ one-digit boxes, `-webkit-text-security`. |
+| `src/browser/perception/walker.mjs` | `isSensitive` | Sensitivity is sticky per document in a `WeakSet`, so a show-password toggle keeps a field sensitive. |
+| `src/browser/perception/walker.mjs` | `embeddedName` | An empty-named control takes, in tree order, its rendered embedded content's `aria-labelledby`, `aria-label`, `img` `alt`, an `svg`'s own `title`, then `title`. |
+| `src/browser/perception/walker.mjs` | `renderedText` | Unrendered elements add no name text, except an `aria-labelledby` target, whose text nodes outside `script`, `style`, `template` and `noscript` count. |
+| `src/browser/perception/walker.mjs` | `walkerInstallSource` | A checkbox, radio or file input hidden behind its label (opacity 0, tiny box, `display:none`) is emitted with the label's box; pointer input avoids nested interactive descendants. |
+| `src/browser/perception/walker.mjs` | `walkerInstallSource` | Picker controls whose trusted `input`/`change` counts as page input: single-row `select`; `date`, `datetime-local`, `month`, `week`, `time`, `color`; inputs with a `datalist`. |
+| `src/browser/perception/walker.mjs` | `walkerInstallSource` | Live regions that diffs always print: roles `alert`, `status`, `log`, `marquee` and `aria-live` containers. |
+| `src/browser/camoufox/driver.mjs` | `INPUT_BINDING` | Trusted-input reports use Juggler `Page.addBinding` scoped by `worldName` to the walker world. |
+| `src/browser/electron/frames.mjs` | `INPUT_CREDIT_MS` | Each dispatched `mousePressed`, `rawKeyDown` or character `keyDown` takes one input credit; every dispatched command also takes a value credit. |
+| `src/browser/electron/frames.mjs` | `setNativeMode` | `Emulation.setFocusEmulationEnabled` is on in `automation` and off in `native-handoff`, on the page and every out-of-process iframe session. |
+| `src/browser/electron/frames.mjs` | `#isSessionGoneError` | A child session retires only on Chromium session-gone errors; `setNativeMode` skips failed iframe targets, and live child startup fences are kept. |
+| `src/browser/electron/frames.mjs` | iframe startup | An iframe target whose initialization failed stays paused at startup and never blocks the page. |
+| `src/browser/electron/presentation.mjs` | `PagePresentation` | Windows open with `showInactive()`; the taskbar highlight is `flashFrame(true)`, cleared on focus or timeout. |
+| `src/browser/camoufox/presentation.mjs` | `CamoufoxPresentation` | The taskbar highlight is `win.getAttention()`; `defaultCamouPrefs` (`focusmanager.testmode`, background tab loads) keep windows from taking focus. |
+| `src/browser/electron/host.mjs` | `#resume`, `#handoff` | Retry after an `automation-mode` failure forces `driver.reconnect`; Take control on a wedged debugger calls `detachForRecovery` and sets `detachedWhilePrivate`. |
+| `src/browser/electron/presentation.mjs` | `waitForRelease` | The release wait honors the drain abort signal, so Stop unblocks the tab lane at once. |
+| `src/browser/electron/presentation.mjs` | `#suppressShieldTakeover` | In elevated automation, shield input is `preventDefault`ed and released through `#nativeRelease`, without held-shield controls or `unknownGesture`. |
+| `native/consent.cpp` | `--input-idle` | Idle needs, before and after sampling, the exact foreground HWND and PID, the thread's `UOI_IO` input desktop, hook-control access, token integrity, equal UIAccess, unchanged last-input time. |
+| `native/consent.cpp` | `--input-idle` | Physical state is the `GetAsyncKeyState` high bit for every key and mouse button: a guarded point-in-time poll, not an atomic all-key snapshot. |
+| `src/browser/camoufox/presentation.mjs` | `ChromeToolbarClient` | The `#nav-bar` toolbar lives in parent chrome behind a 32-byte-token loopback endpoint; no DOM enters web content and `outerHeight - innerHeight` stays 0. |
+| `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient.eagerRead` | `console` expressions run through RDP `evaluateJSAsync` with `eager:true` within `DEVTOOLS_LIMITS.evaluationMs`. |
+| `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient.inspectNode` | `inspect` finds elements with walker `querySelector` (shadow roots via `children`), rules with `pageStyle.getApplied`, listeners with `getEventListenerInfo`. |
+| `src/browser/devtools/recorder.mjs` | `recordJuggler` | Camoufox rows carry redirect chains, `dnsMs`/`tcpMs`/`tlsMs`/`ttfbMs`, TLS, cache and Service Worker flags and bodies, and WebSocket handshakes merged onto the `websocket` entry. |
+| `src/browser/devtools/evidence.mjs` | `errorCodesOf` | Error-code values are kept only as integers 0–99999 or `CODE_VALUE` tokens that start with a letter, so OTP-shaped values stay masked. |
+| `src/browser/camoufox/runner-sandbox.mjs` | `BRIDGE_BINDING` | The runner bridge is a Juggler `Page.addBinding` removed from `globalThis` after capture and accepted only from the bootstrap document's main context. |
+| `src/browser/camoufox/runner-sandbox.mjs` | `createCamoufoxRunnerSandboxFactory` | The dead proxy is `Browser.setContextProxy` to `127.0.0.1:9` with no bypass, beside request interception that aborts everything but the bootstrap. |
+| `src/browser/camoufox/juggler.mjs` | `defaultCamouPrefs` | With `hardenedRunner`, prefs disable `media.peerconnection` and DNS prefetch for the runner process. |
+| `src/browser/electron/runner-sandbox.mjs` | `RUNNER_PROXY` | The runner partition uses the fixed dead proxy `http://127.0.0.1:9` with `<-loopback>`, so preconnects and proxied WebRTC reach nothing. |
+| `src/browser/runner/run.mjs` | `runnerSource` | The wrapper deletes `RTCPeerConnection` and related WebRTC constructors before the script runs; bootstrap pages set `x-dns-prefetch-control: off`. |
+| `src/browser/runner/run.mjs` | `syntaxError` | The script is parsed by the dynamic-function parser as one async function body, then the wrapped program is compiled with `vm.Script`; nothing runs. |
+| `src/browser/analysis/export.mjs` | `AnalysisExporter` | Bundles stage in `analysis/.partial-<id>/` and publish as `analysis/<id>/` (`exp_<uuid>`, `rpt_<uuid>`) by one same-directory rename. |
+| `src/companion/server.mjs` | `createCompanionServer` | `hello` checks the channel, the 43-character base64url key in constant time and role `gateway`; a second gateway gets `Gateway already connected`. |
+| `src/browser/common/settle.mjs` | `settle` | Settle polls requests the action started; text-only mutations never extend the structural quiet window. |
+| `src/browser/common/host-common.mjs` | `SHORT_PROBE_ACTIONS` | `scroll`, `fill`, `type`, `select` and `upload` use a 20 ms navigation probe on both hosts, still catching late navigations across the quiet window. |
+
 ## Page model
 
 `BrowserHost#registerPage` (`src/browser/electron/host.mjs`) creates `p`:
