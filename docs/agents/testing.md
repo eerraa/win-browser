@@ -32,7 +32,7 @@ changes.
 
 | Test | Harness | Covers |
 | --- | --- | --- |
-| `browser-host.test.mjs` | `harness.mjs` + `scenarios.mjs` | identity baseline run, then the behavioral contract including toolbar and occluded-frame checks; marker `BROWSER_CONTRACT_PASSED` |
+| `browser-host.test.mjs` | `harness.mjs` + `scenarios.mjs` | identity baseline run, then the behavioral contract including toolbar, occluded-frame and HID/USB permission checks; marker `BROWSER_CONTRACT_PASSED` |
 | `autonomous.test.mjs` | `autonomous-harness.mjs` | native requests resolved by the agent under the shipped policy |
 | `observation.test.mjs` | `observation-harness.mjs` | first observations across independent connections |
 | `review-regressions.test.mjs` | `review-harness.mjs` (`geometry`, `shadow`) | geometry and shadow DOM regressions |
@@ -48,6 +48,7 @@ changes.
 - Windows open without taking focus (`showInactive`); leave the desktop alone during the run.
 - `review-harness.mjs` clicks immediately after `open` on a page without contentful paint in its root, which exercises the paint-holding wait (`FrameDriver.inputReady`); a dropped click there shows as `effect 0`.
 - `harness.mjs` uses `BrowserPolicy.manual()` with `consentHelperPath = build/native-consent.exe`. With that helper present, a manual-consent path can raise a real Windows consent prompt. Keep native helpers out of the repo `build/` (build them in an isolated copy, `build-release.md`) or run attended.
+- The HID/USB scenario clicks the local fixture in automation and handoff and checks Electron's real main-frame permission callback. The harness stops these fixture requests before device enumeration and feeds an empty synthetic offer through the actual session listener to verify cancellation. To check the native transition from permission check through device enumeration to the chooser event, set `WB_LIVE_NATIVE_DEVICES=1` and run `node --test tests/live/browser-host.test.mjs` separately. The native probe cancels every offer before device selection or consent. A chooser timeout after an allowed permission check identifies a stall before the selection broker. Physical selection and use are covered by the real-device checks.
 - For the sessions input-state check, set `WB_INPUT_HELPER` to a freshly built package's `bin/native-consent.exe`, or create only `build/input-state/` and compile `g++ -std=c++17 -O2 -static -municode native/consent.cpp -o build/input-state/native-consent.exe`. This separate path leaves the general harness's `build/native-consent.exe` absent. Electron `isFocused()` is thread-local activation, not proof of Win32 foreground; the helper must still reject another foreground owner. `WB_NATIVE_FOREGROUND_CHECK=1` adds an attended real foreground-idle check, outside the done criteria; otherwise it is explicitly printed `NOT_VERIFIED`.
 
 ## Where to add tests

@@ -7,15 +7,20 @@ import {
 } from './presentation.mjs';
 
 async function until(predicate, label) {
-  return bounded((async () => {
-    for (;;) {
-      const value = await predicate();
-      if (value) return value;
-      await pause(20);
-    }
-  })(), 8000, label);
+  const controller = new AbortController();
+  try {
+    return await bounded((async () => {
+      while (!controller.signal.aborted) {
+        const value = await predicate();
+        if (value) return value;
+        await pause(20, controller.signal);
+      }
+    })(), 8000, label);
+  } finally {
+    controller.abort();
+  }
 }
-export async function runAdditionalScenarios({ host, caller, tabId, port, check, permissionChecks, requestHeaders }) {
+export async function runAdditionalScenarios({ host, caller, tabId, port, check, permissionChecks, requestHeaders, nativeDeviceProbe }) {
   const call = args => host.execute(args, caller);
   const guest = pageContents(`http://127.0.0.1:${port}/`);
   const { frame, shield } = presentationOf(guest);
@@ -114,69 +119,88 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
       } finally { await call({ action: 'close_tab', tabId: opened.tabId }); }
     }
   });
-  await check('native HID/USB chooser admission reaches exact main frame; test deny sink cancels before any selection/UI/grant', async () => {
-    const isolated = await call({ action: 'open', url: `http://127.0.0.1:${port}/permissions` });
-    const before = permissionChecks.length;
-    const target = pageContents(`http://127.0.0.1:${port}/permissions`);
+  await check(`trusted HID/USB requests and chooser cancellation (${nativeDeviceProbe ? 'native enumeration' : 'synthetic device list'})`, async () => {
+    const url = `http://127.0.0.1:${port}/permissions`;
+    const isolated = await call({ action: 'open', url });
+    const target = pageContents(url);
     const productionChooser = host.permissions.choose;
     const admissions = [];
-    // Main-process TEST-ONLY deny sink. Production select-* listeners still
-    // prevent native default UI and run their real permission-check policy.
-    // Never select an offered device, call the broker or invoke Windows Hello.
-    host.permissions.choose = async (kind, _session, details, callback) => {
-      admissions.push({ kind, exactMainFrame: details.frame === target.mainFrame,
-        offeredList: Array.isArray(details.deviceList) });
-      callback();
+    if (nativeDeviceProbe) {
+      // Deny every native offer before opening a picker or granting a device.
+      host.permissions.choose = async (kind, _session, details, callback) => {
+        admissions.push({ kind, exactMainFrame: details.frame === target.mainFrame,
+          offeredList: Array.isArray(details.deviceList) });
+        callback();
+      };
+    }
+    const checkRequest = async (kind, dispatch) => {
+      const before = permissionChecks.length;
+      const admitted = admissions.length;
+      const attempts = () => target.executeJavaScript('deviceAttempts');
+      try {
+        await dispatch(`Request ${kind.toUpperCase()}`);
+        const permission = await until(() => permissionChecks.slice(before)
+          .find(check => check.kind === kind), `native ${kind} permission check`);
+        assert.equal(permission.allowed, true, JSON.stringify(permission));
+        assert.equal(permission.isMainFrame, true);
+        assert.equal(permission.requestingUrl, url);
+        assert.equal(permission.forwarded, nativeDeviceProbe);
+        if (nativeDeviceProbe) {
+          await until(() => admissions.length > admitted, `native ${kind} chooser admission`);
+          assert.deepEqual(admissions.slice(admitted), [{ kind, exactMainFrame: true, offeredList: true }]);
+        } else {
+          // Exercise the listener installed on the actual Electron session.
+          // An empty synthetic list reaches production cancellation without UI.
+          let prevented = false;
+          const callbacks = [];
+          assert.equal(target.session.emit(`select-${kind}-device`, { preventDefault() { prevented = true; } },
+            { frame: target.mainFrame, deviceList: [] }, (...args) => callbacks.push(args)), true);
+          assert.equal(prevented, true);
+          assert.deepEqual(callbacks, [[undefined]]);
+        }
+        const attempt = await until(async () => {
+          const latest = (await attempts()).at(-1);
+          return latest?.outcome !== 'pending' && latest;
+        }, `native ${kind} request cancellation`);
+        assert.deepEqual({ kind: attempt.kind, trusted: attempt.trusted, active: attempt.active },
+          { kind, trusted: true, active: true });
+        assert.equal(attempt.deviceCount ?? 0, 0, JSON.stringify(attempt));
+      } catch (error) {
+        console.error('Device fixture:', JSON.stringify({ kind, attempts: await attempts(), checks: permissionChecks.slice(before) }));
+        throw error;
+      }
     };
     try {
       for (const kind of ['hid', 'usb']) {
-        await call({ action: 'click', tabId: isolated.tabId, target: { name: `Request ${kind.toUpperCase()}`, exact: true } });
-        await until(() => admissions.some(a => a.kind === kind), `native ${kind} chooser admission`);
+        await checkRequest(kind, async name => {
+          const result = await call({ action: 'click', tabId: isolated.tabId, target: { name, exact: true } });
+          assert.equal(result.disposition, 'executed', rendered(result));
+        });
       }
-      assert.deepEqual(admissions, [
-        { kind: 'hid', exactMainFrame: true, offeredList: true },
-        { kind: 'usb', exactMainFrame: true, offeredList: true },
-      ]);
-      const result = await call({ action: 'evaluate', tabId: isolated.tabId, expression: `(async()=>{
-        const count=async(p)=>p.then(d=>d.length,e=>({error:e.name,message:e.message}));
-        return {hid:await count(navigator.hid.getDevices()),usb:await count(navigator.usb.getDevices())};
-      })()` });
-      assert.equal(result.disposition, 'executed', JSON.stringify({ result, checks: permissionChecks.slice(before) }));
-      assert.deepEqual(result.value, { hid: 0, usb: 0 }, JSON.stringify({ result, checks: permissionChecks.slice(before) }));
-      const native = permissionChecks.slice(before);
-      assert.ok(native.some(c => c.kind === 'hid' && c.allowed && c.isMainFrame), JSON.stringify(native));
-      assert.ok(native.some(c => c.kind === 'usb' && c.allowed && c.isMainFrame), JSON.stringify(native));
       assert.equal((await call({ action: 'permissions', tabId: isolated.tabId })).pending.length, 0);
       await call({ action: 'handoff', tabId: isolated.tabId });
       assertNative(target);
       await assert.rejects(call({ action: 'evaluate', tabId: isolated.tabId, expression: 'must-stay-blocked' }), /paused/);
-      const manualStart = permissionChecks.length;
-      // TEST-ONLY native renderer input exercises permission admission during
-      // handoff, when the shield is removed from the live page. The deny sink
-      // above still prevents selection, UI, Windows approval and physical
-      // device I/O; no user-activation flag is injected.
       for (const kind of ['hid', 'usb']) {
-        const point = await target.executeJavaScript(`(()=>{
-          const button=Array.from(document.querySelectorAll('button'))
-            .find(b=>b.textContent===${JSON.stringify(`Request ${kind.toUpperCase()}`)});
-          const r=button.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};
-        })()`);
-        target.focus();
-        target.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 });
-        target.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 });
-        await until(() => permissionChecks.slice(manualStart).some(c => c.kind === kind), `native handoff ${kind} check`);
-        assert.ok(permissionChecks.slice(manualStart).some(c => c.kind === kind && c.allowed && c.isMainFrame),
-          JSON.stringify(permissionChecks.slice(manualStart)));
-        await until(() => admissions.filter(a => a.kind === kind).length === 2, `native handoff ${kind} deny sink`);
+        await checkRequest(kind, async name => {
+          // A real renderer click during handoff supplies its own activation.
+          const point = await target.executeJavaScript(`(()=> {
+            const button = Array.from(document.querySelectorAll('button')).find(b => b.textContent === ${JSON.stringify(name)});
+            const r = button.getBoundingClientRect();
+            return {x:Math.round(r.x+r.width/2), y:Math.round(r.y+r.height/2)};
+          })()`);
+          target.focus();
+          target.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 });
+          target.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 });
+        });
       }
-      const manual = await target.executeJavaScript(`(async()=>{
-        const count=async(p)=>p.then(d=>d.length,e=>({error:e.name,message:e.message}));
-        return {hid:await count(navigator.hid.getDevices()),usb:await count(navigator.usb.getDevices())};
-      })()`);
-      assert.deepEqual(manual, { hid: 0, usb: 0 });
-      const manualChecks = permissionChecks.slice(manualStart);
-      assert.ok(manualChecks.some(c => c.kind === 'hid' && c.allowed && c.isMainFrame), JSON.stringify(manualChecks));
-      assert.ok(manualChecks.some(c => c.kind === 'usb' && c.allowed && c.isMainFrame), JSON.stringify(manualChecks));
+      if (nativeDeviceProbe) {
+        const grants = await bounded(target.executeJavaScript(`Promise.all([
+          navigator.hid.getDevices().then(devices => devices.length),
+          navigator.usb.getDevices().then(devices => devices.length),
+        ])`), 8000, 'enumeration of granted devices');
+        assert.deepEqual(grants, [0, 0]);
+      }
     } finally {
       host.permissions.choose = productionChooser;
       await call({ action: 'close_tab', tabId: isolated.tabId });

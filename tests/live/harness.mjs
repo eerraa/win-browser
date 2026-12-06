@@ -93,8 +93,23 @@ function serve() {
       return res.end(`<!doctype html><title>Toolbar fixture ${name}</title><h1>Toolbar page ${name}</h1>`);
     }
     if (req.url === '/permissions') return res.end(`<!doctype html><h1>Local native permission admission fixture</h1>
-      <button onclick="navigator.hid.requestDevice({filters:[]}).catch(()=>{})">Request HID</button>
-      <button onclick="navigator.usb.requestDevice({filters:[]}).catch(()=>{})">Request USB</button>`);
+      <button onclick="request(event,'hid')">Request HID</button>
+      <button onclick="request(event,'usb')">Request USB</button>
+      <script>
+        window.deviceAttempts = [];
+        async function request(event, kind) {
+          const attempt = {kind, trusted: event.isTrusted, active: navigator.userActivation.isActive, outcome: 'pending'};
+          deviceAttempts.push(attempt);
+          try {
+            const devices = await navigator[kind].requestDevice({filters:[]});
+            attempt.outcome = 'resolved';
+            attempt.deviceCount = Array.isArray(devices) ? devices.length : 1;
+          } catch (error) {
+            attempt.outcome = error.name;
+            attempt.message = error.message;
+          }
+        }
+      </script>`);
     if (req.url === '/enter') return res.end(`<!doctype html><title>Enter fixture</title>
       <form action="/enter-submitted"><label>Query <input name="q"></label><button>Search</button></form>
       <form action="/enter-handled"><label>Handled <input name="h"></label><output>0</output></form>
@@ -131,14 +146,21 @@ try {
   const port = await serve();
   await app.whenReady();
   const permissionChecks = [];
+  const nativeDeviceProbe = process.env.WB_LIVE_NATIVE_DEVICES === '1';
+  const deviceFixtureURL = `http://127.0.0.1:${port}/permissions`;
   const sessionPrototype = Object.getPrototypeOf(session.defaultSession);
   const originalCheck = sessionPrototype.setPermissionCheckHandler;
   sessionPrototype.setPermissionCheckHandler = function(handler) {
     return originalCheck.call(this, handler && ((...args) => {
+      const [wc, kind, requestingOrigin, details] = args;
       const allowed = handler(...args);
-      permissionChecks.push({ kind: args[1], allowed, isMainFrame: args[3].isMainFrame,
-        requestingOrigin: args[2], requestingUrl: args[3].requestingUrl, securityOrigin: args[3].securityOrigin });
-      return allowed;
+      // Stop only this fixture before Chromium enumerates physical devices.
+      // The real handler still makes the ownership and presentation decision.
+      const forwarded = allowed && (nativeDeviceProbe || !['hid', 'usb'].includes(kind)
+        || wc?.mainFrame?.url !== deviceFixtureURL);
+      permissionChecks.push({ kind, allowed, forwarded, isMainFrame: details.isMainFrame,
+        requestingOrigin, requestingUrl: details.requestingUrl, securityOrigin: details.securityOrigin });
+      return forwarded;
     }));
   };
   host = new BrowserHost({
@@ -389,7 +411,7 @@ try {
     pageMenu.items.find(i => i.label === 'Stop automation').click();
     await assert.rejects(call({ action: 'fill', tabId, target: { name: 'Name' }, text: 'no' }), /paused/i);
   });
-  await runAdditionalScenarios({ host, caller, tabId, port, check, permissionChecks, requestHeaders });
+  await runAdditionalScenarios({ host, caller, tabId, port, check, permissionChecks, requestHeaders, nativeDeviceProbe });
   console.log(`BROWSER_CONTRACT_PASSED ${JSON.stringify(cases)}`);
   await host.close();
   for (const server of servers) server.close();

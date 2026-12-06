@@ -17,10 +17,19 @@ async function launch(data, argument, marker) {
   let stdout = '', stderr = '';
   child.stdout.on('data', chunk => { stdout += chunk; });
   child.stderr.on('data', chunk => { stderr += chunk; });
-  const timer = setTimeout(() => child.kill(), 140_000);
+  let timer;
   const code = await new Promise(resolve => {
-    child.on('error', error => { stderr += `${error.stack}\n`; resolve(-1); });
-    child.on('exit', resolve);
+    timer = setTimeout(() => {
+      stderr += 'Electron did not close after 140 seconds\n';
+      child.kill();
+      // A stuck native backend can leave inherited pipes open after kill.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      resolve(null);
+    }, 140_000);
+    child.once('error', error => { stderr += `${error.stack}\n`; resolve(-1); });
+    child.once('close', resolve);
   }).finally(() => clearTimeout(timer));
   await Promise.all([
     writeFile(path.join(data, 'stdout.log'), stdout),
