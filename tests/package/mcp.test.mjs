@@ -215,6 +215,12 @@ test('packaged Camoufox investigates, resolves and cites selected evidence over 
   assert.equal(site.mapRequests, 0);
   const upload = { action: 'upload', tabId: workflow.tabId, target: { selector: 'input[type=file]' }, files: [map] };
   assert.match(textOf(await connection.call(upload)), /INVALID_UPLOAD_FILE/);
+  await workflow.click('Choose local file');
+  const picker = await until(async () => dataOf(await connection.call({ action: 'requests', tabId: workflow.tabId }))
+    .pending.find(request => request.kind === 'file-picker'), 'investigation fixture file picker');
+  const response = await connection.call({ action: 'respond', tabId: workflow.tabId,
+    requestRef: picker.requestRef, response: { files: [map] } });
+  assert.equal(dataOf(response).code, 'INVALID_UPLOAD_FILE');
 
   const other = await plainClient(t, context);
   const otherPage = await other.call({ action: 'open', url: site.url });

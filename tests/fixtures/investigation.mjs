@@ -41,9 +41,11 @@ const loadBundle=()=>new Promise(r=>{const s=document.createElement('script');s.
 const parent = `<!doctype html><html data-frame="page"><meta charset="utf-8"><title>Investigation fixture</title>
 <form><label>Reference <input value="example"></label><button value="ok">Submit normally</button><button value="fail">Submit with error</button></form>
 <p id="ready">Fixture ready</p><p role="status" id="result"></p><button id="load">Load bundle</button><button id="duplicate">Load bundle again</button>
+<label>Attachment <input id="attachment" type="file"></label><button id="choose">Choose local file</button>
 <iframe title="Other frame" src="/frame"></iframe>
 <script>${loadScript}
 document.querySelector('#load').onclick=()=>{loadBundle();document.querySelector('iframe').contentWindow.postMessage('load',location.origin);};
+document.querySelector('#choose').onclick=()=>document.querySelector('#attachment').click();
 document.querySelector('#duplicate').onclick=()=>loadBundle().then(()=>document.querySelector('#result').textContent='Bundle loaded again');
 document.querySelector('form').onsubmit=async event=>{
   event.preventDefault();
