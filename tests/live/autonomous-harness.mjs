@@ -55,7 +55,6 @@ const caller = {
   assertLive() { controller.signal.throwIfAborted(); },
 };
 const call = args => host.execute(args, caller);
-// Page text is printed as JSON string literals.
 const has = (state, text) => rendered(state).includes(JSON.stringify(text).slice(1, -1));
 async function pending(tabId, kind) {
   const state = await call({ action: 'requests', tabId });
@@ -154,8 +153,6 @@ try {
   const menu = label => menus.get(frame).items.find(item => item.label === label).click();
   const resume = async () => {
     menu('Resume automation');
-    // Electron's native MenuItem wrapper returns before its async handler ends.
-    // Wait for that one accepted menu operation; never repeat the gesture.
     const end = Date.now() + 5000;
     while (Date.now() < end) {
       const tab = (await call({ action: 'list_tabs' })).tabs.find(item => item.tabId === tabId);

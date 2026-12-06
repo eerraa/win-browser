@@ -1,8 +1,4 @@
 'use strict';
-// Trusted toolbar controller of a plugin-owned browser window. It runs only in
-// this toolbar document's isolated preload world and exposes nothing to any
-// page world. It renders state from the main process and sends fixed action
-// names; the main process enforces every mode rule for those actions.
 const { ipcRenderer } = require('electron');
 
 const ACTION = 'independent-browser:toolbar';
@@ -41,7 +37,6 @@ window.addEventListener('DOMContentLoaded', () => {
     $('stop-icon').hidden = !state.loading;
     document.body.classList.toggle('loading', state.loading);
     address.readOnly = !state.editable;
-    // Never overwrite text the person is still editing.
     if (document.activeElement !== address || !state.editable) address.value = state.url;
     $('security').hidden = !state.url;
     $('security').dataset.secure = String(state.secure);

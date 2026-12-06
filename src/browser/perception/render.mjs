@@ -1,6 +1,3 @@
-// Agent-facing text projection of the page model (decision D13): snapshot,
-// diff, find and text; the MCP layer adds the status line (src/mcp/tool.mjs).
-// Grammar: docs/agents/contracts.md.
 import { subtree } from './model.mjs';
 import { redactURL } from '../common/redact.mjs';
 
@@ -12,28 +9,20 @@ const LIVE_CHARS = 160;
 const DIFF_LINES = 60;
 const REFERABLE = new Set(['i', 'c', 'f', 'l', 'm']);
 
-/** Token estimate: ASCII chars / 3.7 + 1.1 per non-ASCII char. */
 export function estimateTokens(text) {
   let ascii = 0, other = 0;
   for (const char of text) (char.charCodeAt(0) < 128 ? ascii++ : other++);
   return Math.round(ascii / 3.7 + other * 1.1);
 }
-// Page text is always a JSON string literal. Line and paragraph separators,
-// NEL and bidi controls are escaped too, so page text can never start a new
-// line or visually reorder a line of the result.
 const UNSAFE = /[\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 export const quote = value => JSON.stringify(String(value ?? ''))
   .replace(UNSAFE, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const clip = (value, max) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
 const host = url => { try { return new URL(url).host; } catch { return ''; } };
 const withoutHash = url => url.split('#', 1)[0];
-// Roles and states are walker vocabulary; anything else prints as generic.
 const safeRole = role => (/^[a-z][a-z0-9-]{0,30}$/.test(role) ? role : 'generic');
 const safeState = state => /^[a-z][a-z0-9=_-]{0,30}$/i.test(state);
-/** URL for display: credentials, sensitive parameters and fragments redacted. */
 export const displayURL = url => redactURL(String(url ?? ''));
-// Same-document fragment links say nothing a name does not; same-origin links
-// are shown as a path.
 function shortHref(href, page, max) {
   if (!href || /^javascript:/i.test(href) || withoutHash(href) === withoutHash(page ?? '')) return '';
   try {
@@ -43,7 +32,6 @@ function shortHref(href, page, max) {
   } catch { return ''; }
 }
 
-/** One line without indentation or ref. */
 export function formatItem(item, { mode = 'default', model, showHref = false } = {}) {
   const full = mode === 'full';
   const name = item.name ? ` ${quote(clip(item.name, NAME_CHARS[full ? 'full' : 'default']))}` : '';
@@ -63,12 +51,8 @@ export function formatItem(item, { mode = 'default', model, showHref = false } =
   const href = (showHref || full) && item.role === 'link' ? shortHref(item.href, model?.url, full ? 80 : 40) : '';
   return `${safeRole(item.role)}${name}${states.length ? ` ${states.join(' ')}` : ''}${value}${href ? ` ${href}` : ''}`;
 }
-// What a diff compares: the default-mode line without href, so a change in
-// how a line was printed (mode, duplicate-name hrefs) is never a page change.
 const canonical = (item, model) => formatItem(item, { mode: 'default', model });
 
-// Which items a view prints. Default: what is on screen and uncovered, plus
-// live regions and the focused control wherever they are.
 function selection(model, { mode, scopeKey, depth }) {
   const items = scopeKey ? subtree(model, scopeKey) : model.items;
   const full = mode === 'full' || !!scopeKey;
@@ -90,7 +74,6 @@ function selection(model, { mode, scopeKey, depth }) {
     else show = false;
     if (show) printed.add(item.key);
   }
-  // Containers and iframes print when something inside them prints.
   const inSelection = new Set(items.map(item => item.key));
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index];
@@ -150,11 +133,6 @@ function summaries(model, items, printed, full) {
   return lines;
 }
 
-/**
- * Snapshot body. refFor(item) issues the item's ref; it is called only for
- * lines that survive the budget. Returns the text and the agent view used as
- * the next diff base.
- */
 export function renderSnapshot(model, { mode = 'default', scopeKey, depth, budget, refFor = () => null } = {}) {
   const { items, printed, indentOf, deeper, full } = selection(model, { mode, scopeKey, depth });
   const names = new Map();
@@ -170,7 +148,6 @@ export function renderSnapshot(model, { mode = 'default', scopeKey, depth, budge
       indent: indentOf(item), prio: item.kind === 't' ? (sub ? 3 : 2) : (sub ? 1 : 0),
     });
   }
-  // Summary lines go after the last row of their frame.
   const summary = summaries(model, items, printed, full);
   const out = [];
   const lastRow = new Map();
@@ -203,13 +180,11 @@ export function renderSnapshot(model, { mode = 'default', scopeKey, depth, budge
   }
   if (model.capped) out.push({ summary: true, content: 'partial page: element scan capped', indent: 0 });
 
-  // Budget: drop the least important rows from the end, never a partial line.
   const limit = budget ?? BUDGETS[scopeKey ? 'scope' : full ? 'full' : 'default'];
   const cost = row => estimateTokens(`${' '.repeat(row.indent)}${row.summary || !REFERABLE.has(row.item.kind) ? '' : 'e1000 '}${row.content}\n`);
   const costs = out.map(cost);
   let total = costs.reduce((sum, value) => sum + value, 0);
   let dropped = 0;
-  // Mark, then filter once: linear in the number of rows.
   const drop = new Uint8Array(out.length);
   for (let prio = 3; prio >= 0 && total > limit; prio--) {
     for (let index = out.length - 1; index >= 0 && total > limit; index--) {
@@ -239,19 +214,10 @@ export function renderSnapshot(model, { mode = 'default', scopeKey, depth, budge
   return { text, view, lines: out.length };
 }
 
-/** Header lines after the status line. */
 export function renderHeader(model, { points = false } = {}) {
   return `page ${quote(model.title)} ${displayURL(model.url)}\nview ${model.viewport.w}x${model.viewport.h} scroll ${Math.round(model.scroll.y)}/${model.scroll.height}${points ? ' points' : ''}`;
 }
 
-/**
- * Changes since the agent's last view of this tab. Additions: everything a
- * default view prints now that the agent was not shown (new content, and
- * content that scrolled in, was uncovered, or was cut by a budget before;
- * live regions and text included). Changes and removals cover everything the
- * agent was shown. New items that would not print are counted as offscreen.
- * isGone(key, ref) tells a removed node from one that is only hidden now.
- */
 export function renderDiff(model, base, { from, to, refFor = () => null, isGone = () => true } = {}) {
   const { printed } = selection(model, { mode: 'default' });
   const view = { known: new Set(model.items.map(item => item.key)), lines: new Map(base.lines), refs: new Map(base.refs) };
@@ -309,10 +275,6 @@ export function renderDiff(model, base, { from, to, refFor = () => null, isGone 
   };
 }
 
-/**
- * Text/regex search over the full model (semantic matcher, match.mjs), with the
- * nearest referable ancestors as context. Sensitive values are never matched.
- */
 export function renderFind(model, query, { match, refFor = () => null, limit = 20 } = {}) {
   const hits = [];
   model.items.forEach((item, index) => {
@@ -322,7 +284,6 @@ export function renderFind(model, query, { match, refFor = () => null, limit = 2
     const result = match(query, fields);
     if (result) hits.push({ item, index, score: result.score, complete: result.matched === result.terms });
   });
-  // Elements matching every term make partial (some-term) matches noise.
   if (hits.some(hit => hit.complete)) hits.splice(0, hits.length, ...hits.filter(hit => hit.complete));
   hits.sort((a, b) => b.score - a.score || a.index - b.index);
   const view = { lines: new Map(), refs: new Map() };
@@ -342,7 +303,6 @@ export function renderFind(model, query, { match, refFor = () => null, limit = 2
   return { text: `find ${quote(query)}: ${hits.length} match${hits.length === 1 ? '' : 'es'}${lines.length ? `\n${lines.join('\n')}` : ''}`, view, count: hits.length };
 }
 
-/** Readable text of every frame, in order (mode `text`); whole lines within the token budget. */
 export function renderText(model, { limit = BUDGETS.text } = {}) {
   const parts = [];
   let frameId = model.rootId;
@@ -351,14 +311,11 @@ export function renderText(model, { limit = BUDGETS.text } = {}) {
       frameId = item.frameId;
       parts.push(`iframe ${quote(host(model.frames.get(frameId)?.url ?? ''))}`);
     }
-    // Every page string is a quoted literal after a fixed marker, so page
-    // text can never forge a status, signal or ref line.
     if (item.kind === 't') parts.push(`text ${quote(item.name)}`);
     else if (item.kind === 'h') parts.push(`h${item.level ?? 2} ${quote(item.name)}`);
     else if (item.kind === 'l' && item.value) parts.push(`${safeRole(item.role)} =${quote(item.value)}`);
     else if (item.kind === 'i' && item.name) parts.push(`${safeRole(item.role)} ${quote(item.name)}`);
   }
-  // Budgets are estimated tokens everywhere (estimateTokens); never a partial line.
   let total = 0, kept = 0;
   for (; kept < parts.length; kept++) {
     const cost = estimateTokens(`${parts[kept]}\n`);

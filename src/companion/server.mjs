@@ -1,6 +1,3 @@
-// Shared companion named-pipe RPC server, gateway PSK authentication, and
-// teardown lifecycle for both the pure-Node Camoufox companion and the Electron
-// fallback companion. Keeps security-critical auth/teardown logic in one place.
 import net from 'node:net';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { BrowserPolicy } from '../shared/policy.mjs';
@@ -8,7 +5,6 @@ import { loadUserPreferences } from '../shared/preferences.mjs';
 import { analysisEnabled } from '../shared/paths.mjs';
 import { RpcPeer } from '../shared/rpc.mjs';
 
-// Under MCP stdio connection authority the gateway connection is the sole caller.
 export const CONNECTION_CALLER = 'mcp-connection';
 
 export function normalizePrefsSnapshot(snapshot) {
@@ -47,7 +43,6 @@ export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazy
     } catch {
       process.stderr.write('Gateway shutdown notification unavailable; continuing companion teardown.\n');
     }
-    // Let the revocation response's microtasks queue their bytes before flush.
     setImmediate(async () => {
       try {
         try { await primary?.flush(); }

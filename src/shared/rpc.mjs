@@ -10,7 +10,6 @@ function errorData(error) {
     code: typeof error?.code === 'string' ? error.code : 'RPC_ERROR',
     message: String(error?.message ?? error),
     ...(Array.isArray(error?.candidates) ? { candidates: error.candidates } : {}),
-    // The not-executed disposition of a browser input that never dispatched.
     ...(error?.requestedInputDispatched === false ? {
       requestedInputDispatched: false,
       ...(typeof error.preparation === 'string' ? { preparation: error.preparation } : {}),
@@ -19,11 +18,6 @@ function errorData(error) {
   };
 }
 
-/** Private, bounded JSON-lines transport over an owned stream. Authentication
- * belongs to the companion's hello handler, never to a web page. Cancellation
- * releases a waiting client but does not claim that dispatched browser work
- * stopped; the browser's actual-operation fence remains authoritative.
- */
 export class RpcPeer extends EventEmitter {
   #stream;
   #handler;
@@ -123,7 +117,7 @@ export class RpcPeer extends EventEmitter {
     if (!identifier(message.id)) throw failure('INVALID_FRAME', 'Local request identity is missing');
     if (typeof message.method !== 'string') {
       const pending = this.#pending.get(message.id);
-      if (!pending) return; // A late response cannot resurrect a cancelled call.
+      if (!pending) return;
       if (plain(message.error)) {
         pending.reject(Object.assign(new Error(String(message.error.message)), message.error));
       } else if (Object.hasOwn(message, 'result')) pending.resolve(message.result);

@@ -1,17 +1,11 @@
-// Asynchronous browser events since the agent's last view, one line each.
-// Queued per caller session; a result drains the session's queue, current tab
-// first. Signals report; they never authorize or replay anything.
-
 import { displayURL, quote } from '../perception/render.mjs';
 
 const MAX_QUEUED = 50;
-// Kinds that carry no page content; everything else is private outside automation.
 export const CONTROL_SIGNALS = new Set(['state', 'closed']);
 const clip = (value, max) => { const text = String(value ?? ''); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 const size = bytes => (!Number.isFinite(bytes) || bytes <= 0 ? ''
   : bytes < 1024 ? ` ${bytes} B` : bytes < 1048576 ? ` ${Math.round(bytes / 1024)} KB` : ` ${(bytes / 1048576).toFixed(1)} MB`);
 
-// Kinds whose newer entry replaces an older one of the same tab (and id).
 const LATEST = new Set(['navigated', 'title', 'loading', 'state', 'requests']);
 const SUMMED = new Set(['console', 'network']);
 
@@ -40,14 +34,12 @@ export class SignalQueue {
     queue.push({ ...signal });
     if (queue.length > MAX_QUEUED) queue.splice(0, queue.length - MAX_QUEUED);
   }
-  /** Removes and returns the session's signals, those of `tabId` first. */
   drain(sessionId, tabId) {
     const queue = this.#queues.get(sessionId) ?? [];
     this.#queues.delete(sessionId);
     return [...queue.filter(entry => entry.tabId === tabId), ...queue.filter(entry => entry.tabId !== tabId)];
   }
   end(sessionId) { this.#queues.delete(sessionId); }
-  /** Drops a tab's queued page-content signals (a handoff began). */
   purge(sessionId, tabId) {
     const queue = this.#queues.get(sessionId);
     if (!queue) return;

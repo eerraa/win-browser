@@ -8,7 +8,6 @@ import { assertShielded, frameOf, menu, pageContents, presentationOf, refOf, too
 
 const directory = process.argv[2];
 app.setPath('userData', path.join(directory, 'electron'));
-// Capture only native Menu objects inside this private main-process harness.
 const setMenu = BrowserWindow.prototype.setMenu;
 BrowserWindow.prototype.setMenu = function(value) {
   this.__independentBrowserTestMenu = value;
@@ -122,7 +121,6 @@ self.addEventListener('fetch', event => {
   const page = pageContents(url);
   const { frame } = presentationOf(page);
 
-  // 1. Console, uncaught exception, browser log, worker and cross-origin frame entries from load time.
   const consoleRows = await until(async () => {
     const result = await call({ action: 'console', tabId });
     const text = JSON.stringify(result.rows ?? []);
@@ -142,7 +140,6 @@ self.addEventListener('fetch', event => {
   assert.doesNotMatch(JSON.stringify(rows), new RegExp(SECRET));
   console.log('PASS console, exceptions, worker and frame entries, URL redaction in messages');
 
-  // 2. Network rows, status, redaction, detail and body.
   const network = await until(async () => {
     const result = await call({ action: 'network', tabId });
     const done = path => result.rows?.find(row => row.u.includes(path) && row.s);
@@ -157,7 +154,6 @@ self.addEventListener('fetch', event => {
   const detail = measure('network-detail', await call({ action: 'network', tabId, id: ok.id }));
   assert.equal(detail.reqHeaders.Authorization, '[redacted]');
   assert.equal(detail.reqHeaders['X-Api-Key'], '[redacted]');
-  // Chromium omits Set-Cookie from responseReceived; when present it must be redacted.
   for (const name of ['Set-Cookie', 'set-cookie']) assert.ok([undefined, '[redacted]'].includes(detail.resHeaders[name]));
   assert.ok(!network.rows.some(row => row.st === 'run'), 'Cross-target requests (frame document, worker script) complete');
   assert.ok(!rows.some(row => row.at?.startsWith('node:electron')), 'Electron runtime warnings are not page output');
@@ -167,8 +163,6 @@ self.addEventListener('fetch', event => {
   assert.doesNotMatch(JSON.stringify([network, detail, echo]), new RegExp(SECRET));
   const body = measure('network-body', await call({ action: 'network', tabId, id: ok.id, body: true }));
   assert.deepEqual(JSON.parse(body.body), { ok: true, value: 'fixture body', access_token: '[redacted]', refresh_token: '[redacted]' });
-  // Chromium keeps one requestId per redirect chain: the 302 hop is its own
-  // row, never serves the final hop's body, and its Location is redacted.
   const hop = network.rows.find(row => row.u.endsWith('/api/redirect'));
   const final = network.rows.find(row => row.u.includes('/api/final'));
   assert.deepEqual([hop.s, final.s], [302, 200]);
@@ -178,8 +172,6 @@ self.addEventListener('fetch', event => {
   await assert.rejects(call({ action: 'network', tabId, id: hop.id, body: true }), error => error.code === 'BODY_UNAVAILABLE');
   assert.equal(JSON.parse((await call({ action: 'network', tabId, id: final.id, body: true })).body).final, true);
   assert.doesNotMatch(JSON.stringify([network, body, hopDetail]), new RegExp(SECRET));
-  // An out-of-process frame document is one row, never a phantom incomplete
-  // one, at load and on a later navigation of that frame.
   await call({ action: 'evaluate', tabId, expression: `new Promise(resolve => { const f = document.querySelector('iframe'); f.onload = () => resolve(true); f.src = ${JSON.stringify(`${cross}/frame?again`)}; })` });
   const frameRows = await until(async () => {
     const rows = (await call({ action: 'network', tabId, filter: '/frame' })).rows ?? [];
@@ -192,16 +184,13 @@ self.addEventListener('fetch', event => {
   }
   console.log('PASS network status, redaction, details, body redaction, redirect hops and out-of-process frame documents');
 
-  // 3. Incremental console reads.
   const cursor = (await call({ action: 'console', tabId })).next;
   assert.equal((await call({ action: 'console', tabId, since: cursor })).rows, undefined);
-  // The agent's own isolated world is not page output; the page world is.
   await call({ action: 'evaluate', tabId, expression: 'console.warn("isolated agent output"); 1' });
   await call({ action: 'evaluate', tabId, world: 'page', expression: 'console.warn("after cursor"); 1' });
   assert.deepEqual((await call({ action: 'console', tabId, since: cursor })).rows.map(row => [row.lv, row.msg]), [['warn', 'after cursor']]);
   console.log('PASS incremental console cursor, isolated-world output excluded');
 
-  // 4. Page world: side-effect-free read, refusal, isolated contrast and explicit opt-in.
   assert.deepEqual(measure('console-expression', await call({ action: 'console', tabId, expression: 'window.secretGlobal.answer' })),
     { tabId, sessionId: 'ctx1', sessionName: 'Default', type: 'number', value: 42 });
   assert.match((await call({ action: 'console', tabId, expression: 'window.secretGlobal' })).preview, /answer: 42/);
@@ -211,7 +200,6 @@ self.addEventListener('fetch', event => {
   const main = await call({ action: 'evaluate', tabId, world: 'page', expression: 'window.secretGlobal.answer = 7; window.secretGlobal.answer' });
   assert.deepEqual([main.disposition, main.value], ['executed', 7]);
   assert.equal((await call({ action: 'console', tabId, expression: 'window.secretGlobal.answer' })).value, 7);
-  // A read that never ends is terminated at its timeout; the page keeps working.
   const timeoutStarted = Date.now();
   await assert.rejects(call({ action: 'console', tabId, expression: 'for(;;){}' }), error => error.code === 'SCRIPT_TIMEOUT');
   const timeoutMs = Date.now() - timeoutStarted;
@@ -219,7 +207,6 @@ self.addEventListener('fetch', event => {
   assert.equal((await call({ action: 'console', tabId, expression: 'window.secretGlobal.answer' })).value, 7);
   console.log('PASS page-world read, side-effect refusal, timeout and page-world evaluate');
 
-  // 5. Inspect by ref (refs stay valid) and by selector for hidden elements.
   const observed = await call({ action: 'observe', tabId });
   const ref = refOf(observed, 'button', 'Go');
   const inspected = measure('inspect', await call({ action: 'inspect', tabId, ref, values: ['color'] }));
@@ -239,13 +226,11 @@ self.addEventListener('fetch', event => {
   assert.deepEqual([ghost.style.visibility, ghost.visible], ['hidden', false]);
   console.log('PASS inspect by ref and selector');
 
-  // 6. Performance snapshot.
   const performance = measure('performance', await call({ action: 'performance', tabId }));
   assert.ok(performance.m.nodes > 0 && performance.m.heapMB > 0);
   assert.equal(performance.nav.type, 'navigate');
   console.log('PASS performance snapshot');
 
-  // 7. Handoff privacy and human DevTools.
   const consoleCursor = (await call({ action: 'console', tabId })).next;
   await call({ action: 'evaluate', tabId, expression: 'fetch("/api/slow").then(() => console.log("slow done")); 1' });
   const slow = await until(async () => (await call({ action: 'network', tabId, filter: '/api/slow' })).rows?.[0], 'slow request in flight');
@@ -283,7 +268,6 @@ self.addEventListener('fetch', event => {
   await assert.rejects(call({ action: 'network', tabId, id: slow.id, body: true }), error => error.code === 'BODY_UNAVAILABLE');
   console.log('PASS handoff entries withheld, in-flight request incomplete, human DevTools handoff-only');
 
-  // 8. The agent's CDP session keeps working after human DevTools attached and closed.
   const nextCursor = (await call({ action: 'console', tabId })).next;
   await call({ action: 'evaluate', tabId, world: 'page', expression: 'console.error("after devtools"); 1' });
   assert.deepEqual((await call({ action: 'console', tabId, since: nextCursor })).rows.map(row => row.msg), ['after devtools']);
@@ -295,9 +279,6 @@ self.addEventListener('fetch', event => {
   assert.ok((await call({ action: 'performance', tabId })).m.nodes > 0);
   console.log('PASS agent CDP session after human DevTools');
 
-  // 9. Two windows of one profile: tab A stays in automation while the person
-  // uses tab B; the profile's service worker serves both, so its activity
-  // during B's handoff never reaches A's records.
   const swA = await call({ action: 'open', url: `${url}swp/a` });
   const pageA = pageContents(`${url}swp/a`);
   await until(() => pageA.executeJavaScript('navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)'), 'service worker controls tab A');

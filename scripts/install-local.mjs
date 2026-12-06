@@ -1,14 +1,3 @@
-// Local install (build-release.md Local install): one single-root home folder
-// per machine with a stable `current` junction that every MCP host registers:
-//   <root>\win-browser\                                      managed home dir
-//   <root>\win-browser\current                               junction → versions\v<ver>\win-browser
-//   <root>\win-browser\versions\v<ver>\win-browser           SHA-256 verified immutable installs
-//   <root>\win-browser\engines\camoufox\<pin>                shared versioned Camoufox runtime
-//
-// Also migrates legacy v0.7.0 installs where <root>\win-browser was a junction
-// beside <root>\win-browser-versions and <root>\win-browser-runtime without
-// disrupting live processes from an earlier version.
-//   node scripts/install-local.mjs <absolute install root> [<release dir>] [<camoufox dir>] [--no-prune]
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, link, lstat, mkdir, readFile, readdir, readlink, rename, rm, rmdir, stat, symlink, unlink } from 'node:fs/promises';
@@ -20,7 +9,6 @@ export const HOME = 'win-browser';
 export const CURRENT = 'current';
 export const VERSIONS_DIR = 'versions';
 export const ENGINES_DIR = 'engines';
-// Legacy sibling directory names (v0.7.0 and earlier); kept exported for migration & tests.
 export const STABLE = HOME;
 export const LEGACY_VERSIONS = 'win-browser-versions';
 export const LEGACY_RUNTIME = 'win-browser-runtime';
@@ -44,7 +32,6 @@ async function listFiles(directory, prefix = '') {
   return found;
 }
 
-/** Parse release per-file sha256 manifest into Map<relativePath, sha256>. */
 function parseSums(sums) {
   return new Map(sums.trim().split(/\r?\n/).map(line => {
     const match = line.match(/^([0-9a-f]{64}) {2}win-browser\/(.+)$/);
@@ -53,7 +40,6 @@ function parseSums(sums) {
   }));
 }
 
-/** The folder holds exactly the release's files, each with its recorded sha256. */
 export async function verify(directory, sums) {
   const expected = sums instanceof Map ? sums : parseSums(sums);
   const actual = await listFiles(directory);
@@ -65,13 +51,6 @@ export async function verify(directory, sums) {
   }
 }
 
-/**
- * Stage `win-browser/` by hard-linking byte-identical files from existing
- * verified immutable sibling installs on the same volume (MSIX-style NTFS
- * deduplication), falling back to copyFile for new/changed files or when hard
- * linking is unavailable. Preserves real directories, exact paths, and full
- * per-file SHA-256 verification without junctions inside version folders.
- */
 async function stageReleaseFiles({ sourceDir, destDir, expected, siblingDirs }) {
   await mkdir(destDir, { recursive: true });
   let hardLinkedFiles = 0;
@@ -95,7 +74,6 @@ async function stageReleaseFiles({ sourceDir, destDir, expected, siblingDirs }) 
         savedBytes += srcStat.size;
         break;
       } catch {
-        // Candidate absent, modified, or cross-volume/unsupported hard link; try next sibling or copy.
       }
     }
     if (!linked) {
@@ -106,7 +84,6 @@ async function stageReleaseFiles({ sourceDir, destDir, expected, siblingDirs }) 
   return { hardLinkedFiles, copiedFiles, savedBytes };
 }
 
-/** Recursively mirror a directory via NTFS hard-links (falling back to copyFile cross-volume). */
 async function mirrorDirectoryHardLink(srcDir, dstDir) {
   await mkdir(dstDir, { recursive: true });
   let hardLinked = 0;
@@ -131,7 +108,6 @@ async function mirrorDirectoryHardLink(srcDir, dstDir) {
   return { hardLinked, copied };
 }
 
-/** Lower-cased image paths of running processes (read-only listing). */
 export function runningImages() {
   const shell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
@@ -140,7 +116,6 @@ export function runningImages() {
   return [].concat(JSON.parse(output.trim() || '[]')).map(image => image.toLowerCase());
 }
 
-// 'none', 'junction' (Node reports a junction as a symbolic link), 'dir', or 'other'.
 async function kindOf(location) {
   try {
     const info = await lstat(location);
@@ -210,7 +185,7 @@ async function swapJunction(linkPath, targetPath) {
       await rename(linkPath, old);
       try { await rename(next, linkPath); }
       catch (error) { await rename(old, linkPath); throw error; }
-      await unlink(old); // Removes the junction link only.
+      await unlink(old);
     } else {
       await rename(next, linkPath);
     }
@@ -354,13 +329,12 @@ export async function install({ root, release, running = runningImages, camoufox
           await rename(nextHome, home);
           await symlink(finalTarget, currentLink, 'junction');
         } catch (error) {
-          // Best-effort rollback to keep the legacy junction intact on swap failure.
           await rm(currentLink, { force: true }).catch(() => {});
           if (await kindOf(home) === 'dir') await rename(home, nextHome).catch(() => {});
           if (await kindOf(oldJunction) === 'junction') await rename(oldJunction, home).catch(() => {});
           throw error;
         }
-        await unlink(oldJunction); // Removes the legacy junction link only.
+        await unlink(oldJunction);
       } else {
         await rename(nextHome, home);
         await symlink(finalTarget, currentLink, 'junction');
@@ -378,7 +352,6 @@ export async function install({ root, release, running = runningImages, camoufox
       }
     }
   } else {
-    // Existing managed single-root install.
     await mkdir(finalVersionsDir, { recursive: true });
     const versionHome = path.join(finalVersionsDir, versionTag);
     if (await kindOf(versionHome) !== 'none') {
@@ -434,7 +407,6 @@ export async function install({ root, release, running = runningImages, camoufox
       if (remaining.length === 0) await rmdir(legacyVersionsDir).catch(() => {});
     }
 
-    // Prune unused engines under <home>/engines/camoufox/* when no remaining installed version pins them.
     const camoufoxEnginesParent = path.join(home, ENGINES_DIR, 'camoufox');
     if (await kindOf(camoufoxEnginesParent) === 'dir') {
       const pinnedIds = new Set([camoufoxPinId(provenance)]);
@@ -455,8 +427,6 @@ export async function install({ root, release, running = runningImages, camoufox
       }
     }
 
-    // Only remove legacy <root>/win-browser-runtime once ZERO legacy versions remain
-    // (an idle v0.7.0 MCP process can still lazily spawn Camoufox from it) and no process runs from it.
     const legacyRuntimeRoot = path.join(root, LEGACY_RUNTIME);
     if (legacyInUse.length === 0 && await kindOf(legacyVersionsDir) === 'none' && await kindOf(legacyRuntimeRoot) === 'dir') {
       const prefix = legacyRuntimeRoot.toLowerCase() + path.sep;
@@ -467,7 +437,6 @@ export async function install({ root, release, running = runningImages, camoufox
           await rm(trash, { recursive: true, force: true });
           legacyRuntimeRemoved = true;
         } catch {
-          // Busy; leave for a later install.
         }
       }
     }

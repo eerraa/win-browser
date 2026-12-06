@@ -61,7 +61,6 @@ export class BrowserPermissions {
           (id, decision) => this.broker.decide(id, decision));
       },
       onDismiss: id => { this.prompts.delete(id); this.surface.dismiss(id); },
-      // Confirmation is only possible in the gateway AFTER this process exits.
       revokePermission: async () => { await this.revoke(); return false; },
     });
   }
@@ -111,13 +110,9 @@ export class BrowserPermissions {
         return;
       }
     }
-    // A cached preference, renderer flag or fabricated request is not consent.
-    // Withdraw rather than turning missing/stale UI evidence into human denial.
     for (const entry of members) entry.controller.abort(new Error('No current native device selection'));
   }
   install(session) {
-    // Never custom-grant a device: that callback does not identify its frame.
-    // Chromium's chooser callback retains the native per-origin in-memory grant.
     session.setDevicePermissionHandler(null);
     session.setPermissionCheckHandler((wc, kind, requestingOrigin, details) => {
       const page = this.pageFor(wc);
@@ -137,7 +132,7 @@ export class BrowserPermissions {
         this.note(kind, 'Permission check lacks a verifiably current main requesting frame', page);
         return false;
       }
-      if (deviceKinds.has(kind)) return true; // chooser admission ONLY, never a device grant
+      if (deviceKinds.has(kind)) return true;
       if (!['notifications', 'geolocation'].includes(kind)) {
         this.note(kind, 'Unsupported permission check', page); return false;
       }
@@ -145,8 +140,6 @@ export class BrowserPermissions {
         origin: safeOrigin(wc.mainFrame.url), embeddingOrigin: safeOrigin(wc.mainFrame.url),
         kind, scope: { permission: kind }, authorityId: this.#authority(page),
       });
-      // This is only a synchronous mirror of the broker's positive grant handle,
-      // not another approval ledger. Its abort signal is the broker authority.
       const granted = this.remembered.get(key);
       return !this.deniedPermissions.has(scopeKindKey({
         origin: safeOrigin(wc.mainFrame.url), embeddingOrigin: safeOrigin(wc.mainFrame.url), kind,
@@ -200,7 +193,6 @@ export class BrowserPermissions {
       };
       const entry = { request, page, frame, frameURL: frame.url, offered, controller: new AbortController() };
       const id = `${request.requesterId}:${request.documentId}:${descriptorKey(request)}`;
-      // Each consumer is distinct even when a broker record is shared.
       entry.id = `${id}:${freshId()}`;
       this.requests.set(entry.id, entry);
       return entry;
@@ -433,8 +425,6 @@ export class BrowserPermissions {
     catch { this.note(kind, 'Opaque chooser origin', page); finish(); return; }
     const chooserKey = scopeKindKey(base);
     if (this.deniedChoosers.has(chooserKey)) { finish(); return; }
-    // The chooser displays JSON: absent/undefined fields are equivalent, and
-    // comparison below ignores object-key order without dropping any visible data.
     const offered = new Map(details.deviceList.map(device => [device.deviceId, JSON.parse(JSON.stringify(device))]));
     if (!offered.size || [...offered.keys()].some(id => typeof id !== 'string' || !id)) {
       this.note(kind, 'No exact device offered', page);
@@ -443,8 +433,6 @@ export class BrowserPermissions {
     const documentId = this.document(page, frame);
     const requesterId = `${page.id}:${frameKey(frame)}`;
     const initialURL = frame.url;
-    // Lifecycle only, not another authorization ledger. The same document,
-    // origin and state validation applies before and after every chooser await.
     const chooser = {
       page, frame, frameURL: initialURL, request: Object.freeze({ requesterId, documentId, ...base }),
       controller: new AbortController(),
@@ -454,8 +442,6 @@ export class BrowserPermissions {
     this.choosers.add(chooser);
     let nativeRecord;
     const changed = (_event, update, ownerWC) => {
-      // Electron HID removal supplies {frame,device}; USB removal supplies
-      // (device,webContents). Removal only withdraws, never grants anything.
       const device = kind === 'hid' ? update.frame === frame ? update.device : null
         : ownerWC === page.contents ? update : null;
       if (device?.deviceId) {
@@ -513,7 +499,6 @@ export class BrowserPermissions {
         if (!offered.has(selected)) { finish(); return; }
         freshSelection = true;
       }
-      // No URL-only or VID/PID-only permission: exact live offered device ID.
       if (!current() || !offered.has(selected)) {
         this.note(kind, 'Chooser changed or requester navigated before authorization', page); finish(); return;
       }

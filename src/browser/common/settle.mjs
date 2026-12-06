@@ -1,9 +1,3 @@
-// Bounded settle after an ACKNOWLEDGED dispatch (decision D16), after Chrome
-// DevTools MCP's WaitForHelper (Apache-2.0; algorithm only, no code copied):
-// a short navigation probe, a bounded wait for the new document, then a quiet
-// window in the root and target frames. Settle never sends input; its outcome
-// only shapes the result observation.
-
 import { pause } from '../../shared/async.mjs';
 
 export const SETTLE_BOUNDS = Object.freeze({
@@ -12,11 +6,6 @@ export const SETTLE_BOUNDS = Object.freeze({
 
 const defaults = { now: () => performance.now(), sleep: pause };
 
-/**
- * Arm BEFORE dispatch. subscribe(listener) must call listener({kind}) for
- * root or target-frame cross-document navigation events, kind one of
- * 'start' | 'ready' (DOM content loaded) | 'fail', and return an unsubscribe.
- */
 export function armNavigation(subscribe, { now = defaults.now } = {}) {
   const events = [];
   const waiters = new Set();
@@ -24,15 +13,12 @@ export function armNavigation(subscribe, { now = defaults.now } = {}) {
     events.push({ ...event, at: now() });
     for (const waiter of [...waiters]) waiter();
   });
-  // Readiness counts only after the latest start: the old document finishing
-  // its own load is not the new document being ready.
   const latest = () => events.slice(events.findLastIndex(event => event.kind === 'start') + 1);
   const armed = {
     events,
     started: () => events.some(event => event.kind === 'start'),
     finished: () => latest().some(event => event.kind === 'ready' || event.kind === 'fail'),
     failed: () => latest().find(event => event.kind === 'fail') ?? null,
-    // Resolves true once predicate() holds, false after ms.
     until(predicate, ms) {
       if (predicate()) return Promise.resolve(true);
       return new Promise(resolve => {
@@ -47,13 +33,6 @@ export function armNavigation(subscribe, { now = defaults.now } = {}) {
   return armed;
 }
 
-/**
- * quiet(ms, capMs) resolves {quiet} from the page (walker `quiet`); it may
- * reject when its document goes away. pendingRequests() counts requests the
- * action started that are still running (DevTools recorder; optional).
- * interrupt resolves with a reason (dialog, popup) to end the settle early.
- * Rejects only with signal.reason when the caller aborts.
- */
 export async function settle({ armed, quiet, pendingRequests, interrupt, signal, short = false, bounds = {},
   now = defaults.now, sleep = defaults.sleep } = {}) {
   const b = { ...SETTLE_BOUNDS, ...bounds };
@@ -102,8 +81,6 @@ export async function settle({ armed, quiet, pendingRequests, interrupt, signal,
       return true;
     };
     if (!(await quietOnce())) return finish();
-    // A navigation the action started late (after a fetch, a timer) still
-    // replaces the document; wait for it instead of observing the old one.
     if (armed && !result.navigated && armed.started()) {
       if (!(await awaitDocument())) return finish();
       if (!(await quietOnce())) return finish();

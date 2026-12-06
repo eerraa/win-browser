@@ -13,7 +13,6 @@ import { BrowserPolicy, ELECTRON_LIST_PROFILES, camoufoxCapabilities, electronCa
 import { inspectProfiles } from '../shared/profile-lock.mjs';
 import { loadUserPreferences, resolveAutomationMode } from '../shared/preferences.mjs';
 
-// Under MCP stdio connection authority the MCP connection is the sole caller.
 export const CONNECTION_CALLER = 'mcp-connection';
 
 async function connect(pipe, hello) {
@@ -49,16 +48,12 @@ function awaitWithSignal(promise, signal) {
 export async function createGateway(root, data, { analysis = false } = {}) {
   const policy = await BrowserPolicy.load(root);
   const engine = engineMode() ?? policy.engine;
-  // Defer spawning the companion (both Camoufox and Electron) until the first
-  // operational call so idle MCP registrations keep zero companion processes.
   const channel = randomUUID();
   const connectionId = randomUUID();
   const paths = connectionPaths(data, channel);
   const key = randomBytes(32).toString('base64url');
   const flag = engine === 'electron' ? '--browser-electron' : '--browser';
 
-  // Freeze the trusted configuration snapshot once before admitting any call so
-  // cold metadata (`status`/`list_profiles`) and a lazily spawned companion agree.
   let camoufoxMeta = engine === 'camoufox' ? resolveCamoufox(root) : null;
   const usePersistent = engine === 'camoufox' ? persistentProfilesEnabled() : false;
   const profilesRoot = path.join(data, 'profiles');
@@ -83,7 +78,7 @@ export async function createGateway(root, data, { analysis = false } = {}) {
   async function startCompanion() {
     if (ended()) throw connectionClosedError();
     await mkdir(path.dirname(paths.directory), { recursive: true });
-    await mkdir(paths.directory); // Fresh allocation; never reuse a previous connection.
+    await mkdir(paths.directory);
     let startup = '', errors = '';
     const proc = spawn(path.join(root, 'bin', 'bridge.exe'), [flag], {
       cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -156,7 +151,6 @@ export async function createGateway(root, data, { analysis = false } = {}) {
         startFailed = error;
         throw error;
       });
-      // Prevent unhandled rejection when a caller cancels before startup finishes.
       startFlight.catch(() => {});
     }
     await awaitWithSignal(startFlight, signal);
@@ -167,7 +161,6 @@ export async function createGateway(root, data, { analysis = false } = {}) {
   const livePeer = async () => {
     if (ended()) throw connectionClosedError();
     if (!peer || peer.closed) {
-      // Reconnect the transport for NEW calls only; never replay the lost call.
       peer = await connect(paths.pipe, helloBase);
       watch(peer);
     }
@@ -300,9 +293,6 @@ export async function createGateway(root, data, { analysis = false } = {}) {
           { requestedInputDispatched: false });
       }
       if (ended()) throw connectionClosedError();
-      // Narrow metadata exception alongside `status`: cold `list_profiles` is
-      // strictly read-only (no companion spawn, lock, or connection directory
-      // creation) on both Electron and Camoufox.
       if (!started && args?.action === 'list_profiles') {
         const { _channel: _ignored, ...cleaned } = args;
         try { validateArgs(cleaned); }
@@ -323,8 +313,6 @@ export async function createGateway(root, data, { analysis = false } = {}) {
         await ensureStarted(signal);
       }
       const current = await livePeer();
-      // This process owns exactly one companion, so it addresses the call itself.
-      // A host that kept an earlier schema may still send a stale _channel (D26).
       const call = { ...args, _channel: channel };
       if (signal?.aborted) throw abortError(signal);
       try {
@@ -339,7 +327,6 @@ export async function createGateway(root, data, { analysis = false } = {}) {
         }
         return result;
       } catch (error) {
-        // Transport failure is NOT evidence that an input did not run.
         throw Object.assign(error, { replaySafe: false });
       }
     },

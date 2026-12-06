@@ -58,21 +58,6 @@ function normalize(value, connectionId) {
   };
 }
 
-/**
- * One instance per browser connection. Keep this instance in the trusted host:
- * decide() must never be exposed as an MCP/browser-callable tool.
- *
- * verifyRequest(normalizedRequest) must synchronously return true only after
- * checking authoritative requester/document membership, current frame origins,
- * permission kind and exact device scope against the live browser connection.
- * onPrompt({id, origin, embeddingOrigin, kind, scope}) is a trusted host adapter:
- * human UI or privately verified delegated selection, never model authority.
- * revokePermission(scopeDescriptor) resolves true ONLY for confirmed Chromium
- * revocation, not merely removal from this authorization ledger.
- *
- * Granted results include a signal: consumers must use it to cancel work on
- * revoke/close. This ledger does not itself grant Chromium permissions.
- */
 export class PermissionBroker {
   #connectionId;
   #verify;
@@ -98,7 +83,6 @@ export class PermissionBroker {
 
   #checked(value) {
     const normalized = normalize(value, this.#connectionId);
-    // Do not let a verifier mutate the descriptor used for scope comparison.
     if (this.#verify(structuredClone(normalized.request)) !== true) {
       throw new Error('Requester/document/origin/scope not verified');
     }
@@ -165,7 +149,6 @@ export class PermissionBroker {
 
   #dismiss(record) {
     this.#prompts.delete(record.id);
-    // UI cleanup cannot strand members or alter a terminal security decision.
     try { Promise.resolve(this.#onDismiss(record.id)).catch(() => {}); } catch {}
   }
 
@@ -183,7 +166,6 @@ export class PermissionBroker {
     }
   }
 
-  /** Trusted host adapter only; false means the prompt is stale or invalid. */
   decide(promptId, decision) {
     const record = this.#prompts.get(promptId);
     if (this.#closed || !record || !['approve', 'deny', 'cancel'].includes(decision)) return false;
@@ -194,7 +176,6 @@ export class PermissionBroker {
     return true;
   }
 
-  /** Omit documentId to withdraw all documents belonging to that requester. */
   withdraw(requesterId, documentId) {
     for (const record of this.#records.values()) {
       if (record.status !== 'pending') continue;
@@ -219,7 +200,6 @@ export class PermissionBroker {
       record = { key, descriptor, members: new Set(), controller: new AbortController() };
       this.#records.set(key, record);
     }
-    // Block admissions and cancel members/work BEFORE invoking the real adapter.
     const pending = record.status === 'pending';
     record.status = 'blocked';
     record.outcome = { status: 'blocked', reason: 'Permission revoked; scope remains blocked' };
@@ -235,7 +215,6 @@ export class PermissionBroker {
     record.controller.abort(new DOMException('Permission revoked', 'AbortError'));
     for (const member of record.members) member.settle(record.outcome);
     if (pending) this.#dismiss(record);
-    // Cancellation/UI hooks may synchronously close the connection.
     if (this.#closed) return promise;
     try {
       Promise.resolve(this.#realRevoke(structuredClone(descriptor))).then(

@@ -75,7 +75,6 @@ test('setupCamoufox verifies SHA-256 and size, installs atomically, and reuses a
   };
   const destDir = path.join(tmp, 'engines', 'camoufox', '158.0.1-beta.41');
 
-  // Bad hash refuses before extraction.
   await assert.rejects(
     setupCamoufox({
       zipPath: fixture.zipPath,
@@ -86,7 +85,6 @@ test('setupCamoufox verifies SHA-256 and size, installs atomically, and reuses a
   );
   assert.equal(existsSync(destDir), false);
 
-  // Bad size refuses before extraction.
   await assert.rejects(
     setupCamoufox({
       zipPath: fixture.zipPath,
@@ -97,7 +95,6 @@ test('setupCamoufox verifies SHA-256 and size, installs atomically, and reuses a
   );
   assert.equal(existsSync(destDir), false);
 
-  // Valid local ZIP installs cleanly and writes verified version.json.
   const first = await setupCamoufox({ zipPath: fixture.zipPath, destDir, provenance });
   assert.equal(first.status, 'installed');
   assert.equal(first.version, '158.0.1-beta.41');
@@ -109,11 +106,9 @@ test('setupCamoufox verifies SHA-256 and size, installs atomically, and reuses a
   assert.equal(meta.sha256, fixture.sha256);
   assert.equal(meta.source, 'win-browser-setup');
 
-  // Second call is idempotent.
   const second = await setupCamoufox({ zipPath: fixture.zipPath, destDir, provenance });
   assert.equal(second.status, 'already-installed');
 
-  // Damaged destination fails closed and is never overwritten.
   const damagedDir = path.join(tmp, 'engines', 'camoufox', 'damaged');
   await mkdir(damagedDir, { recursive: true });
   await writeFile(path.join(damagedDir, 'keep.txt'), 'untrusted');
@@ -143,14 +138,12 @@ test('setupCamoufox downloads across allowed HTTPS redirect, flattens wrapped ar
     },
   };
 
-  // Disallowed redirect host is rejected.
   const evilFetch = async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/wrapped.zip' } });
   await assert.rejects(
     setupCamoufox({ destDir: path.join(tmp, 'evil'), provenance, fetchImpl: evilFetch }),
     /Disallowed Camoufox download host/,
   );
 
-  // Allowed GitHub redirect downloads, verifies, flattens wrapper dir, and installs.
   const goodFetch = async url => {
     if (url.startsWith('https://github.com/')) {
       return new Response(null, {

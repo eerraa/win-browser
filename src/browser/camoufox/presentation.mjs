@@ -1,10 +1,3 @@
-// Camoufox presentation and native Firefox #nav-bar Agent Control toolbar.
-// Preserves the exact handoff state machine (`automation | draining |
-// native-handoff | returning`, generation counter, fail-closed transitions,
-// human-only return/resume, emergency Revert, and trusted human elevation
-// toggle) inside Firefox's trusted parent chrome `#nav-bar` (0px height delta
-// on outerHeight-innerHeight, zero DOM injected into web content, zero
-// external floating window).
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
@@ -374,10 +367,6 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       const revokeBtn = makeBtn(doc, L.revoke, L.revokeTitle, () => {
         try {
           const PS = Services.prompt;
-          // In Gecko nsIPromptService.confirmEx, BUTTON_POS_1 is ALWAYS the
-          // Escape/window-close cancel button; making it default as well ensures
-          // Cancel, Enter, Escape and dialog × all cancel safely, and only an
-          // explicit click on Disconnect (0) revokes the connection.
           const flags = (PS.BUTTON_POS_0 * PS.BUTTON_TITLE_IS_STRING)
             + (PS.BUTTON_POS_1 * PS.BUTTON_TITLE_IS_STRING)
             + PS.BUTTON_POS_1_DEFAULT;
@@ -597,12 +586,12 @@ export class ChromeToolbarClient extends EventEmitter {
         if (this.#eventClients.size >= 4) {
           const oldest = this.#eventClients.values().next().value;
           this.#eventClients.delete(oldest);
-          try { oldest.end(); } catch { /* ignore */ }
+          try { oldest.end(); } catch {}
         }
         this.#eventClients.add(res);
         req.on('close', () => this.#eventClients.delete(res));
         if (this.#lastState) {
-          try { res.write(`data: ${JSON.stringify({ type: 'state', state: this.#lastState })}\n\n`); } catch { /* ignore */ }
+          try { res.write(`data: ${JSON.stringify({ type: 'state', state: this.#lastState })}\n\n`); } catch {}
         }
         return;
       }
@@ -730,14 +719,14 @@ export class ChromeToolbarClient extends EventEmitter {
     if (this.#pingTimer) { clearInterval(this.#pingTimer); this.#pingTimer = null; }
     this.#broadcast({ type: 'destroy' });
     for (const res of [...this.#eventClients]) {
-      try { res.end(); } catch { /* ignore */ }
+      try { res.end(); } catch {}
     }
     this.#eventClients.clear();
     const rdp = this.#getRdp?.();
     if (this.#installed && rdp?.connected) {
       rdp.chromeEval('globalThis.__wbNavToolbar?.destroy()', 1000).catch(() => {});
     }
-    try { this.#server?.close(); this.#server?.closeAllConnections?.(); } catch { /* ignore */ }
+    try { this.#server?.close(); this.#server?.closeAllConnections?.(); } catch {}
     this.#server = null;
   }
 }

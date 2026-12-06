@@ -1,9 +1,4 @@
-// Host-side page model (decisions D13, D15): composes per-frame walker
-// snapshots into one ordered tree in root viewport coordinates. The agent sees
-// a projection of it (render.mjs); target resolution uses the full model.
-
 const keyOf = (frameId, documentId, id) => `${frameId}:${documentId}:${id}`;
-// Bound on model size; past it the model is marked partial (capped).
 export const MAX_ITEMS = 30000;
 const intersect = (a, b) => {
   if (!a || !b) return null;
@@ -15,13 +10,6 @@ const toRoot = (frame, [x, y, w, h]) => ({
   r: frame.origin.x + (x + w) * frame.origin.sx, b: frame.origin.y + (y + h) * frame.origin.sy,
 });
 
-/**
- * frames: [{ frameId, parentId, url, snapshot, error, ownerId }], where
- * snapshot is a walker result and ownerId is the parent document's local id of
- * the frame's owner element (null when it could not be mapped).
- * Only the root frame is required; every other frame degrades to hidden,
- * unavailable or unplaced and never fails the model.
- */
 export function composeModel(frames) {
   const root = frames.find(frame => !frame.parentId);
   if (!root?.snapshot?.checkpoint) throw Object.assign(new Error('Root frame snapshot is unavailable'), { code: 'ROOT_UNAVAILABLE' });
@@ -60,8 +48,6 @@ export function composeModel(frames) {
     for (const child of children.get(frame.frameId) ?? []) if (child.ownerId) owners.set(child.ownerId, child);
     const unplaced = [];
     const inView = (rect, flag) => (info.status === 'unplaced' ? !!flag : !!intersect(rect, info.clip));
-    // Text keys are content keys: the same text under the same parent is the
-    // same line for diffs; an occurrence index keeps duplicates apart.
     const occurrences = new Map();
     const entries = [...snapshot.nodes.map(node => ({ node, o: node.o })), ...snapshot.texts.map(text => ({ text, o: text.o }))]
       .sort((a, b) => a.o - b.o);
@@ -97,8 +83,6 @@ export function composeModel(frames) {
         }
       }
     }
-    // Children whose owner element was not emitted (not rendered) are hidden;
-    // children without a mapped owner are placed after their parent.
     for (const child of children.get(frame.frameId) ?? []) {
       if (model.frames.has(child.frameId)) continue;
       if (child.ownerId && !local.has(child.ownerId)) hide(child, 'hidden');
@@ -112,7 +96,6 @@ export function composeModel(frames) {
     for (const child of children.get(frame.frameId) ?? []) if (!model.frames.has(child.frameId)) hide(child, 'hidden');
   };
   const enter = (frame, ownerItem, parentInfo, unplaced = false) => {
-    // Frames past the capture cap are hidden frames, never placed.
     if (frame.capped) { hide(frame, 'hidden'); return; }
     if (!frame.snapshot?.checkpoint) {
       const info = describe(frame, 'unavailable');
@@ -142,7 +125,6 @@ export function composeModel(frames) {
   return model;
 }
 
-/** Items in the subtree of `key` (including frames inlined below an iframe). */
 export function subtree(model, key) {
   const start = model.items.findIndex(item => item.key === key);
   if (start < 0) return [];

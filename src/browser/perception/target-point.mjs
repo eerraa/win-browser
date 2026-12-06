@@ -10,10 +10,8 @@
 // the isolated-world global `__independentTargetSnapshot` (renamed); label
 // proxy targeting avoids nested interactive descendants (such as links inside
 // consent checkbox labels) and probes left-edge checkbox positions; TypeScript
-// types removed.
+// types and code comments removed.
 
-/** Two layout samples a frame apart fence movement; measuring never mutates
- *  scroll. */
 export const BROWSER_STABLE_RECT = `async function(target, frames = []) {
   const view = target.ownerDocument.defaultView;
   const first = target.getBoundingClientRect();
@@ -36,9 +34,6 @@ export const BROWSER_STABLE_RECT = `async function(target, frames = []) {
   return rect;
 }`;
 
-/** Page-context resolver that turns one ref of `window.__independentTargetSnapshot`
- *  into a safe click coordinate (walker.mjs `targetPointExpression` exposes
- *  the validated element under ref `t`). */
 export function browserRefPointExpression(ref) {
   return `(async () => {
     const snapshot = window.__independentTargetSnapshot;
@@ -55,8 +50,6 @@ export function browserRefPointExpression(ref) {
     if (hidden(el)) return { error: 'not-actionable' };
     const targetRect = await (${BROWSER_STABLE_RECT})(el, frames);
     if (!targetRect) return { error: 'moving' };
-    // A transparent or 1px control hides behind its label on purpose; the
-    // label is what a person clicks, and clicking it activates the control.
     const labels = el.labels ? Array.from(el.labels) : [];
     const candidates = [el, ...labels.filter((label) => (
       label !== el && label.isConnected && !hidden(label)
@@ -141,7 +134,6 @@ export function browserRefPointExpression(ref) {
       const label = (covering.tagName || 'element').toLowerCase() + ' "'
         + String(covering.getAttribute?.('aria-label') || covering.textContent || '')
           .replace(/\\s+/g, ' ').trim().slice(0, 60) + '"';
-      // An unnamed overlay owns no ref, so the caller needs a selector to act on.
       const escape = (value) => String(value).replace(/[^A-Za-z0-9_-]/g, '\\\\$&');
       const selector = covering.id
         ? '#' + escape(covering.id)

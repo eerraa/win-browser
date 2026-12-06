@@ -111,7 +111,6 @@ test('browser-policy.json supports optional explicit engine while defaulting to 
     }
   }
 
-  // Effective engine override and immutable snapshot round-trip.
   const descOverride = shipped.describe('electron');
   assert.equal(descOverride.engine, 'electron');
   assert.equal(descOverride.configuredEngine, 'camoufox');

@@ -8,10 +8,9 @@
 // is not used. The accessible name reads labels, aria-labelledby targets and
 // element content through the walker's `renderedText` instead of
 // `textContent`/`innerText`, and its final `textContent` fallback is removed,
-// so CSS, script and unrendered text never become names.
+// so CSS, script and unrendered text never become names; code comments
+// removed.
 
-/** Role, accessible-name and state helpers, as source text for the walker's
- *  isolated-world install script. `accessibleName` calls `renderedText`. */
 export const ELEMENT_SEMANTICS = Object.freeze({
   compact: String.raw`const compact = (value, max) => String(value == null ? '' : value)
       .replace(/\s+/g, ' ').trim().slice(0, max);`,
@@ -40,8 +39,6 @@ export const ELEMENT_SEMANTICS = Object.freeze({
       const doc = el.ownerDocument;
       const labelledBy = compact(el.getAttribute('aria-labelledby'), 200);
       if (labelledBy) {
-        // Inside a shadow root the referenced ids belong to that root, not to
-        // the document, so a web component's label resolves only from there.
         const scope = el.getRootNode ? el.getRootNode() : doc;
         const byId = (id) => (scope.getElementById ? scope.getElementById(id) : doc.getElementById(id));
         const named = labelledBy.split(/\s+/)
@@ -66,8 +63,6 @@ export const ELEMENT_SEMANTICS = Object.freeze({
     };`,
   stateList: String.raw`const stateList = (el, style) => {
       const states = [];
-      // A pane that scrolls on its own is invisible in the tree otherwise, and
-      // the agent would scroll the page while the list it wants stays put.
       const scrollsY = el.scrollHeight - el.clientHeight > 4
         && /(auto|scroll)/.test(String(style && style.overflowY || ''));
       const scrollsX = el.scrollWidth - el.clientWidth > 4
@@ -76,10 +71,7 @@ export const ELEMENT_SEMANTICS = Object.freeze({
         states.push('scrollable=' + (scrollsY ? 'y' : '') + (scrollsX ? 'x' : ''));
       }
       if (el.disabled || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
-      // Rendered but outside the accessibility tree: assistive tech and many
-      // widgets treat it as absent, which is why acting on it can do nothing.
       if (el.closest && el.closest('[aria-hidden="true"]')) states.push('aria-hidden');
-      // Every input carries a checked property; only a checkable one means it.
       const inputType = (el.tagName || '').toLowerCase() === 'input' ? String(el.type || '').toLowerCase() : '';
       const checkable = inputType === 'checkbox' || inputType === 'radio' || el.hasAttribute('aria-checked');
       if (checkable && (el.checked === true || el.getAttribute('aria-checked') === 'true')) states.push('checked');

@@ -1,5 +1,3 @@
-// Minimal zero-dependency 8-bit RGB/RGBA non-interlaced PNG decoder and tile
-// comparator used by Camoufox screenshot coordinate grounding (D18 parity).
 import { inflateSync } from 'node:zlib';
 import { TILE } from '../common/host-common.mjs';
 
@@ -19,7 +17,7 @@ export function decodePngPixels(buf) {
       height = buf.readUInt32BE(dataStart + 4);
       bitDepth = buf[dataStart + 8];
       colorType = buf[dataStart + 9];
-      if (buf[dataStart + 12] !== 0) return null; // interlaced unsupported
+      if (buf[dataStart + 12] !== 0) return null;
     } else if (type === 'IDAT') {
       idat.push(buf.subarray(dataStart, dataEnd));
     } else if (type === 'IEND') {
@@ -65,7 +63,6 @@ export function pngClipMatchesTile(baseBuf, clipBuf, baseW, baseH, left, top, ti
   const fullFrame = b.width === a.width && b.height === a.height;
   let x0, y0, cmpW, cmpH, bx0, by0;
   if (fullFrame) {
-    // Fallback when a full-viewport screenshot was returned instead of a clipped tile.
     const cx = left + tileW / 2, cy = top + tileH / 2;
     const fl = Math.max(0, Math.min(baseW - TILE, cx - TILE / 2));
     const ft = Math.max(0, Math.min(baseH - TILE, cy - TILE / 2));

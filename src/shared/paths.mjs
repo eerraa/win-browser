@@ -23,10 +23,6 @@ export const DEFAULT_CAMOUFOX_PROVENANCE = Object.freeze({
 export const validChannel = value => typeof value === 'string'
   && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 
-/** Caller authority (contracts.md Authority and isolation):
- * Plain MCP stdio connection authority is the sole mode. `WB_AUTHORITY` is
- * optional (unset/empty or `connection` accepted); `hook` and any other value
- * fail closed so stale host-hook registrations receive an actionable error. */
 export function authorityMode(env = process.env) {
   const mode = env.WB_AUTHORITY;
   if (mode === undefined || mode === '' || mode === 'connection') return 'connection';
@@ -36,9 +32,6 @@ export function authorityMode(env = process.env) {
   throw new Error('WB_AUTHORITY must be connection (or unset)');
 }
 
-/** Optional connection-wide automation opt-in from the server registration:
- * unset/empty defers to browser-policy.json (default `standard`); `standard` or
- * `elevated` overrides it. Unknown values fail closed before companion startup. */
 export function automationMode(env = process.env) {
   const mode = env.WB_AUTOMATION_MODE;
   if (mode === undefined || mode === '') return null;
@@ -48,10 +41,6 @@ export function automationMode(env = process.env) {
   return mode;
 }
 
-/** Optional browser engine override from the server registration:
- * unset/empty defers to browser-policy.json (default `camoufox`); `camoufox`
- * (patched Firefox 158) or `electron` (Chromium 44.9.1 fallback for WebHID/WebUSB).
- * Unknown values fail closed before companion startup. */
 export function engineMode(env = process.env) {
   const engine = env.WB_ENGINE;
   if (engine === undefined || engine === '') return null;
@@ -61,7 +50,6 @@ export function engineMode(env = process.env) {
   return engine;
 }
 
-/** Whether named persistent Camoufox profiles are enabled (default on; opt out with WB_PERSISTENT_PROFILE=0|false). */
 export function persistentProfilesEnabled(env = process.env) {
   const pref = env?.WB_PERSISTENT_PROFILE;
   return pref !== '0' && pref !== 'false';
@@ -80,7 +68,6 @@ export function camoufoxPinId(provenance = DEFAULT_CAMOUFOX_PROVENANCE) {
   return build ? `${ver}-${build}` : String(ver);
 }
 
-/** Load pinned Camoufox provenance from a packaged folder or source repo, falling back to the built-in pin. */
 export function loadCamoufoxProvenance(root) {
   if (root) {
     for (const rel of [
@@ -92,13 +79,12 @@ export function loadCamoufoxProvenance(root) {
       try {
         const parsed = JSON.parse(readFileSync(candidate, 'utf8'));
         if (parsed?.version && parsed?.asset?.sha256) return parsed;
-      } catch { /* fall through to built-in pin */ }
+      } catch {}
     }
   }
   return DEFAULT_CAMOUFOX_PROVENANCE;
 }
 
-/** If `root` is `<home>/versions/v<ver>/win-browser`, return `<home>`; otherwise null. */
 export function managedInstallHome(root) {
   if (!root) return null;
   const resolved = path.resolve(root);
@@ -110,7 +96,6 @@ export function managedInstallHome(root) {
   return path.dirname(versionsParent);
 }
 
-/** If `root` is legacy `<legacyRoot>/win-browser-versions/v<ver>/win-browser`, return `<legacyRoot>`; otherwise null. */
 export function legacyInstallRoot(root) {
   if (!root) return null;
   const resolved = path.resolve(root);
@@ -122,7 +107,6 @@ export function legacyInstallRoot(root) {
   return path.dirname(versionsParent);
 }
 
-/** Exact CLI command a user runs to provision the pinned Camoufox runtime. */
 export function camoufoxSetupCommand(root) {
   const home = managedInstallHome(root);
   const bridge = home
@@ -133,7 +117,6 @@ export function camoufoxSetupCommand(root) {
   return `"${bridge}" --setup-camoufox`;
 }
 
-/** Default target directory where `--setup-camoufox` installs the pinned runtime. */
 export function defaultCamoufoxEngineDir(root, env = process.env, provenance = loadCamoufoxProvenance(root)) {
   const pin = camoufoxPinId(provenance);
   const home = managedInstallHome(root);
@@ -182,18 +165,6 @@ function inspectCamoufoxDir(dir) {
   return { executablePath: exe, directory, version: meta?.version ?? 'unknown', sha256: meta?.sha256 ?? null, meta };
 }
 
-/**
- * Resolve the pinned Camoufox runtime without throwing on absence (returns `{ found: false, ... }`).
- * Still throws fail-closed on an invalid or missing explicit `WB_CAMOUFOX_PATH`.
- *
- * Resolution order:
- * 1. Explicit `WB_CAMOUFOX_PATH` (any version accepted, `pinMatch` reported; fails closed if invalid/missing);
- * 2. Managed single-root `<home>/engines/camoufox/<pin>` (strict version + sha256; fails closed if directory exists but damaged/mismatched);
- * 3. Bundled `<root>/camoufox` or `<root>/runtime/camoufox` (pin-checked when `version.json` exists);
- * 4. Per-user shared store `%LOCALAPPDATA%/independent-windows-browser/engines/camoufox/<pin>` (strict version + sha256);
- * 5. Legacy `<legacyRoot>/win-browser-runtime/camoufox` (one-release migration fallback; pin-matched only, marked `legacy: true`);
- * 6. Developer upstream cache `%LOCALAPPDATA%/camoufox/camoufox/Cache/browsers/official/*` (pin-matched only).
- */
 export function resolveCamoufox(root, env = process.env) {
   const provenance = loadCamoufoxProvenance(root);
   const expectedVersion = camoufoxPinId(provenance);
@@ -289,7 +260,6 @@ export function resolveCamoufox(root, env = process.env) {
     }
   }
 
-  // Legacy one-release migration fallback (only accepts an exact pin match).
   const legacyCandidates = [];
   const legacyBase = legacyInstallRoot(root);
   if (legacyBase) legacyCandidates.push(path.join(legacyBase, 'win-browser-runtime', 'camoufox'));
@@ -357,14 +327,12 @@ export function resolveCamoufox(root, env = process.env) {
   };
 }
 
-/** Resolve the pinned Camoufox executable or throw an actionable error. */
 export function camoufoxExecutable(root, env = process.env) {
   const result = resolveCamoufox(root, env);
   if (!result.found) throw new Error(result.reason);
   return result;
 }
 
-/** The absolute data root configured for this MCP server registration (`WB_DATA_DIR`). */
 export function pluginData(env = process.env) {
   authorityMode(env);
   const directory = env.WB_DATA_DIR;

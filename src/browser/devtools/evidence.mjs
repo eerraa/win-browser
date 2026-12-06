@@ -162,8 +162,6 @@ export function firefoxPosition(url, line, column, digest) {
   return { url: httpUrl || scheme || '<anonymous>', line, column, urlKey: httpUrl ? digest(url) : undefined };
 }
 
-// SavedFrame.formatStack uses function@url:line:column, with one-based
-// UTF-16 coordinates. Juggler's separate ScriptLocation is zero-based.
 export function firefoxStack(stack, digest) {
   const prefix = String(stack ?? '').slice(0, STACK_CHARS + 1);
   const lines = prefix.split('\n');
@@ -187,15 +185,11 @@ export function firefoxStack(stack, digest) {
 export function requestJson(text, headers, type, postDataEntries) {
   if (!isJson(type) || typeof text !== 'string') return { omitted: 'unavailable' };
   if (text.length > L.requestBody || Buffer.byteLength(text) > A.bodyBytes) return { omitted: 'too-large' };
-  // Request events may omit or truncate post data. A parseable prefix does
-  // not prove completeness, especially for top-level JSON primitives.
   const length = String(header(headers, 'content-length') ?? '').trim();
   const bytes = Buffer.from(text);
   if (length) {
     if (!/^\d+$/.test(length) || Number(length) !== bytes.length) return { omitted: 'unavailable' };
   } else {
-    // Chromium also reports the original upload elements. Missing bytes
-    // (such as file-backed elements) cannot establish a complete JSON body.
     if (!postDataEntries?.length) return { omitted: 'unavailable' };
     let offset = 0;
     for (const entry of postDataEntries) {

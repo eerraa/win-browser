@@ -1,13 +1,9 @@
 import { actions, keys } from '../shared/contract.mjs';
 import { analysisSchema } from '../shared/analysis/contract.mjs';
 
-// These results stay compact JSON; every other action returns text (D13).
 export const JSON_ACTIONS = new Set(['status', 'list_tabs', 'create_session', 'list_sessions', 'close_session', 'list_profiles', 'requests', 'respond', 'permissions', 'downloads', 'revoke',
   'console', 'network', 'inspect', 'performance']);
 
-// Server instructions for MCP stdio registrations (Claude Code, Codex,
-// Antigravity, Pi, etc.): fixed per registration engine across restarts (D26),
-// and kept within Claude Code's 4096-character display cap.
 const CAMOUFOX_INSTRUCTIONS = `Independent Windows Browser (primary: Camoufox/Firefox 158): browse drives real owned Firefox windows with persistent profiles (never shared with other browsers). Use this server for ordinary interactive websites, sign-in flows, named persistent profiles, forms, uploads, downloads, native alert/confirm/prompt dialogs, and HTTP/WebSocket DevTools debugging. Use web fetch/search for plain text research.
 
 Hardware routing: Firefox does not implement WebHID/WebUSB. For physical-device configurators (e.g. VIA/QMK keyboards, USB/HID tools), choose the Electron hardware browser registration (win-browser-hid) before opening the page. Keep every handle (t<n>, ctx<n>, e<n>) on the registration that returned it, because each registration numbers tabs independently; never switch registrations to bypass Stop, denial, cancellation, or uncertain input.
@@ -58,9 +54,6 @@ const TOOL_DESCRIPTIONS = {
   electron: 'Hardware-capable independent browser (Electron / Chromium 44.9.1) specifically for connecting physical devices via WebHID or WebUSB, including VIA/QMK WebHID keyboard configurators and USB/HID tools; select the requested offered device by exact identity (vendorId/productId/name), never by list order or sole offer. For ordinary web browsing, sign-in, window.prompt(), or named persistent profiles, use the primary Camoufox registration (win-browser) instead. File System Access pickers, window.prompt(), and general OS file operations are unsupported. Results are text: a status line, signals, page header, and on-screen snapshot with e<n> refs; actions return diffs. Refs stay valid while unchanged. observe supports find, scope, mode full|text, screenshot. run executes a short Playwright-like script in a sandbox. DevTools reads (console, network, inspect, performance) return compact JSON rows. Inspect status (engine, companionState, automationMode, capabilities) and browser-generated requests, then respond with offered refs. Windows open via showInactive() with a taskbar flash cue on first top-level open (use show to cue again). Never bypass Stop/denial, switch registrations to escape Stop/denial, or repeat an executed/uncertain input.',
 };
 
-// Static MCP tool schema: holds nothing that differs between server processes
-// of the same registration, because a host may keep a tool schema across
-// restarts (D26).
 export function browserTool({ engine = 'camoufox' } = {}) {
   const description = engine === 'electron' ? TOOL_DESCRIPTIONS.electron : TOOL_DESCRIPTIONS.camoufox;
   return {
@@ -136,12 +129,8 @@ export function browserTool({ engine = 'camoufox' } = {}) {
   };
 }
 
-// isError: nothing done (not-executed, failed), unknown outcome (uncertain),
-// or a completed step that reports a failure code (a page script error, a
-// failed navigation). executed with observed:false + cause is not an error.
 const failed = result => ['not-executed', 'uncertain', 'failed', 'failed-or-unknown'].includes(result?.disposition);
 
-/** First line of every result: `<disposition> <action>[ <ref>] tab=<t> …`. */
 export function statusLine(result) {
   const fields = [result.disposition, result.action];
   if (result.ref) fields.push(result.ref);

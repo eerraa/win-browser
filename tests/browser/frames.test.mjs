@@ -71,7 +71,6 @@ function fixture() {
   };
   const page = { contents: { debugger: debuggerAPI }, connected: true };
   const driver = new FrameDriver(page, reason => changes.push(reason));
-  // Tests place frames directly; the cached tree is current until an event.
   driver.treeDirty = false;
   return { driver, page, changes, sent, debuggerAPI };
 }
@@ -81,7 +80,6 @@ test('frame presentation proves two animation frames and settles in the page whe
   await assert.rejects(driver.presented(), error => error.code === 'STALE_FRAME');
   driver.frames.set('root', { id: 'root', contextId: 7 });
   for (const frames of [true, false]) {
-    // Run the exact page expression in a page whose frames flow or stop.
     debuggerAPI.sendCommand = async (method, params, sessionId) => {
       sent.push({ method, params, sessionId });
       return { result: { value: await vm.runInNewContext(params.expression, {
@@ -99,17 +97,14 @@ test('frame presentation proves two animation frames and settles in the page whe
 test('first input to a document waits out paint holding of every local root on the target chain, once per document', async () => {
   const { driver, sent, debuggerAPI } = fixture();
   driver.frames.set('root', { id: 'root', contextId: 7, documentId: 'D1' });
-  // An out-of-process iframe (its own session) is its own local root.
   driver.frames.set('child', { id: 'child', parentId: 'root', contextId: 8, documentId: 'D2', sessionId: 'S1' });
   driver.frames.set('inner', { id: 'inner', parentId: 'child', contextId: 10, documentId: 'D4', sessionId: 'S1' });
-  // Run the exact page expression against a timeline without contentful paint.
   const timeline = { root: { now: 300, start: 50, fcp: false }, child: { now: 300, start: 280, fcp: true } };
   debuggerAPI.sendCommand = async (method, params, sessionId) => {
     sent.push({ method, params, sessionId });
     const t = params.contextId === 7 ? timeline.root : timeline.child;
     return { result: { value: vm.runInNewContext(params.expression, { performance: {
       now: () => t.now,
-      // A page mark named like a paint entry cannot satisfy the check.
       getEntriesByName: () => [{ name: 'first-contentful-paint', entryType: 'mark' }],
       getEntriesByType: type => (type === 'paint' ? (t.fcp ? [{ name: 'first-contentful-paint' }] : []) : [{ responseStart: t.start }]),
     } }) } };
@@ -117,7 +112,6 @@ test('first input to a document waits out paint holding of every local root on t
   const started = Date.now();
   await driver.inputReady(driver.frames.get('child'));
   const waited = Date.now() - started;
-  // Root: no contentful paint, 250 ms after responseStart → wait the remaining 450 ms.
   assert.ok(waited >= 400 && waited < 1000, `waited ${waited} ms`);
   assert.deepEqual(sent.map(entry => entry.params.contextId).sort(), [7, 8]);
   sent.length = 0;
@@ -203,7 +197,6 @@ test('walker ids resolve only in the document that issued them', async () => {
   const element = { localName: 'button' };
   const state = { documentId: 'D1', resolve: id => (id === 3 ? element : null), describe: id => (id === 3 ? { role: 'button', name: 'Go' } : null) };
   debuggerAPI.sendCommand = async (_method, params) => {
-    // Run the exact page expression against a walker state.
     const value = vm.runInNewContext(params.expression, { __independentState: state });
     return params.returnByValue === false
       ? { result: value ? { type: 'object', objectId: 'node-3' } : { type: 'object', subtype: 'null' } }
@@ -397,8 +390,6 @@ test('failed iframe initialization never becomes an uninitialized iframe startup
   });
   await driver.waitForIdle();
   assert.equal(sent.some(command => command.method === 'Runtime.runIfWaitingForDebugger'), false);
-  // The failed iframe stays paused and is an unavailable frame; it never
-  // blocks observing the page.
   assert.ok(!page.frameFailure);
   assert.ok(driver.targets.get('frame').failure);
   sent.length = 0;
@@ -787,7 +778,6 @@ test('DevTools recording starts on main, iframe and worker sessions before they 
     return {};
   };
   await driver.start();
-  // Recording (and its replay cutoff) precedes Runtime.enable on page and iframe sessions.
   assert.deepEqual(sent.map(command => command.method), [
     'Network.enable', 'Log.enable', 'Performance.enable', 'Page.enable', 'Runtime.enable', 'DOM.enable',
     'Page.setInterceptFileChooserDialog', 'Page.addScriptToEvaluateOnNewDocument', 'Runtime.addBinding', 'Emulation.setFocusEmulationEnabled', 'Target.setAutoAttach',
@@ -809,14 +799,12 @@ test('DevTools recording starts on main, iframe and worker sessions before they 
     sessionId: 'worker', targetInfo: { type: 'worker', targetId: 'w' }, waitingForDebugger: true,
   });
   await driver.waitForIdle();
-  // Worker recording starts after the startup release, outside the startup fence.
   assert.deepEqual(sent.map(command => [command.method, command.sessionId]), [
     ['Target.setAutoAttach', 'worker'], ['Runtime.runIfWaitingForDebugger', 'worker'],
     ['Runtime.enable', 'worker'], ['Network.enable', 'worker'], ['Log.enable', 'worker'],
   ]);
   assert.equal(page.frameFailure ?? null, null, 'A missing diagnostic domain is not a target failure');
   assert.equal(driver.sessions.has('worker'), false);
-  // Worker Runtime events are DevTools records only, never observation changes.
   const before = changes.length;
   driver.onMessage('Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: 'from worker' }], timestamp: Date.now() }, 'worker');
   driver.onMessage('Runtime.executionContextsCleared', {}, 'worker');
@@ -830,7 +818,6 @@ test('worker recording never holds the startup fence; replays, console stores an
   const hung = [];
   debuggerAPI.sendCommand = (method, params, sessionId) => {
     sent.push({ method, params, sessionId });
-    // A worker whose recording domains never answer.
     if (sessionId === 'worker' && ['Runtime.enable', 'Network.enable', 'Log.enable'].includes(method)) return new Promise(resolve => hung.push(resolve));
     return Promise.resolve({});
   };
@@ -841,7 +828,6 @@ test('worker recording never holds the startup fence; replays, console stores an
   await driver.waitForIdle();
   driver.assertNoDialogCleanup();
   assert.equal(hung.length, 3, 'Recording was requested but is not part of startup');
-  // An already-running iframe replays stored console entries on Runtime.enable: they are cut off.
   driver.onMessage('Target.attachedToTarget', {
     sessionId: 'frame', targetInfo: { type: 'iframe', targetId: 'f' }, waitingForDebugger: false,
   });
@@ -876,7 +862,6 @@ test('page-world evaluation is an explicit opt-in bound to the frame main world 
   assert.equal(await driver.evaluateUser(root, 'window.app', 'page', await driver.evaluationContext(root, 'page')), 'page global');
   assert.deepEqual(sent.map(command => [command.method, command.params.contextId, command.params.userGesture]), [['Runtime.evaluate', 5, undefined]]);
   assert.deepEqual(driver.pageContext('child'), { contextId: 9, sessionId: 'oopif' });
-  // The context is resolved before dispatch: a missing page world sends nothing.
   await assert.rejects(driver.evaluationContext({ id: 'child' }, 'page'), error => error.code === 'STALE_FRAME');
   driver.onMessage('Runtime.executionContextDestroyed', { executionContextId: 9 }, 'oopif');
   assert.equal(driver.pageContext('child'), undefined);
@@ -913,8 +898,6 @@ test('setNativeMode skips failed iframes, retires dead grandchild sessions on na
   await driver.waitForIdle();
   assert.equal(driver.targets.get('failed-iframe')?.failure?.message, 'iframe setup rejected');
 
-  // Simulate Chromium dropping Target.detachedFromTarget for the grandchild
-  // while detaching parent-iframe after a cross-origin navigation.
   deadSessions.add('grandchild-iframe');
   calls.length = 0;
   changes.length = 0;

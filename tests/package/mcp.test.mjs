@@ -21,9 +21,7 @@ assert.ok(artifact && path.isAbsolute(artifact), 'Set WB_PACKAGE_DIR to the exac
 const repoVersion = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')).version;
 const executable = path.join(artifact, 'bin/bridge.exe');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-// JSON actions (status, list_tabs, requests, respond, revoke, DevTools reads).
 const dataOf = result => JSON.parse(result.content.find(part => part.type === 'text').text);
-// Page actions answer text: a status line with tab=t<n>, then lines with e<n> refs.
 const textOf = result => result.content.find(part => part.type === 'text').text;
 const tabOf = result => textOf(result).match(/\btab=(t\d+)/)?.[1];
 const has = (result, text) => textOf(result).includes(JSON.stringify(text).slice(1, -1));
@@ -50,7 +48,6 @@ async function until(predicate, label) {
   }
   throw new Error(`Timed out: ${label}`);
 }
-// Read-only process listing: [{ProcessId, ParentProcessId, CommandLine}] for one image name.
 function processes(name) {
   const shell = path.join(process.env.SYSTEMROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
@@ -67,8 +64,6 @@ async function connectionEnvironment(t, { omitAuthority = false } = {}) {
   for (const key of ['SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'USERPROFILE', 'COMSPEC', 'WB_CAMOUFOX_PATH']) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  // The child must use its bundled Node/Chromium/native runtime, not developer
-  // tools from PATH. The GUI launcher must remove inherited Node mode.
   env.PATH = path.join(process.env.SYSTEMROOT, 'System32');
   env.ELECTRON_RUN_AS_NODE = '1';
   if (!omitAuthority) env.WB_AUTHORITY = 'connection';
@@ -227,8 +222,6 @@ test('packaged Camoufox investigates, resolves and cites selected evidence over 
     requestRef: picker.requestRef, response: { files: [map] } });
   assert.equal(dataOf(response).code, 'INVALID_UPLOAD_FILE');
 
-  // Exercise human-only Stop and Resume through the isolated fixture's real
-  // toolbar. The investigation workflow and assertions still use MCP.
   const profileRoot = (context.directory + path.sep).toLowerCase();
   const port = await until(async () => {
     const browser = (await processes('camoufox.exe')).find(process =>
@@ -457,7 +450,6 @@ test('packaged folder: standard SDK, real page, isolation and teardown (with WB_
   assert.equal(clicked.isError, false, textOf(clicked));
   assert.match(textOf(clicked), /^executed click e\d+ tab=t\d+ snap=s\d+ session=ctx\d+ name="Default"\n/);
   await until(() => page.state.count === 1, 'one local HTTP side effect from one browser click');
-  // The ref names the same unchanged button; a second click is a new, deliberate input.
   assert.equal((await first.call({ action: 'click', tabId, ref: reference })).isError, false);
   await until(() => page.state.count === 2, 'the persistent ref acts once more');
 
@@ -579,7 +571,6 @@ test('packaged WB_ENGINE=electron fallback: preserves Electron 44.9.1 runtime, n
   assert.equal(unsupported.isError, false, textOf(unsupported));
   await until(() => page.state.nativeResults.includes('prompt() is not supported.'), 'actual unsupported native prompt');
   assert.equal(dataOf(await connection.call({ action: 'requests', tabId })).pending.length, 0);
-  // Electron explicitly reports named persistent profiles unsupported and refuses binding one
   const lp = dataOf(await connection.call({ action: 'list_profiles' }));
   assert.equal(lp.supported, false);
   const badBind = await connection.call({ action: 'create_session', profile: 'work' });
@@ -594,7 +585,6 @@ test('packaged browser clicks nested frames exactly once; a renamed shadow contr
   let nested = await connection.call({ action: 'open', url: page.url + 'nested' });
   assert.equal(nested.isError, false, await diagnostic(connection, nested));
   const nestedTab = tabOf(nested);
-  // open settles on the root document; nested frames may still be loading.
   for (let tries = 0; tries < 40 && !/button "Nested"/.test(textOf(nested)); tries++) {
     await delay(50);
     nested = await connection.call({ action: 'observe', tabId: nestedTab });
@@ -700,7 +690,6 @@ test('closing the last tab keeps the packaged connection: the same connection op
   assert.equal(opened.isError, false, await diagnostic(connection, opened));
   const closed = await connection.call({ action: 'close_tab', tabId: tabOf(opened) });
   assert.equal(closed.isError, false, textOf(closed));
-  // Electron would quit an app whose last window closed within this pause.
   await delay(1500);
   assert.equal((await connection.status()).state, 'connected');
   const again = await connection.call({ action: 'open', url: page.url });
@@ -735,7 +724,7 @@ async function raw(t, context) {
   });
   t.after(async () => {
     if (!exited) { child.stdin.end(); await Promise.race([exit, delay(1000)]); }
-    if (!exited) child.kill(); // Own live launcher; its job owns only this test's descendants.
+    if (!exited) child.kill();
     await exit;
     lines.close();
   });
@@ -759,10 +748,6 @@ test('packaged stdio EOF gracefully exits the owned launcher without a parent fo
   assert.equal(result.code, 0, JSON.stringify(result));
 });
 
-// A host may terminate the launcher while it is still creating its child. The
-// child is created inside the launcher's job, so it ends with the launcher.
-// Probabilistic: a launcher that assigned the job after CreateProcess left a
-// suspended child after about one termination in twenty.
 test('a launcher terminated during child creation leaves no child behind', { timeout: 120000 }, async t => {
   const context = await connectionEnvironment(t);
   const launchers = new Set();
@@ -783,13 +768,11 @@ test('a launcher terminated during child creation leaves no child behind', { tim
   }
 });
 
-// A stable folder may be a junction to a versioned install. The launcher
-// resolves it once, so a later switch of the junction never mixes versions.
 test('a launcher reached through a junction runs its process tree from the resolved package', { timeout: 40000 }, async t => {
   const context = await connectionEnvironment(t);
   const link = path.join(context.directory, 'stable');
   await symlink(artifact, link, 'junction');
-  t.after(() => unlink(link)); // Removes the junction only, never the package.
+  t.after(() => unlink(link));
   const launcher = spawn(path.join(link, 'bin', 'bridge.exe'), ['--mcp'], { env: context.env, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
   const exited = new Promise(resolve => launcher.once('exit', code => resolve({ code })));
   launcher.stderr.on('data', bytes => context.errors.push(bytes.toString('utf8')));
@@ -807,13 +790,10 @@ test('a launcher reached through a junction runs its process tree from the resol
 
 for (const requestId of [0, 17]) test(`JSON-RPC cancellation id ${requestId} aborts browser execution without a reply or input replay`, { timeout: 45000 }, async t => {
   const context = await connectionEnvironment(t);
-  // Electron V8 supports Runtime.terminateExecution for synchronous busy loops;
-  // this verifies both the pinned MCP SDK requestId=0 cancellation patch and immediate JS termination.
   context.env.WB_ENGINE = 'electron';
   const page = await fixture(t);
   const connection = await raw(t, context);
   const open = await connection.request('open', 'tools/call', {
-    // A page without a filled sensitive field: page code is refused beside one.
     name: 'browse', arguments: { action: 'open', url: page.url + 'form' },
   });
   assert.equal(open.result.isError, false, JSON.stringify(open.error ?? textOf(open.result)));
@@ -864,19 +844,16 @@ test('connection authority (plain MCP registration): no key on disk, static sche
   const forged = await first.call({ action: 'click', tabId, ref: count, _lease: 'model-supplied' });
   assert.equal(forged.isError, true);
   assert.match(textOf(forged), /^not-executed click e\d+ tab=t\d+ code=INVALID_ARGUMENT dispatched=false\n/);
-  // A host that kept the schema of an earlier server process still sends that process's _channel.
   const kept = await first.call({ action: 'list_tabs', _channel: randomUUID() });
   assert.deepEqual(dataOf(kept).tabs.map(tab => tab.tabId), [tabId], 'the connection is the caller, whatever _channel arrives');
   const clicked = await first.call({ action: 'click', tabId, ref: count });
   assert.equal(clicked.isError, false, textOf(clicked));
   await until(() => page.state.count === 1, 'exactly one local HTTP side effect from one click');
-  // Concurrent calls each take their own ticket.
   const [observed, listed] = await Promise.all([first.call({ action: 'observe', tabId }), first.call({ action: 'list_tabs' })]);
   assert.equal(observed.isError, false, textOf(observed));
   assert.deepEqual(dataOf(listed).tabs.map(tab => tab.tabId), [tabId]);
   assert.equal((await readdir(path.join(directory, 'profiles'))).length, 1, 'one caller: one profile per connection');
 
-  // Another registration session is another connection: its own companion, tabs and profile.
   const second = await plainClient(t, context);
   assert.notEqual(second.channel, first.channel);
   assert.deepEqual(second.descriptor, first.descriptor, 'the schema names no connection: a host may keep it across a server restart');
@@ -997,7 +974,6 @@ test('a server without a valid authority and data root refuses to start and brid
 test('packaged connection authority: WB_AUTOMATION_MODE=elevated opts into sensitive input with masking while default standard refuses it', { timeout: 90000 }, async t => {
   const page = await fixture(t);
 
-  // 1. Default standard mode refuses non-empty password fill.
   const stdCtx = await connectionEnvironment(t);
   const std = await plainClient(t, stdCtx);
   const stdStatus = dataOf(await std.call({ action: 'status' }));
@@ -1010,7 +986,6 @@ test('packaged connection authority: WB_AUTOMATION_MODE=elevated opts into sensi
   assert.equal(stdBlocked.isError, true, textOf(stdBlocked));
   assert.match(textOf(stdBlocked), /SENSITIVE_INPUT_REFUSED/);
 
-  // 2. Explicit WB_AUTOMATION_MODE=elevated permits password fill while keeping values masked.
   const elCtx = await connectionEnvironment(t);
   elCtx.env.WB_AUTOMATION_MODE = 'elevated';
   const el = await plainClient(t, elCtx);
@@ -1035,7 +1010,6 @@ test('packaged connection authority: Camoufox persists default profile across cl
   const context = await connectionEnvironment(t);
   const page = await fixture(t);
 
-  // 1. First connection acquires persistent default profile and stores cookie + localStorage.
   const first = await plainClient(t, context);
   assert.equal(dataOf(await first.call({ action: 'status' })).profilePersistence, 'persistent-pending');
   const open1 = await first.call({ action: 'open', url: page.url + 'sessions/persist' });
@@ -1048,7 +1022,6 @@ test('packaged connection authority: Camoufox persists default profile across cl
   });
   assert.equal(write1.isError, false, textOf(write1));
 
-  // 2. Concurrent second connection on the same WB_DATA_DIR falls back to ephemeral-busy without touching persistent storage.
   const busy = await plainClient(t, context);
   const openBusy = await busy.call({ action: 'open', url: page.url + 'sessions/busy' });
   assert.equal(openBusy.isError, false, textOf(openBusy));
@@ -1060,14 +1033,12 @@ test('packaged connection authority: Camoufox persists default profile across cl
   assert.deepEqual(valueOf(readBusy), { cookie: '', local: null });
   await busy.client.close();
 
-  // 3. Cleanly close first connection so Camoufox flushes profile and releases the lock.
   await first.client.close();
   await until(async () => {
     try { await stat(path.join(context.directory, 'profiles', 'camoufox-default.lock')); return false; }
     catch (err) { return err?.code === 'ENOENT'; }
   }, 'persistent profile lock released on clean MCP close');
 
-  // 4. New connection against the same WB_DATA_DIR reuses the persistent default profile and reads back the saved login state.
   const second = await plainClient(t, context);
   const open2 = await second.call({ action: 'open', url: page.url + 'sessions/persist' });
   assert.equal(open2.isError, false, textOf(open2));
@@ -1084,10 +1055,8 @@ test('packaged connection authority: named persistent profiles run concurrently 
   const context = await connectionEnvironment(t);
   const page = await fixture(t);
 
-  // 1. Pre-seed saved elevated user preference in WB_DATA_DIR/user-preferences.json
   await writeFile(path.join(context.directory, 'user-preferences.json'), JSON.stringify({ version: 1, automationMode: 'elevated' }), 'utf8');
 
-  // Connection A starts elevated from user-preferences.json, lists default profiles, opens default AND binds work
   const connA = await plainClient(t, context);
   const stA = dataOf(await connA.call({ action: 'status' }));
   assert.equal(stA.automationMode, 'elevated');
@@ -1106,8 +1075,6 @@ test('packaged connection authority: named persistent profiles run concurrently 
     expression: 'document.cookie="acct=default-v064; Path=/; Max-Age=3600"; localStorage.setItem("who","default"); "ok"',
   });
 
-  // 2. Concurrent Connection B binds named persistent profile "work" on the SAME WB_DATA_DIR without falling back to ephemeral-busy!
-  // Also pin WB_AUTOMATION_MODE=standard on Connection B to verify env hard ceiling overrides saved elevated preference.
   const ctxB = { ...context, env: { ...context.env, WB_AUTOMATION_MODE: 'standard' } };
   const connB = await plainClient(t, ctxB);
   const stB = dataOf(await connB.call({ action: 'status' }));
@@ -1124,7 +1091,6 @@ test('packaged connection authority: named persistent profiles run concurrently 
   assert.equal(workSes.persistent, true);
   assert.equal(workSes.temporary, false);
 
-  // Connection A trying to bind "work" while Connection B holds it fails PROFILE_IN_USE
   const conflictA = await connA.call({ action: 'create_session', profile: 'work' });
   assert.equal(conflictA.isError, true);
   assert.equal(dataOf(conflictA).code, 'PROFILE_IN_USE');
@@ -1136,7 +1102,6 @@ test('packaged connection authority: named persistent profiles run concurrently 
     expression: 'document.cookie="acct=work-v064; Path=/; Max-Age=3600"; localStorage.setItem("who","work"); "ok"',
   });
 
-  // Close work session via close_session -> closes Camoufox process, releases lock, preserves disk storage!
   const closedWork = dataOf(await connB.call({ action: 'close_session', sessionId: workSes.sessionId }));
   assert.equal(closedWork.cleanupComplete, true);
   assert.equal(closedWork.storagePreserved, true);
@@ -1145,7 +1110,6 @@ test('packaged connection authority: named persistent profiles run concurrently 
     catch (err) { return err?.code === 'ENOENT'; }
   }, 'camoufox-work.lock released on close_session');
 
-  // Connection A now binds "work" cleanly and reads back the saved work login while keeping default isolated!
   const workA = dataOf(await connA.call({ action: 'create_session', profile: 'work' }));
   assert.equal(workA.persistent, true);
   const openWorkA = await connA.call({ action: 'open', sessionId: workA.sessionId, url: page.url + 'sessions/work' });
@@ -1181,7 +1145,6 @@ test('packaged connection authority: Electron (WB_ENGINE=electron) starts lazily
     catch (err) { if (err?.code === 'ENOENT') return false; throw err; }
   };
 
-  // 1. Cold connection: tools/list, status, list_profiles, and forged _lease on status never spawn Electron.
   const cold = await plainClient(t, elContext);
   assert.match(cold.descriptor.description, /^Hardware-capable independent browser \(Electron/);
   assert.match(cold.descriptor.description, /VIA\/QMK/);
@@ -1211,12 +1174,10 @@ test('packaged connection authority: Electron (WB_ENGINE=electron) starts lazily
   assert.equal(await hasConnectionDir(cold.channel), false, 'cold Electron status/list_profiles never creates connection dir');
   assert.equal(await countCompanions(), baselineCompanions, 'cold Electron connection spawns zero companion.cjs GUI processes');
 
-  // Closing a cold connection starts nothing.
   await cold.client.close();
   assert.equal(await hasConnectionDir(cold.channel), false);
   assert.equal(await countCompanions(), baselineCompanions);
 
-  // 2. Concurrent operational calls share one lazy startup and preserve connectionId continuity.
   const warm = await plainClient(t, elContext);
   const preStatus = dataOf(await warm.call({ action: 'status' }));
   assert.equal(preStatus.companionState, 'not-started');
@@ -1238,7 +1199,6 @@ test('packaged connection authority: Electron (WB_ENGINE=electron) starts lazily
   assert.match(textOf(shown), /taskbar highlighted without taking focus/);
   await warm.client.close();
 
-  // 3. Explicit revoke on a cold connection runs the ticketed teardown path and latches ended.
   const revoking = await plainClient(t, elContext);
   assert.equal(dataOf(await revoking.call({ action: 'status' })).companionState, 'not-started');
   const rev = await revoking.call({ action: 'revoke' });
@@ -1269,7 +1229,6 @@ test('packaged connection authority: Camoufox (default) starts lazily, serves co
     catch (err) { if (err?.code === 'ENOENT') return false; throw err; }
   };
 
-  // 1. Cold Camoufox connection: tools/list, status, list_profiles, and forged _lease never spawn companion-camoufox.cjs.
   const cold = await plainClient(t, cfxContext);
   const coldStatus = dataOf(await cold.call({ action: 'status' }));
   assert.equal(coldStatus.state, 'connected');
@@ -1297,7 +1256,6 @@ test('packaged connection authority: Camoufox (default) starts lazily, serves co
   assert.equal(await hasConnectionDir(cold.channel), false);
   assert.equal(await countCompanions(), baselineCompanions);
 
-  // 2. Concurrent operational calls share one lazy startup and preserve connectionId continuity.
   const warm = await plainClient(t, cfxContext);
   const preStatus = dataOf(await warm.call({ action: 'status' }));
   assert.equal(preStatus.companionState, 'not-started');
@@ -1315,7 +1273,6 @@ test('packaged connection authority: Camoufox (default) starts lazily, serves co
   assert.equal(await countCompanions(), baselineCompanions + 1);
   await warm.client.close();
 
-  // 3. Explicit revoke on a cold Camoufox connection runs the ticketed teardown path and latches ended.
   const revoking = await plainClient(t, cfxContext);
   assert.equal(dataOf(await revoking.call({ action: 'status' })).companionState, 'not-started');
   const rev = await revoking.call({ action: 'revoke' });
@@ -1351,7 +1308,6 @@ test('packaged bridge.exe --setup-camoufox shows usage and fails closed on a mis
 
 test('packaged Camoufox MCP connection stays alive when Camoufox is missing, reports setup command in cold status, and refuses open with CAMOUFOX_NOT_INSTALLED', { timeout: 30000 }, async t => {
   const context = await connectionEnvironment(t);
-  // Point LOCALAPPDATA to an empty temp dir so neither user-engines nor developer cache provides Camoufox.
   const emptyLocal = await mkdtemp(path.join(os.tmpdir(), 'browser-package-한글-'));
   context.env.LOCALAPPDATA = emptyLocal;
   delete context.env.WB_CAMOUFOX_PATH;

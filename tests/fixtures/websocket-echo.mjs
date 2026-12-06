@@ -19,7 +19,7 @@ export function attachWebSocketEcho(server) {
       const header = payload.length < 126
         ? Buffer.from([0x81, payload.length])
         : Buffer.from([0x81, 126, (payload.length >> 8) & 0xff, payload.length & 0xff]);
-      try { socket.write(Buffer.concat([header, payload])); } catch { /* closed */ }
+      try { socket.write(Buffer.concat([header, payload])); } catch {}
     };
     socket.on('data', chunk => {
       buf = Buffer.concat([buf, chunk]);

@@ -13,17 +13,7 @@ const A = ANALYSIS_LIMITS;
 
 const HTTP_TERMINAL = new Set(['done', 'fail', 'redirected']);
 
-// Targets that belong to one page; every other target type may serve several.
 const PAGE_TARGETS = new Set(['iframe', 'worker']);
-
-/**
- * Per-page recorder. `mode()` is the presentation mode; recording is allowed
- * only in `automation`. `shared` holds the profile's private windows: service
- * and shared workers serve every page of the profile, so their events are
- * dropped whenever any page of the profile is not in automation.
- * `boundary()` must run on every mode transition so that requests in flight
- * when recording stops end as incomplete.
- */
 
 export class DevToolsRecorder {
   #console = [];
@@ -35,8 +25,6 @@ export class DevToolsRecorder {
   #ids = new Map();
   #running = new Set();
   #frozen = new Set();
-  // Page-world execution contexts (`session:contextId` → frameId) and the
-  // main session's subframes, so same-process iframe rows carry `in` too.
   #contexts = new Map();
   #childFrames = new Set();
   #cutoffs = new Map();
@@ -72,11 +60,6 @@ export class DevToolsRecorder {
     this.sheets = new Map();
     this.css = new Set();
   }
-  // Called before a session enables Runtime or Log. Those replay stored entries
-  // when the target ran before this attach (`replays`), or on a re-attached
-  // main session; replayed entries were recorded already or were private, so
-  // they are cut off. Returns the commands that start recording; Network
-  // buffers come from the page budget (DEVTOOLS_LIMITS).
   attach(sessionId, type, replays = false) {
     const key = sessionKey(sessionId);
     this.#attachmentIds.set(key, ++this.#nextAttachment);
@@ -102,7 +85,6 @@ export class DevToolsRecorder {
     for (const context of this.#contexts.keys()) if (context.startsWith(`${key}:`)) this.#contexts.delete(context);
     for (const sheet of this.sheets.keys()) if (sheet.startsWith(`${key}:`)) this.sheets.delete(sheet);
   }
-  /** Console errors and failed requests recorded after `cursor` (result signals). */
   since(cursor = {}) {
     const cAfter = cursor.console ?? Infinity;
     const nAfter = cursor.network ?? Infinity;
@@ -122,7 +104,6 @@ export class DevToolsRecorder {
     }
     return { errors, failed, cursor: { console: this.#seq, network: this.#rev } };
   }
-  /** Requests still loading that started at or after `wallMs` (settle). */
   running(wallMs) {
     let count = 0;
     for (const entry of this.#running) if (entry.wall >= wallMs && ['fetch', 'xhr'].includes(entry.ty)) count++;
@@ -181,7 +162,6 @@ export class DevToolsRecorder {
     this.#remember(entry.key);
     if (entry.wsid) this.#websockets.delete(entry.wsid);
   }
-  // Keys whose request was withheld or frozen: later hops stay private.
   #remember(key) {
     this.#frozen.delete(key);
     this.#frozen.add(key);
@@ -200,7 +180,6 @@ export class DevToolsRecorder {
     }
     return true;
   }
-  // Console output from the agent's own isolated worlds is not page output.
   #pageWorld(sessionId, contextId) {
     if (contextId === undefined || (sessionId !== undefined && this.targetType(sessionId) !== 'iframe')) return true;
     return this.#contexts.has(`${sessionKey(sessionId)}:${contextId}`);
@@ -220,8 +199,6 @@ export class DevToolsRecorder {
     this.#console.push(stored);
     if (this.#console.length > L.console) { this.#console.shift(); this.#dropped.console++; }
   }
-  // Request IDs are browser-wide: a frame document or worker script starts on
-  // its parent's session and finishes on its own, so entries key by ID alone.
   #live(sessionId, requestId) {
     const page = this.boundary();
     const entry = this.#requests.get(requestId);
@@ -262,7 +239,6 @@ export class DevToolsRecorder {
       else this.#childFrames.delete(params.frameId);
     } else if (method === 'Runtime.consoleAPICalled') {
       const frame = params.stackTrace?.callFrames?.[0];
-      // Electron's own renderer warnings are runtime noise, not page output.
       if (params.type === 'endGroup' || frame?.url?.startsWith('node:electron/')) return;
       if (!this.#pageWorld(sessionId, params.executionContextId) || !this.#admit('console', params.timestamp, sessionId)) return;
       this.#log({ lv: CONSOLE_LEVELS[params.type] ?? 'log', msg: consoleText(params.args),
@@ -279,7 +255,6 @@ export class DevToolsRecorder {
         in: this.#target(sessionId, this.#contextFrame(sessionId, details.executionContextId)) });
     } else if (method === 'Log.entryAdded') {
       const entry = params.entry;
-      // Worker console calls arrive from their own recorded worker sessions.
       if (entry.source === 'worker' || !this.#admit('console', entry.timestamp, sessionId)) return;
       this.#log({ lv: LOG_LEVELS[entry.level] ?? 'log', k: entry.source, msg: entry.text,
         at: entry.url && location({ url: entry.url, lineNumber: entry.lineNumber }),
@@ -289,8 +264,6 @@ export class DevToolsRecorder {
       const key = params.requestId;
       const previous = this.#requests.get(key);
       let redirect;
-      // A redirect ends the previous hop; Chromium keeps one requestId per chain
-      // and replaces its response data, so that hop's body is never served.
       if (params.redirectResponse && previous?.st === 'run') {
         const hop = this.#live(sessionId, key);
         if (hop) {
@@ -302,18 +275,14 @@ export class DevToolsRecorder {
         }
       } else if (previous?.st === 'run' && previous.session !== sessionId
         && previous.url === clip(redactURL(params.request.url), L.storedURL)) {
-        // The same request reported again by the target that now owns it (an
-        // out-of-process frame document): one row, now on that session.
         const entry = this.#live(sessionId, key);
         if (entry) { entry.in = this.#target(sessionId, params.frameId) ?? entry.in; entry.rev = ++this.#rev; }
         return;
       } else if (previous?.st === 'run') {
-        // The id was reused without a redirect: the earlier entry never ends.
         previous.st = 'incomplete';
         previous.rev = ++this.#rev;
         this.#running.delete(previous);
       }
-      // A chain withheld or frozen while recording was off stays private.
       if (this.#frozen.has(key)) { this.boundary(); this.#withheld.network++; return; }
       if (!this.#admit('network', params.wallTime === undefined ? undefined : params.wallTime * 1000, sessionId)) {
         this.#remember(key);
@@ -369,7 +338,6 @@ export class DevToolsRecorder {
       this.sheets.set(`${sessionKey(sessionId)}:${header.styleSheetId}`, {
         url: header.sourceURL, line: header.startLine ?? 0, frameId: header.frameId,
       });
-      // At the cap the oldest sheet is forgotten; its rules then show no source.
       if (this.sheets.size > L.styleSheets) this.sheets.delete(this.sheets.keys().next().value);
     } else if (method === 'CSS.styleSheetRemoved') {
       this.sheets.delete(`${sessionKey(sessionId)}:${params.styleSheetId}`);
@@ -514,8 +482,6 @@ export class DevToolsRecorder {
         this.#contextFrames.clear();
         break;
       case 'Page.workerCreated':
-        // Juggler also reports worker errors as frame-only uncaughtError
-        // events. An owner frame does not establish a document emitter.
         if (frame) frame.workerObserved = true;
         this.#workers.set(params.workerId, ++this.#nextFrame);
         break;
@@ -529,10 +495,6 @@ export class DevToolsRecorder {
     return { scope: frame?.scope ?? 'unknown', frame: frame?.id, frameRecord: frame, document };
   }
 
-  /**
-   * Record Camoufox/Firefox Juggler protocol events into the exact same bounded
-   * console/network rings, privacy windows, and linear redaction pipeline.
-   */
   recordJuggler(method, params = {}, sessionId) {
     this.#jugglerDocument(method, params);
     if (method === 'Runtime.executionContextCreated') {
@@ -631,8 +593,6 @@ export class DevToolsRecorder {
       const frame = this.#frames.get(params.frameId);
       const resource = mapJugglerCause(params.cause, params.internalCause);
       const navigation = params.navigationId !== undefined || resource === 'document' || resource === 'iframe';
-      // Network and navigation events can arrive in either order. Only a
-      // commit carrying this same ID can resolve the pending document.
       const previous = redirectedFrom?.investigation;
       const sameFrame = previous && (!frame || frame.id === previous.frame);
       const pending = sameFrame && previous.document?.navigationId === params.navigationId
@@ -723,12 +683,8 @@ export class DevToolsRecorder {
     if (method === 'Network.requestFailed') {
       const entry = this.#live(sessionId, params.requestId);
       if (!entry) return;
-      // Firefox Juggler emits NS_ERROR_DOM_NETWORK_ERR when closing keepalive
-      // 204/2xx beacons even after the HTTP response succeeded.
       if (entry.ty === 'beacon' && typeof entry.s === 'number' && entry.s >= 200 && entry.s < 400) {
         entry.st = 'done';
-        // Keep the HTTP status in browse, but a failure event does not prove
-        // that the recorder can supply a complete response body.
         entry.exportResponseFailed = true;
         this.#running.delete(entry);
         this.#finish(entry, Date.now() / 1000);
@@ -823,17 +779,12 @@ export class DevToolsRecorder {
     }
   }
 
-  /**
-   * Record Firefox RDP worker/service-worker network & console resources under
-   * the same privacy-window gate, deduplicated against Juggler main/iframe entries.
-   */
   recordRdp(phase, resourceType, item, targetType = null) {
     if (!item) return;
     const isShared = targetType === 'service_worker' || targetType === 'shared_worker';
     const wall = typeof item.timeStamp === 'number' ? item.timeStamp
       : typeof item.startedDateTime === 'string' ? Date.parse(item.startedDateTime) || Date.now() : Date.now();
     if (resourceType === 'console-message' && phase === 'available') {
-      // Main, iframe, and dedicated-worker console are already captured via Juggler.
       if (!isShared) return;
       const rdpSession = `rdp:${targetType}`;
       if (!this.#admit('console', wall, rdpSession)) return;
@@ -853,8 +804,6 @@ export class DevToolsRecorder {
       if (!actor) return;
       const resId = item.resourceId;
       const fromWorker = item.innerWindowId === null || targetType === 'worker' || isShared;
-      // Frame/iframe requests (non-null innerWindowId) are already captured with
-      // full headers, bodies, and timing by Juggler (whose requestId equals String(resourceId)).
       if (!fromWorker) return;
       if (resId !== undefined && this.#requests.has(String(resId))) {
         const existing = this.#requests.get(String(resId));
@@ -972,7 +921,6 @@ export class DevToolsRecorder {
     if (entry.st === 'incomplete') fail('BODY_UNAVAILABLE', 'The response was still loading when recording stopped (person in control); it is withheld');
     if (entry.st === 'redirected') fail('BODY_UNAVAILABLE', 'This hop ended in a redirect; its body is not kept. Read the final hop');
     if (entry.st !== 'done') fail('BODY_UNAVAILABLE', `The request has not finished successfully (${entry.st === 'run' ? 'running' : entry.err})`);
-    // Chromium serves the body of the latest hop for a requestId.
     if (this.#requests.get(entry.key) !== entry || this.#frozen.has(entry.key)) {
       fail('BODY_UNAVAILABLE', 'A later request reused this id; the browser no longer holds this body');
     }

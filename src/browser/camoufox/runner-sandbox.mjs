@@ -1,14 +1,3 @@
-// Dedicated hardened headless Camoufox sandbox for `run` scripts (D20/D22/D31).
-// Every run gets its OWN dedicated, single-use, network-locked headless Camoufox
-// process (WebRTC off, DNS prefetch/preconnect off, dead fixed proxy 127.0.0.1:9,
-// request interception aborting all non-bootstrap requests, strict CSP `default-src
-// 'none'`), and destroy() hard-terminates that process tree immediately so even
-// CPU-bound loops end cleanly with zero cross-run or cross-caller state sharing.
-// To move cold-start (~1.5-2s) off the critical path for consecutive runs without
-// ever reusing a used process, the factory keeps at most ONE pre-started UNUSED
-// blank spare (loaded only to CAMOUFOX_BOOTSTRAP_URL with no caller data, binding,
-// nonce, or script) with an idle TTL; leasing it consumes it exclusively and
-// asynchronously replenishes a fresh unused spare in the background.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -56,10 +45,6 @@ function waitCondition(check, addWaiter, removeWaiter, timeoutMs, label, signal)
   });
 }
 
-/**
- * Boot one clean, unused, hardened headless Camoufox instance navigated to the
- * exact bootstrap URL, with zero caller data, bindings, nonces, or scripts.
- */
 async function bootUnusedInstance({ executablePath, createProcess, signal, trackCleanup }) {
   signal?.throwIfAborted();
   const profileDir = mkdtempSync(path.join(tmpdir(), 'wb-cfx-run-'));
@@ -73,7 +58,7 @@ async function bootUnusedInstance({ executablePath, createProcess, signal, track
   let mainContextId = null;
   let bootstrapCommitted = false;
   let loadFired = false;
-  let activeRun = null; // { nonce, onOp, onConsole, inflightOps, active }
+  let activeRun = null;
   const waiters = new Set();
   const notify = () => { for (const fn of [...waiters]) fn(); };
 
@@ -83,9 +68,8 @@ async function bootUnusedInstance({ executablePath, createProcess, signal, track
     if (activeRun) activeRun.active = false;
     notify();
     const cleanup = Promise.resolve(proc.close({ force: true })).catch(() => {}).finally(() => {
-      const removeProfile = () => { try { rmSync(profileDir, { recursive: true, force: true }); } catch { /* ignore */ } };
+      const removeProfile = () => { try { rmSync(profileDir, { recursive: true, force: true }); } catch {} };
       removeProfile();
-      // Retry once briefly on Windows if AV/file handle lingered right after process exit.
       const t = setTimeout(removeProfile, 200);
       t.unref?.();
     });
@@ -188,9 +172,6 @@ async function bootUnusedInstance({ executablePath, createProcess, signal, track
     bootstrapCommitted = false;
     loadFired = false;
     await proc.send('Page.navigate', { frameId, url: CAMOUFOX_BOOTSTRAP_URL }, sessionId, signal ? { signal } : undefined);
-    // Exact bootstrap URL commit + main execution context guarantees the empty
-    // zero-subresource CSP document is ready; wait briefly for load/DCL without
-    // stalling 4s if Firefox suppresses load on data: URLs.
     await waitCondition(() => Boolean(bootstrapCommitted && mainContextId), fn => waiters.add(fn), fn => waiters.delete(fn), 4000, 'Runner Camoufox bootstrap context unavailable', signal);
     if (!loadFired) {
       await waitCondition(() => loadFired, fn => waiters.add(fn), fn => waiters.delete(fn), 120, 'load', signal).catch(() => {});
@@ -320,8 +301,6 @@ export function createCamoufoxRunnerSandboxFactory({
       candidate.destroy();
     }
     if (warmFlight) {
-      // Join the in-flight unused spare boot; if caller aborts while waiting,
-      // stop waiting without killing a still-valid spare for future runs.
       const pending = warmFlight;
       await raceSignal(pending, signal);
       if (spare) {
@@ -343,8 +322,6 @@ export function createCamoufoxRunnerSandboxFactory({
     if (!instance) {
       instance = await bootUnusedInstance({ executablePath, createProcess, signal, trackCleanup });
     }
-    // Replenish ONE fresh unused spare in the background for the next run while
-    // this run owns its exclusively leased process tree.
     replenishSpare();
     try {
       return await instance.bindAndLease({ onOp, onConsole, signal });

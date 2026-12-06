@@ -3,9 +3,8 @@
 // Independent fork; Mixdog changes after that commit are not tracked
 // (third_party/mixdog/provenance.json).
 // Changed: TypeScript types removed; `pause` comes from this plugin's async
-// helper instead of `./settle`.
+// helper instead of `./settle`; code comments removed.
 
-/** Retry only read-only preflight failures, never an input or its verification. */
 import { pause } from '../../shared/async.mjs';
 
 export class BrowserActionabilityError extends Error {

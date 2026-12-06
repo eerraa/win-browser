@@ -1,5 +1,3 @@
-// Real-Chromium check of the perception walker composed with its role, name
-// and state helpers, driven over CDP the way the frame driver drives it.
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -124,9 +122,6 @@ async function run() {
   assert.ok(line(/e\d+ checkbox "Remember me" unchecked$/));
   assert.equal(lines.filter(value => value.includes('Remember me')).length, 1, 'wrapper and label are not separate lines');
   assert.ok(line(/e\d+ link "One logo"|e\d+ link "One"/), 'link content (span, img) is part of the link');
-  // An image-only control is named by its rendered embedded content; hidden
-  // and aria-hidden content never names it, and a wrapper never takes a
-  // nested control's name.
   assert.ok(line(/^\s*e\d+ link "Logo link"$/), 'image-only link named by its alt');
   assert.ok(line(/^\s*e\d+ button "Search icon"$/), 'icon button named by its svg aria-label');
   assert.ok(line(/^\s*e\d+ link "Svg title link"$/), 'svg title names a link');
@@ -146,7 +141,6 @@ async function run() {
   assert.ok(line(/^\+1 offscreen \(1 below\): button "Far below"$/) && line(/^outline: h2 "Lower section"$/));
   assert.ok(line(/^\s*e\d+ form "Login"$/) && line(/^e\d+ navigation "Main"$/), 'named landmarks are kept ancestors');
 
-  // Identity survives unrelated updates; renames and removals retire ids.
   const rootFrame = frames.find(frame => !frame.parentId);
   const idOf = name => model.items.find(item => item.name === name && item.kind === 'i').id;
   const signIn = idOf('Sign in'), tile = idOf('Clickable tile');
@@ -173,13 +167,11 @@ async function run() {
   const base = renderDiff(second.model, first.view, { from: 's1', to: 's2', refFor }).view;
   const change = renderDiff(third.model, base, { from: 's2', to: 's3', refFor, isGone: () => true });
   console.log('PERCEPTION_DIFF\n' + change.text);
-  // The region was empty (no box) before, so it arrives as a new line.
   assert.match(change.text, /\+ e\d+ status ="Saved"/, 'live region content is in the action diff');
   assert.match(change.text, /\+ e\d+ toast ="Profile updated"/, 'toast-like content is in the action diff');
   assert.match(change.text, /\+ e\d+ button "Log in"/);
   assert.match(change.text, /\n- (e\d+ ?)+$/m, 'removed refs listed');
 
-  // Quiet ignores text churn but is capped under structural churn.
   await main(`window.__tick=setInterval(()=>{document.querySelector('#ticker').textContent=String(Date.now())},20)`);
   const churn = await evaluate(rootFrame.contextId, quietExpression(100, 800));
   assert.equal(churn.quiet, true, `text-only ticker does not delay a settle: ${JSON.stringify(churn)}`);
@@ -191,8 +183,6 @@ async function run() {
   const snapshotDuringChurn = await capture();
   assert.ok(snapshotDuringChurn.model.items.length > 0, 'capture needs no quiet page');
 
-  // The one-shot dispatch guard (H1): a real press under a cover reports a
-  // mismatch; a beforeinput on another element is cancelled in the same turn.
   await main(`document.body.insertAdjacentHTML('beforeend','<div style="position:fixed;left:0;top:0;width:400px;height:120px;z-index:9;background:#fff">'
     + '<button style="width:200px;height:60px">Guarded</button><input aria-label="Guard A"><input id="gb" aria-label="Guard B"></div>'
     + '<div id="cover" style="position:fixed;left:0;top:0;width:220px;height:70px;z-index:10;background:rgba(0,0,0,0.02)"></div>'); 1`);

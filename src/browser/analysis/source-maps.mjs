@@ -75,8 +75,6 @@ function lineReader(text) {
   };
 }
 
-// Validate every segment, retaining only the greatest-lower-bound mapping
-// for each requested UTF-16 location on its generated line.
 async function tracePositions(map, script, positions, check) {
   const targets = [...positions].sort((a, b) => a.line - b.line || a.column - b.column);
   const matches = new Map();
@@ -135,8 +133,6 @@ async function tracePositions(map, script, positions, check) {
       }
       const content = map.sourcesContent?.[source];
       if (content != null) {
-        // Source Map deltas may move backwards in the original source. Cache
-        // line extents once, with total input bounded by the map size.
         if (!sourceLines.has(source)) sourceLines.set(source, content.split(lineEnding).map(text => text.length));
         const length = sourceLines.get(source)[originalLine];
         if (length === undefined || originalColumn > length) throw new Error('Original position outside source');

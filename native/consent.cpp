@@ -1,9 +1,3 @@
-// Independent ABI bindings for Microsoft's documented desktop
-// IUserConsentVerifierInterop / UserConsentVerifier contract.
-// No credential, PIN, biometric data, or authentication fallback is received.
-// Contract: https://learn.microsoft.com/windows/win32/api/userconsentverifierinterop/
-// The separate --input-idle mode reads only aggregate current physical state
-// through documented Win32 APIs; it never prompts, logs keys or injects input.
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <unknwn.h>
@@ -125,15 +119,11 @@ static bool inputContext(HWND owner, DWORD ownerPid, HDESK inputDesktop) {
 }
 
 static bool allInputReleased() {
-  // High bit only: the unreliable historical low bit is never used. This
-  // includes every physical mouse button, so swapped mappings do not matter.
   for (int key = 1; key <= 0xfe; ++key) if ((GetAsyncKeyState(key) & 0x8000) != 0) return false;
   return true;
 }
 
 static int inputIdle(HWND owner, DWORD ownerPid) {
-  // Zero from GetAsyncKeyState is ambiguous on another desktop or across
-  // UIPI. Prove those preconditions independently, before AND after sampling.
   const HDESK inputDesktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS | DESKTOP_HOOKCONTROL);
   LASTINPUTINFO before = {sizeof(LASTINPUTINFO), 0}, after = {sizeof(LASTINPUTINFO), 0};
   bool known = inputDesktop && inputContext(owner, ownerPid, inputDesktop) && GetLastInputInfo(&before);
@@ -193,7 +183,7 @@ int wmain(int argc, wchar_t** argv) {
     FreeLibrary(combase);
     return report(availability ? "availability" : "verify", E_NOINTERFACE, -1);
   }
-  HRESULT hr = initialize(1); // RO_INIT_MULTITHREADED
+  HRESULT hr = initialize(1);
   if (FAILED(hr)) { FreeLibrary(combase); return report("initialize", hr, -1); }
   const wchar_t className[] = L"Windows.Security.Credentials.UI.UserConsentVerifier";
   HStr name = nullptr;

@@ -12,8 +12,6 @@ const sdkPatch = {
   name: 'pinned-sdk-cancellation-zero',
   setup(builder) {
     builder.onLoad({ filter: new RegExp(`^${sdkPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/].*\\.js$`) }, async args => {
-      // The published SDK maps omit their TypeScript sources. Embed the real
-      // JavaScript compilation inputs instead of chaining those incomplete maps.
       const source = (await readFile(args.path, 'utf8')).replace(/^\/\/# sourceMappingURL=.*$/gm, '');
       return {
         contents: args.path === sdkProtocol ? adaptSdkCancellation(source, sdkVersion) : source,
@@ -38,7 +36,6 @@ for (const [entry, name] of [
   for (const input of Object.keys(result.metafile.inputs)) bundleInputs.add(input);
 }
 await writeFile(resolve(root, 'build/bundle-inputs.json'), JSON.stringify([...bundleInputs].sort(), null, 2));
-// The sandboxed toolbar and script-runner preloads are standalone scripts.
 await copyFile(resolve(root, 'src/browser/electron/toolbar-preload.cjs'), resolve(root, 'build/app/toolbar-preload.cjs'));
 await copyFile(resolve(root, 'src/browser/electron/runner-preload.cjs'), resolve(root, 'build/app/runner-preload.cjs'));
 console.log('Built independent MCP and companion entry points and the toolbar and runner preloads.');

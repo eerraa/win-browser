@@ -1,6 +1,3 @@
-// Pure-Node companion entry point for the Camoufox engine (zero Electron GUI
-// process spawned). Launched by `bin/bridge.exe --browser` under
-// ELECTRON_RUN_AS_NODE=1 inside the launcher's kill-on-close Job object.
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { CamoufoxHost } from '../browser/camoufox/host.mjs';

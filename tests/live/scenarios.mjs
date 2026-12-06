@@ -58,7 +58,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
     await assert.rejects(call({ action: 'click', tabId, ref }), error => error.code === 'STALE_REF' && error.requestedInputDispatched === false);
   });
   await check('native viewport resize invalidates points of the earlier screenshot', async () => {
-    // Isolate native resize from the preceding asynchronous iframe replacement.
     const opened = await call({ action: 'open', url: `http://127.0.0.1:${port}/permissions` });
     const resizedPage = pageContents(`http://127.0.0.1:${port}/permissions`);
     const { frame: resizedFrame, view } = presentationOf(resizedPage);
@@ -127,7 +126,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
     const productionChooser = host.permissions.choose;
     const admissions = [];
     if (nativeDeviceProbe) {
-      // Deny every native offer before opening a picker or granting a device.
       host.permissions.choose = async (kind, _session, details, callback) => {
         admissions.push({ kind, exactMainFrame: details.frame === target.mainFrame,
           offeredList: Array.isArray(details.deviceList) });
@@ -145,8 +143,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
         assert.deepEqual({ kind: attempt.kind, trusted: attempt.trusted, active: attempt.active },
           { kind, trusted: true, active: true });
         if (!nativeDeviceProbe) {
-          // Binding the renderer's device API can start enumeration before
-          // Chromium asks our handler. Supply the local frame here instead.
           assert.equal(attempt.outcome, 'fixture');
           checkDevicePermission(target, kind);
         }
@@ -164,8 +160,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
           }, `native ${kind} request cancellation`);
           assert.equal(result.deviceCount ?? 0, 0, JSON.stringify(result));
         } else {
-          // Exercise the listener installed on the actual Electron session.
-          // An empty synthetic list reaches production cancellation without UI.
           let prevented = false;
           const callbacks = [];
           assert.equal(target.session.emit(`select-${kind}-device`, { preventDefault() { prevented = true; } },
@@ -191,7 +185,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
       await assert.rejects(call({ action: 'evaluate', tabId: isolated.tabId, expression: 'must-stay-blocked' }), /paused/);
       for (const kind of ['hid', 'usb']) {
         await checkRequest(kind, async name => {
-          // A real renderer click during handoff supplies its own activation.
           const point = await target.executeJavaScript(`(()=> {
             const button = Array.from(document.querySelectorAll('button')).find(b => b.textContent === ${JSON.stringify(name)});
             const r = button.getBoundingClientRect();
@@ -234,9 +227,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
       assert.equal(popup.mode, 'automation');
       const returned = await call({ action: 'observe', tabId, mode: 'text' });
       assert.match(rendered(returned), opener);
-      // document.write can inherit the opener's document URL while its native
-      // WebContents remains about:blank. Identify the new frame window itself;
-      // its page is the adopted view below the shield.
       const popupFrames = BrowserWindow.getAllWindows().filter(w => !previousWindows.has(w.id));
       assert.equal(popupFrames.length, 1, `Expected one new frame window for ${button}`);
       const popupPage = popupFrames[0].contentView.children[0].webContents;
@@ -266,8 +256,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
         await call({ action: 'close_tab', tabId: nested.tabId });
       }
       if (button === 'Blank popup') {
-        // The document.write popup never commits its own navigation; handoff
-        // must still reveal that same live page and keep observations private.
         await call({ action: 'handoff', tabId: popup.tabId });
         assertNative(popupPage, 'about:blank popup handoff');
         assert.equal(presentationOf(popupPage).frame, popupFrames[0]);
@@ -306,7 +294,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
     assert.equal(await guest.executeJavaScript('document.querySelector("#name").value'), value);
     assert.equal(await guest.executeJavaScript('document.querySelector("#result").dataset.once'), '1');
     await guest.executeJavaScript('document.querySelector("#name").value="Native route fixture"');
-    // No bitmap exists any more; privacy is that no observation/read crosses the handoff.
     await assert.rejects(call({ action: 'observe', tabId }), error => error.code === 'PRIVATE_HANDOFF');
     await assert.rejects(call({ action: 'read', tabId }), error => error.code === 'PRIVATE_HANDOFF');
     assert.equal((await state()).url, null);
@@ -325,9 +312,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
     assert.match(rendered(returned), /textbox "Name"[^\n]*="Native route fixture"/);
   });
   await check('shield removal before admission, frame minimize and unintended hide fail closed; show never clears Stop', async () => {
-    // Replaces the old guest.show() exposure: the page becomes reachable by OS
-    // input only if its shield is removed. The next admission must fail closed
-    // before any dispatch, and the fail-closed path re-covers the page.
     const count = () => guest.executeJavaScript('document.querySelector("#result").textContent');
     const before = await count();
     presentationOf(guest).shieldView.setVisible(false);
@@ -366,10 +350,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
     assert.ok((await call({ action: 'observe', tabId })).snapshotId);
   });
   await check('frame born under an always-on-top cover still presents: open, observe and input succeed', async () => {
-    // Production case: the companion's new frame can appear fully occluded
-    // (always-on-top or foreground windows). Windows native occlusion must not
-    // stop its first frame, or observation never captures it.
-    // Cover every display, so the frame is occluded wherever Windows places it.
     const displays = screen.getAllDisplays().map(display => display.bounds);
     const covers = displays.map(bounds => new BrowserWindow({ ...bounds, show: false, frame: false, alwaysOnTop: true,
       focusable: false, skipTaskbar: true, backgroundColor: '#202020',
@@ -420,14 +400,12 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
     const ui = predicate => until(async () => { const value = await toolbarState(toolbar); return predicate(value) && value; }, 'toolbar state');
     const requests = route => requestHeaders.get(route)?.count ?? 0;
     try {
-      // 1. Automation: no human navigation controls, agent chip, page title.
       let current = await ui(s => s.tone === 'agent' && s.address === first);
       assert.deepEqual(current, { address: first, readOnly: true, back: true, forward: true, reload: true,
         tone: 'agent', primary: 'take-control', secondary: 'stop-automation' });
       assert.equal(toolbarFrame.getTitle(), windowTitle('Toolbar fixture A'));
       assert.equal(await toolbar.executeJavaScript("document.getElementById('session').textContent"), `${opened.sessionName} (${opened.sessionId})`);
       assertShielded(page, 'toolbar fixture page');
-      // 2. Take control from the toolbar: native handoff on the same page.
       toolbarFrame.focus();
       await clickToolbar(toolbar, '#primary[data-action="take-control"]');
       await until(async () => (await tab()).mode === 'native-handoff', 'toolbar take-control');
@@ -439,7 +417,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
       assert.equal(current.reload, false);
       assert.equal(current.primary, 'resume');
       assert.equal(current.secondary, null);
-      // 3. Native address entry navigates that same page; back returns; reload reloads.
       toolbar.focus();
       await clickToolbar(toolbar, '#address');
       pressToolbar(toolbar, 'A', ['control']);
@@ -466,7 +443,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
         && await page.executeJavaScript('window.__toolbarReloadMarker!==true'), 'toolbar reload');
       assert.equal(toolbarFrame.getTitle(), windowTitle('Toolbar fixture A'));
       assert.equal(presentationOf(page).frame, toolbarFrame);
-      // 4. Toolbar resume returns to automation and a fresh observe succeeds.
       await ui(s => s.primary === 'resume');
       await clickToolbar(toolbar, '#primary[data-action="resume"]');
       await until(async () => { const t = await tab(); return t.mode === 'automation' && !t.paused; }, 'toolbar resume');
@@ -476,7 +452,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
       current = await ui(s => s.tone === 'agent');
       assert.equal(current.readOnly, true);
       assert.equal(current.back, true);
-      // 5. Toolbar stop-automation pauses; a later toolbar resume clears it.
       await clickToolbar(toolbar, '#secondary[data-action="stop-automation"]');
       await until(async () => (await tab()).paused === 'explicit-stop', 'toolbar stop-automation');
       assert.equal((await tab()).mode, 'automation');

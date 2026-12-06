@@ -4,20 +4,12 @@ import { fail } from '../../shared/contract.mjs';
 const adapters = new Set();
 let installation;
 
-// Application-owned consent surfaces are explicit native UI, not page dialogs.
 export function showManualMessageBox(...args) {
   const native = installation && dialog.showMessageBox === installation.route
     ? installation.delegate : dialog.showMessageBox;
   return native.apply(dialog, args);
 }
 
-/**
- * Pinned Electron 44.9.1 compatibility integration, NOT a documented dialog
- * interception API. Only this companion's public module function is wrapped.
- * No Electron/Mixdog installation, private event, renderer binding or preload
- * is modified. Association uses the owned native window and actual CDP event,
- * never message contents, button labels or renderer-supplied approval.
- */
 export class BrowserDialogs {
   #pending = new Map();
   #closed = false;
@@ -64,8 +56,6 @@ export class BrowserDialogs {
     let resolve;
     const promise = new Promise(done => { resolve = done; });
     pair.invocation = { resolve, signal: options.signal };
-    // The real close event, not resolution of this message-box promise, is the
-    // actual cleanup fence. Cancellation/timeout cannot release it.
     page.driver.trackNativeResponse(pair.closed);
     pair.abort = () => this.withdraw(page);
     options.signal.addEventListener('abort', pair.abort, { once: true });

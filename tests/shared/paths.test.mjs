@@ -75,7 +75,6 @@ test('engineMode is unset by default, accepts only camoufox or electron, and fai
 test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, managed engines/, and legacy fallback with pin checks', () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'wb-paths-cfx-'));
   try {
-    // 1. Package-local bundled camoufox/
     const pkg = path.join(tmp, 'standalone', 'win-browser');
     const cfxDir = path.join(pkg, 'camoufox');
     mkdirSync(cfxDir, { recursive: true });
@@ -89,7 +88,6 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
     assert.equal(bundled.version, '158.0.1-beta.41');
     assert.equal(bundled.pinMatch, true);
 
-    // 2. Explicit WB_CAMOUFOX_PATH accepts any version and reports pinMatch.
     const customDir = path.join(tmp, 'custom-cfx');
     mkdirSync(customDir, { recursive: true });
     const customExe = path.join(customDir, 'camoufox.exe');
@@ -101,20 +99,17 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
     assert.equal(explicit.pinMatch, false);
     assert.throws(() => camoufoxExecutable(tmp, { WB_CAMOUFOX_PATH: 'relative\\camoufox.exe' }), /WB_CAMOUFOX_PATH must be an absolute path/);
 
-    // 3. Managed single-root layout: <home>/versions/v0.8.0/win-browser → <home>/engines/camoufox/158.0.1-beta.41
     const home = path.join(tmp, 'Apps', 'win-browser');
     const managedPkg = path.join(home, 'versions', 'v0.8.0', 'win-browser');
     mkdirSync(managedPkg, { recursive: true });
     assert.equal(managedInstallHome(managedPkg), home);
     assert.equal(defaultCamoufoxEngineDir(managedPkg, {}), path.join(home, 'engines', 'camoufox', '158.0.1-beta.41'));
 
-    // Missing runtime resolves cleanly to found:false with actionable setupCommand.
     const missing = resolveCamoufox(managedPkg, {});
     assert.equal(missing.found, false);
     assert.equal(missing.expectedVersion, '158.0.1-beta.41');
     assert.match(missing.setupCommand, /current[\\/]bin[\\/]bridge\.exe" --setup-camoufox$/);
 
-    // Legacy fallback works when pinned version matches, and skips mismatched versions.
     const legacyDir = path.join(tmp, 'Apps', 'win-browser-runtime', 'camoufox');
     mkdirSync(legacyDir, { recursive: true });
     writeFileSync(path.join(legacyDir, 'camoufox.exe'), 'legacy');
@@ -129,7 +124,6 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
     assert.equal(legacyHit.source, 'legacy-shared-runtime');
     assert.equal(legacyHit.legacy, true);
 
-    // Managed engine dir exists with bad/missing sha256 -> fails closed (never falls through to legacy).
     const managedEngine = path.join(home, 'engines', 'camoufox', '158.0.1-beta.41');
     mkdirSync(managedEngine, { recursive: true });
     writeFileSync(path.join(managedEngine, 'camoufox.exe'), 'managed');
@@ -138,7 +132,6 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
     assert.equal(damaged.found, false);
     assert.equal(damaged.damaged, true);
 
-    // Valid managed engine dir takes priority over legacy.
     writeFileSync(path.join(managedEngine, 'version.json'), JSON.stringify({ version: '158.0.1', build: 'beta.41', sha256: PIN_SHA }));
     const managedHit = resolveCamoufox(managedPkg, {});
     assert.equal(managedHit.found, true);

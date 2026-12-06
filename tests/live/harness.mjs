@@ -16,8 +16,6 @@ const nativeDeviceProbe = process.env.WB_LIVE_NATIVE_DEVICES === '1';
 app.setName('Independent Windows Browser');
 if (!identityBaselineMode) configureBrowserIdentity(app);
 app.setPath('userData', path.join(dataDir, 'electron'));
-// Capture only native Menu objects inside this private main-process harness.
-// Production host exposes no automation API for these trusted callbacks.
 const setMenu = BrowserWindow.prototype.setMenu;
 BrowserWindow.prototype.setMenu = function(menu) {
   this.__independentBrowserTestMenu = menu;
@@ -190,8 +188,6 @@ try {
     assert.match(rendered(observation), /\ne\d+ textbox "Name"\n/);
     assert.match(rendered(observation), /textbox sensitive\n|textbox "[^"]*" sensitive\n/, 'the password field is marked, never valued');
     assert.ok(!JSON.stringify(observation).includes('DO_NOT_OBSERVE_PASSWORD'));
-    // Page code never runs beside a filled sensitive field; the agent clears
-    // it with an ordinary fill, and page code runs again.
     const refused = await call({ action: 'evaluate', tabId, expression: 'document.title' }).catch(error => error);
     assert.deepEqual([refused.code, refused.requestedInputDispatched], ['SENSITIVE_PRESENT', false]);
     const password = rendered(observation).match(/(e\d+) textbox(?: "[^"]*")? sensitive(?=\n|$)/m)[1];
@@ -254,7 +250,6 @@ try {
     assert.match(guestHints.hints, /Chromium/);
     assert.equal(guestHints.hints, baseline.hints.hints);
     assert.equal(guestHints.platform, baseline.hints.platform);
-    // Optional equality is not positive high-entropy coverage when absent.
     assert.equal(guestHints.fullVersion, baseline.hints.fullVersion);
     assert.equal(toolbar.getUserAgent(), app.userAgentFallback);
     assert.equal(shield.getUserAgent(), app.userAgentFallback);
@@ -322,7 +317,6 @@ try {
     observation = await call({ action: 'observe', tabId, screenshot: true });
     assert.match(rendered(observation), /\nview \d+x\d+ scroll \d+\/\d+ points\n/);
     await assert.rejects(call({ action: 'click', tabId, point: { x: 1, y: 1, snapshotId: 's0' } }), error => error.code === 'STALE_COORDINATES');
-    // Repaint inside the 24×24 tile around the point.
     await call({ action: 'evaluate', tabId, expression: 'document.querySelector("#paint").style.boxShadow="inset 0 0 0 40px rgb(0,0,255)"' });
     await assert.rejects(call({ action: 'click', tabId, point: { x: 820, y: 40, snapshotId: observation.snapshotId } }),
       error => error.code === 'STALE_COORDINATES' && error.requestedInputDispatched === false);
@@ -350,8 +344,6 @@ try {
   });
   await check('dialog input is not replayed, explicit handle_dialog unblocks it', async () => {
     const result = await call({ action: 'click', tabId, target: { name: 'Dialog', exact: true } });
-    // The alert opens inside the press: the release is not acknowledged until
-    // the dialog is answered, so the click's outcome is still pending.
     assert.deepEqual([result.disposition, result.code, result.operationPending, result.replaySafe], ['uncertain', 'DIALOG_OPEN', true, false], rendered(result));
     assert.match(rendered(result), /\ndialog alert "fixture dialog"/);
     observation = await call({ action: 'handle_dialog', tabId, accept: true });
@@ -402,7 +394,6 @@ try {
     await call({ action: 'hide', tabId });
     await call({ action: 'show', tabId });
     await assert.rejects(call({ action: 'click', tabId, target: { name: 'Add' } }), /paused/i);
-    // Native menu callback invoked by the test harness only, never exposed as an action/IPC.
     const { frame } = presentationOf(pageContents(`http://127.0.0.1:${port}/`));
     const menu = Menu.getApplicationMenu();
     assert.ok(menu || frame);
@@ -435,6 +426,5 @@ try {
 void run();
 
 function hostTestMenu(win) {
-  // Electron's native Menu is not visible to the untrusted renderer or CDP.
   return win.__independentBrowserTestMenu;
 }

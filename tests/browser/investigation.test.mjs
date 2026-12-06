@@ -190,8 +190,6 @@ test('snapshot byte limits evict only after a successful capture', async () => {
   const withBodies = (size, both = false) => {
     f.recorder.investigationSnapshot = args => {
       const snapshot = recorder(args);
-      // Supply a projection at the byte-budget boundary independently of
-      // the browser's response buffers and per-body admission tests.
       const body = { body: JSON.stringify('x'.repeat(size)) };
       for (const row of snapshot.network) {
         row.requestJson = body;

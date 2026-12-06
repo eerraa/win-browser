@@ -106,8 +106,6 @@ export async function runAnalysisScenarios({ engine, root, directory, createHost
     fixture.release('/shared-delay');
     await control(host, tabId, url, 'resume');
     await waitReturn(tabId);
-    // Leave the inclusive wall-clock privacy window before generating the
-    // next request, including the engines' clock rounding.
     await delay(75);
     await click(tabId, 'Request after return');
     await waitForAnalysis(() => fixture.requests.has('/after'), 'post-return HTTP request at the fixture');

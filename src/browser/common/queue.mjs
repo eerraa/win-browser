@@ -1,6 +1,3 @@
-// Independently implemented invariant from Mixdog command-queue.ts and
-// cdp-execution.ts at 968ee08965e75c3fa1999ab8d18d20e45229fc89:
-// cancellation settles the caller, never the actual-dispatch fence.
 export class FenceQueue {
   #lanes = new Map();
 
@@ -41,7 +38,6 @@ export class FenceQueue {
       lane.jobs.delete(job);
       if (lane.jobs.size === 0) this.#lanes.delete(key);
     };
-    // Both handlers consume actual failures, including late failures after abort.
     lane.tail = actual.then(value => {
       finish();
       resolve(value);

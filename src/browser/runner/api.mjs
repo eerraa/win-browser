@@ -1,17 +1,9 @@
-// The script-facing API: a strict Playwright-like subset. It runs in the
-// sandbox renderer's main world next to the script and only turns calls into
-// bridge ops; every rule is enforced in the main process (bridge.mjs), so a
-// script that rewrites this object gains nothing. `runnerApi` must stay
-// self-contained: it is serialized with Function.prototype.toString.
-
 export function runnerApi(call, initialTabId) {
   'use strict';
   class RunnerError extends Error {
     constructor(error) {
       super(String((error && error.message) || 'Runner step failed'));
       this.name = 'RunnerError';
-      // not-executed: nothing was sent (safe to handle); executed: the step ran
-      // and reported a failure; observed: a read or wait failed.
       this.code = error && error.code;
       this.kind = error && error.kind;
       if (error && error.candidates) this.candidates = error.candidates;

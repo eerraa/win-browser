@@ -8,8 +8,6 @@ import { pixelAt, presentationOf, rendered, toolbarPreloadPath } from './present
 
 const dataDir = process.argv[2], url = process.argv[3];
 app.setPath('userData', path.join(dataDir, 'electron'));
-// The frame menu is installed right after the page view and its shield are
-// attached, before the page loads anything: count every page focus from then on.
 const pageExposure = new WeakMap();
 const setMenu = BrowserWindow.prototype.setMenu;
 BrowserWindow.prototype.setMenu = function(menu) {
@@ -39,8 +37,6 @@ FrameDriver.prototype.start = async function() {
     this.diagnostic.captures.push(record);
     try {
       const image = await capturePage(...args);
-      // Captures come from the visible page view only while its shield covers
-      // it exactly and the page has never held keyboard focus.
       const after = coverage(this.wc);
       for (const state of [record.before, after]) {
         assert.equal(state.frameVisible, true, 'Capture requires the visible frame');
@@ -55,7 +51,7 @@ FrameDriver.prototype.start = async function() {
       record.after = after;
       return image;
     } catch (error) {
-      record.error = error.message; // private local fixture: native capture error, never page contents
+      record.error = error.message;
       throw error;
     }
   };
@@ -81,8 +77,6 @@ async function run() {
     const result = await host.execute({ action: 'open', url, screenshot: true }, caller);
     console.log('OPEN_RESULT', JSON.stringify({ tabId: result.tabId, disposition: result.disposition, observed: result.observed, cause: result.cause }));
     console.log('OPEN_TEXT', JSON.stringify(rendered(result)));
-    // The first open is one executed step with its page: no uncertainty, no
-    // recovery observe, no repeated navigation.
     assert.equal(result.disposition, 'executed');
     assert.equal(result.observed, undefined, 'the first result carries its observation');
     assert.match(rendered(result), /\npage "Local MCP fixture" http:\/\/127\.0\.0\.1:\d+\/fixture\?connection=/);
@@ -90,10 +84,8 @@ async function run() {
     assert.equal(JSON.stringify(result).includes('DO_NOT_EXPORT_PASSWORD'), false);
     const { frame } = presentationOf(drivers[0].wc);
     assert.equal(frame.isFocused(), false, 'An agent window opens without taking focus');
-    // Page code is refused beside the filled password; clearing it is an ordinary fill.
     const password = rendered(result).match(/(e\d+) textbox(?: "[^"]*")? sensitive(?=\n|$)/m)[1];
     await host.execute({ action: 'fill', tabId: result.tabId, ref: password, text: '', snapshot: 'none' }, caller);
-    // A page change made by the action is simply part of its result.
     const changed = await host.execute({ action: 'evaluate', tabId: result.tabId, screenshot: true,
       expression: 'document.querySelector("#paint").style.background="rgb(0,190,0)";document.querySelector("output").textContent=String(Number(document.querySelector("output").textContent)+1)' }, caller);
     console.log('CONTROLLED_CHANGE', JSON.stringify(rendered(changed)));

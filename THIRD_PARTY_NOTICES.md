@@ -16,11 +16,11 @@ notice of its changes, and the bundled `app/*.cjs.map` source maps embed them):
 
 | Original file (`apps/desktop/src/main/browser/`) | Derived file | Changes |
 | --- | --- | --- |
-| `cdp-execution.ts` | `src/browser/electron/cdp-execution.mjs` | TypeScript types removed; the CDP request timeout imported from `./command` is a local constant (15 s) |
-| `actionability.ts` | `src/browser/common/actionability.mjs` | TypeScript types removed; `pause` comes from this project's async helper instead of `./settle` |
-| `stable-rect.ts` | `src/browser/perception/target-point.mjs` (`BROWSER_STABLE_RECT`) | scrolling removed from the measurement: the host prepares the exact target and ancestor viewports first, so geometry and hit testing stay mutation-free |
-| `snapshot-scripts.ts` | `src/browser/perception/target-point.mjs` (`browserRefPointExpression`), `src/browser/perception/semantics.mjs` (`compact`, `inferRole`, `accessibleName`, `stateList`) | only these are kept; the snapshot expression is not used. The ref-point resolver reads its element from the renamed isolated-world global `__independentTargetSnapshot`, avoids nested interactive descendants (such as links inside consent checkbox `<label>` proxies) and probes left-edge checkbox positions. The accessible name reads labels, `aria-labelledby` targets and element content through an owned rendered-text helper instead of `textContent`/`innerText`, and its `textContent` fallback is removed, so style, script and unrendered text never become names |
-| `semantic-query.ts` | `src/browser/perception/match.mjs` | only the element matcher is kept; TypeScript types removed |
+| `cdp-execution.ts` | `src/browser/electron/cdp-execution.mjs` | TypeScript types removed; the CDP request timeout imported from `./command` is a local constant (15 s); code comments removed |
+| `actionability.ts` | `src/browser/common/actionability.mjs` | TypeScript types removed; `pause` comes from this project's async helper instead of `./settle`; code comments removed |
+| `stable-rect.ts` | `src/browser/perception/target-point.mjs` (`BROWSER_STABLE_RECT`) | scrolling removed from the measurement: the host prepares the exact target and ancestor viewports first, so geometry and hit testing stay mutation-free; code comments removed |
+| `snapshot-scripts.ts` | `src/browser/perception/target-point.mjs` (`browserRefPointExpression`), `src/browser/perception/semantics.mjs` (`compact`, `inferRole`, `accessibleName`, `stateList`) | only these are kept; the snapshot expression is not used. The ref-point resolver reads its element from the renamed isolated-world global `__independentTargetSnapshot`, avoids nested interactive descendants (such as links inside consent checkbox `<label>` proxies) and probes left-edge checkbox positions. The accessible name reads labels, `aria-labelledby` targets and element content through an owned rendered-text helper instead of `textContent`/`innerText`, and its `textContent` fallback is removed, so style, script and unrendered text never become names; code comments removed |
+| `semantic-query.ts` | `src/browser/perception/match.mjs` | only the element matcher is kept; TypeScript types and code comments removed |
 
 The independent perception walker composes the role, name and state helpers;
 `match.mjs` ranks `find` matches and `target-point.mjs` supplies the target

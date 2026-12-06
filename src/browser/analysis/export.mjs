@@ -22,8 +22,6 @@ function harTimings(row) {
   const { dnsMs, tcpMs, tlsMs, sendMs, ttfbMs } = row.timings;
   const elapsed = measurement(row.elapsed);
   const missing = elapsed < 0 || measurement(sendMs) < 0 || measurement(ttfbMs) < 0;
-  // HAR requires non-negative send, wait and receive. Preserve an independent
-  // elapsed measurement without attributing unmeasured time to a phase.
   const timings = { blocked: -1, dns: measurement(dnsMs), connect: measurement(tcpMs),
     ssl: measurement(tlsMs), send: Math.max(measurement(sendMs), 0), wait: Math.max(measurement(ttfbMs), 0),
     receive: Math.max(measurement(row.timings.receiveMs), 0) };
@@ -149,8 +147,6 @@ async function publish(dataRoot, analysis, id, files, check) {
       fail('ANALYSIS_WRITE_FAILED', 'Analysis staging contents changed');
     }
     if (statIfPresent(final)) fail('ANALYSIS_WRITE_FAILED', 'Analysis destination already exists');
-    // Keep the authority check and the rename in one turn. A queued Stop,
-    // handoff or cancellation cannot run between them.
     check();
     renameSync(staging, final);
     stagingInfo = null;
@@ -163,7 +159,7 @@ async function publish(dataRoot, analysis, id, files, check) {
         assertStaging();
         for (const filename of written) await unlink(filename).catch(() => {});
         await rmdir(staging).catch(() => {});
-      } catch { /* The original directory is no longer safe to address. */ }
+      } catch {}
     }
   }
 }

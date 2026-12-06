@@ -93,9 +93,6 @@ async function run() {
   port = server.address().port;
   for (const visible of [false, true]) {
     const commands = [], attached = [];
-    // Production layout: the page is a view below the toolbar of its frame
-    // window. A hidden frame is the logical `hide` state; a visible one is the
-    // automation presentation observations capture from.
     window = new BrowserWindow({ width: 1120, height: 820, show: visible });
     const view = new WebContentsView({ webPreferences: {
       session: session.fromPath(path.join(directory, visible ? 'visible' : 'hidden')),
@@ -150,9 +147,6 @@ async function run() {
       assert.equal(layout.visibility, 'visible');
       assert.deepEqual(layout.pixel, [0, 190, 0, 255]);
       if (visible) {
-        // Production observations capture the visible (shielded) page view
-        // after two presented animation frames. A hidden frame is outside the
-        // observation contract; its Worker startup is still checked above.
         await driver.presented();
         const image = await wc.capturePage(undefined, { stayHidden: true, stayAwake: true });
         await writeFile(path.join(directory, 'visible.png'), image.toPNG());
@@ -169,7 +163,6 @@ async function run() {
       page.closed = true;
       window.destroy();
       window = undefined;
-      // Views are not destroyed with their window.
       if (!wc.isDestroyed()) wc.close();
     }
   }

@@ -1,7 +1,3 @@
-// Shared Agent Control toolbar & confirmation strings used identically by
-// Camoufox (#nav-bar) and Electron (toolbar & native disconnect prompt) so
-// both engines expose one consistent user-facing surface in Korean and English.
-
 export const CONTROL_STRINGS = Object.freeze({
   en: Object.freeze({
     lang: 'en',

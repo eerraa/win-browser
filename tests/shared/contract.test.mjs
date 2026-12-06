@@ -184,7 +184,6 @@ test('every public action has a bounded explicit accepted argument shape', () =>
     { action: 'inspect', tabId: 't', target: { selector: '#x', role: 'button' } },
     { action: 'inspect', tabId: 't', ref: 'e1', target: { selector: '#x' } },
     { action: 'inspect', tabId: 't', ref: 'e1', values: ['color;x'] }, { action: 'inspect', tabId: 't', ref: 'e1', values: [] },
-    // find takes words: whitespace and /regex/ forms are refused before any matching.
     { action: 'observe', tabId: 't', find: '   ' }, { action: 'observe', tabId: 't', find: '/(a+)+$/' }, { action: 'observe', tabId: 't', find: '/x/i' },
     { action: 'run', script: '' }, { action: 'run', script: '  ' }, { action: 'run', script: 'x'.repeat(100001) },
     { action: 'run', script: '1', timeoutMs: 999 }, { action: 'run', script: '1', timeoutMs: 100001 }, { action: 'run', script: '1', tabId: '' },
@@ -228,7 +227,6 @@ test('the MCP tool schema is static without _channel or _lease and instructions 
   const { browserTool, connectionInstructions, CONNECTION_INSTRUCTIONS } = await import('../../src/mcp/tool.mjs');
   const camoufoxTool = browserTool();
   const electronTool = browserTool({ engine: 'electron' });
-  // A host keeps a tool schema for the whole session, across server restarts.
   assert.deepEqual(camoufoxTool.inputSchema.required, ['action']);
   assert.equal(camoufoxTool.inputSchema.additionalProperties, false);
   assert.equal(Object.hasOwn(camoufoxTool.inputSchema.properties, '_channel'), false);
@@ -240,7 +238,6 @@ test('the MCP tool schema is static without _channel or _lease and instructions 
   assert.match(electronTool.description, /^Hardware-capable independent browser \(Electron/);
   assert.match(electronTool.description, /WebHID.*WebUSB.*VIA\/QMK/);
   assert.match(electronTool.description, /win-browser\)/);
-  // Claude Code cuts server instructions after 4096 characters.
   for (const engine of ['camoufox', 'electron']) {
     const instructions = connectionInstructions(engine);
     assert.ok(instructions.length <= 4096, `${engine}: ${instructions.length} characters`);

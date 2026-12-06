@@ -5,8 +5,6 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 await mkdir(path.join(root, 'dist'), { recursive: true });
 const allocation = await mkdtemp(path.join(root, 'dist/win-browser-'));
-// The host derives the registry/server-name stem from the registered folder's
-// basename. Keep it stable while allocating every build without overwriting.
 const destination = path.join(allocation, 'win-browser');
 await mkdir(destination);
 const put = async (source, target = source) => {
@@ -20,13 +18,10 @@ await cp(path.join(root, 'build/app'), path.join(destination, 'app'), { recursiv
 await cp(path.join(root, 'build/licenses'), path.join(destination, 'licenses'), { recursive: true });
 await put('build/bridge.exe', 'bin/bridge.exe');
 await put('build/native-consent.exe', 'bin/native-consent.exe');
-// Mixdog's license and NOTICE and the fork record for the derived code.
 for (const name of ['LICENSE', 'NOTICE.md', 'provenance.json']) await put(`third_party/mixdog/${name}`, `licenses/mixdog/${name}`);
 for (const name of ['NOTICE.md', 'provenance.json']) await put(`third_party/camoufox/${name}`, `licenses/camoufox/${name}`);
 for (const name of ['consent.cpp', 'bridge.cpp']) await put(`native/${name}`, `sources/native/${name}`);
 
-// The compiler's actual import graph, not package.json's entire dependency
-// tree, determines which npm license texts accompany the bundled runtime.
 const inputs = JSON.parse(await readFile(path.join(root, 'build/bundle-inputs.json'), 'utf8'));
 const packageRoots = new Map();
 for (const input of inputs) {

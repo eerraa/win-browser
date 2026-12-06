@@ -1,5 +1,3 @@
-// The same native Worker probe is exercised through the isolated driver and
-// the packaged MCP tool. Expected data comes from the worker's explicit code.
 export const WORKER_PROBE_EXPRESSION = `(async () => {
   const url = URL.createObjectURL(new Blob([
     'self.postMessage({kind:"diagnostic-worker-ready",value:3+4});'

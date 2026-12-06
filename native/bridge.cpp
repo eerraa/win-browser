@@ -5,23 +5,15 @@
 #include <string>
 #include <vector>
 
-// MinGW-w64 8.1 headers predate this Windows 10 attribute:
-// ProcThreadAttributeValue(ProcThreadAttributeJobList = 13, FALSE, TRUE, FALSE).
 #ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
 #define PROC_THREAD_ATTRIBUTE_JOB_LIST 0x0002000D
 #endif
 
-// The launcher owns only the process tree it creates. A non-inherited Windows
-// job closes every descendant if the launcher is terminated by the MCP host.
-// It never scans, signals, or changes another process/session.
 static int failed(const wchar_t* operation) {
   std::fwprintf(stderr, L"Independent Browser launcher: %ls failed (%lu)\n", operation, GetLastError());
   return 90;
 }
 
-// The package root is the final path of this executable, links resolved. A
-// stable folder that is a junction to a versioned install is resolved once
-// here, so this process tree never loads files of a later install.
 static bool packageRoot(std::wstring& root) {
   std::vector<wchar_t> buffer(32768);
   DWORD size = GetModuleFileNameW(nullptr, buffer.data(), 32768);
@@ -36,7 +28,7 @@ static bool packageRoot(std::wstring& root) {
   if (!root.compare(0, 8, L"\\\\?\\UNC\\")) root = L"\\\\" + root.substr(8);
   else if (!root.compare(0, 4, L"\\\\?\\") && root.size() - 4 < MAX_PATH) root.erase(0, 4);
   root.resize(root.find_last_of(L'\\'));
-  root.resize(root.find_last_of(L'\\')); // <plugin>\bin\bridge.exe
+  root.resize(root.find_last_of(L'\\'));
   return true;
 }
 
@@ -85,9 +77,6 @@ int wmain(int argc, wchar_t** argv) {
       command += quoteArg(argv[i]);
     }
   }
-  // Only --browser-electron runs Electron's Chromium GUI process; --browser
-  // (Camoufox) and --mcp run as pure Node via ELECTRON_RUN_AS_NODE=1.
-  // These changes are private to this launcher/child, never persisted settings.
   if (!SetEnvironmentVariableW(L"ELECTRON_RUN_AS_NODE", browserElectron ? nullptr : L"1")
     || !SetEnvironmentVariableW(L"NODE_OPTIONS", nullptr)
     || !SetEnvironmentVariableW(L"NODE_PATH", nullptr)) return failed(L"child environment");
@@ -118,9 +107,6 @@ int wmain(int argc, wchar_t** argv) {
   startup.StartupInfo.hStdInput = handles[0];
   startup.StartupInfo.hStdOutput = handles[1];
   startup.StartupInfo.hStdError = handles[2];
-  // The child is created inside the job. Assigning it after CreateProcess left
-  // a window in which a host terminating this launcher orphaned a suspended
-  // child that still held the host's stdio pipes.
   SIZE_T attributeSize = 0;
   InitializeProcThreadAttributeList(nullptr, 2, 0, &attributeSize);
   std::vector<BYTE> attributes(attributeSize);
@@ -152,7 +138,6 @@ int wmain(int argc, wchar_t** argv) {
   WaitForSingleObject(child.hProcess, INFINITE);
   DWORD exitCode = 1;
   GetExitCodeProcess(child.hProcess, &exitCode);
-  // Root exit alone is not a receipt for Chromium's utility/renderer children.
   TerminateJobObject(job, exitCode);
   const ULONGLONG deadline = GetTickCount64() + 5000;
   bool empty = false;

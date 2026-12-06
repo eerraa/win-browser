@@ -1,11 +1,3 @@
-// Narrow, read-only Firefox DevTools Remote Debugging Protocol (RDP) client.
-// Supplements Juggler with the four capabilities Juggler lacks:
-//   1. Matched CSS rules with stylesheet URL & source line (`pageStyle.getApplied`)
-//   2. Native DOM event listeners (`node.getEventListenerInfo`)
-//   3. Best-effort side-effect-free page-world console reads (`evaluateJSAsync({ eager: true })`)
-//   4. Dedicated/service-worker network & console resource watching (`watchResources`)
-// All network/console events flow back into the single DevToolsRecorder under
-// its privacy-window timestamp gate (nothing recorded during human handoff).
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
@@ -71,9 +63,6 @@ function formatRdpGrip(value, limit = L.chars) {
   return { type: String(value.type ?? 'object'), preview: clip(JSON.stringify(value), limit) };
 }
 
-/**
- * Length-prefixed JSON wire framing (`<byteLength>:<utf8Json>`) for Firefox RDP.
- */
 export class FirefoxRdpTransport extends EventEmitter {
   #socket;
   #buffer = EMPTY_BUFFER;
@@ -192,7 +181,7 @@ export class FirefoxRdpTransport extends EventEmitter {
       item.reject(error);
     }
     this.#pending.length = 0;
-    try { this.#socket.destroy(); } catch { /* ignore */ }
+    try { this.#socket.destroy(); } catch {}
     this.emit('close', error);
   }
 }
@@ -203,10 +192,10 @@ export class FirefoxRdpClient {
   #connectFlight = null;
   #chromeConsoleActor = null;
   #chromeConsoleFlight = null;
-  #watchers = new Map(); // pageId → { tabActor, watcherActor, browsingContextID, targets: Map<actor, target>, stylesheets: Map, watching: boolean, onResource }
-  #evalWaiters = new Map(); // resultID → { consoleActor, resolve, reject, timer }
-  #earlyEvalResults = new Map(); // resultID → { msg, timer } (handles same-TCP-chunk evaluationResult before await resumes)
-  #targetWaiters = new Set(); // () => void
+  #watchers = new Map();
+  #evalWaiters = new Map();
+  #earlyEvalResults = new Map();
+  #targetWaiters = new Set();
   #closed = false;
 
   constructor(port, { connectImpl } = {}) {
@@ -382,10 +371,6 @@ export class FirefoxRdpClient {
         targets: new Map(), stylesheets: new Map(), watching: false, onResource,
       };
       this.#watchers.set(pageId, state);
-      // Watch only 'frame' targets (never 'worker', which pauses newly created
-      // dedicated workers waiting for debugger thread attach). Parent-process
-      // watchResources('network-event') still captures dedicated and service
-      // worker requests with innerWindowId: null!
       await this.#transport.request(watcherActor, 'watchTargets', { targetType: 'frame' }).catch(() => {});
       if (watchResources) {
         await this.setWatching(pageId, true);
@@ -413,7 +398,7 @@ export class FirefoxRdpClient {
       await this.#transport.request(state.watcherActor, method, {
         resourceTypes: ['network-event', 'console-message', 'stylesheet'],
       });
-    } catch { /* best effort */ }
+    } catch {}
   }
 
   detachTab(pageId) {
@@ -498,10 +483,6 @@ export class FirefoxRdpClient {
     });
   }
 
-  /**
-   * Side-effect-free page-world read (`console` with `expression`), using
-   * Firefox DevTools' native `evaluateJSAsync({ eager: true })`.
-   */
   async eagerRead(pageId, { expression, frameUrl, limit = L.chars }, signal) {
     if (!(await this.ensureConnected())) {
       fail('DEBUGGER_DISCONNECTED', 'Firefox DevTools RDP is not connected for page-world console reads');
@@ -527,10 +508,6 @@ export class FirefoxRdpClient {
       const msg = String(reply.exceptionMessage || reply.exception?.preview?.message || 'Exception');
       return { exception: clip(firstLine(msg), L.message) };
     }
-    // Firefox eager evaluation returns { type: 'undefined' } with no exception
-    // when it aborts due to a side effect. Distinguish genuine `undefined`
-    // expressions via a quick probe check when result is undefined and the
-    // expression looks mutating or differs from an explicit undefined literal.
     if (reply.result?.type === 'undefined' && !/^\s*(?:undefined|void\s+0)\s*;?\s*$/.test(expression)) {
       const probe = await this.#evalConsole(target.consoleActor, `(() => { const __v = (${expression}); return __v === undefined ? '__WB_UNDEF__' : '__WB_VAL__'; })()`, {
         eager: true, timeoutMs: Math.min(500, L.evaluationMs), signal,
@@ -542,12 +519,6 @@ export class FirefoxRdpClient {
     return formatRdpGrip(reply.result, limit);
   }
 
-  /**
-   * True page-main-world evaluation (`evaluate` with `world:"page"`). Camoufox's
-   * anti-detection patch isolates Juggler Runtime.evaluate worlds by default, so
-   * Firefox RDP's console actor provides real page-global access while keeping
-   * Juggler's isolation intact. Supports both sync values and returned Promises.
-   */
   async pageEvaluate(pageId, { expression, frameUrl, timeoutMs = 15000, beforeSend = null }, signal) {
     if (!(await this.ensureConnected())) {
       fail('DEBUGGER_DISCONNECTED', 'Firefox DevTools RDP is not connected for page-world evaluation');
@@ -631,10 +602,6 @@ export class FirefoxRdpClient {
     return JSON.parse(parsed.json);
   }
 
-  /**
-   * Native matched CSS rules (with stylesheet URL + line) and DOM event
-   * listeners for an element located by a zero-mutation DOM index path or selector.
-   */
   async inspectNode(pageId, { frameUrl, domPath, selector }, signal) {
     if (!this.connected) return {};
     const target = await this.#waitForFrameTarget(pageId, frameUrl, signal);
@@ -786,8 +753,6 @@ export class FirefoxRdpClient {
     return this.#chromeConsoleFlight;
   }
 
-  // Evaluate a privileged browser-chrome snippet in Firefox's parent process
-  // (used strictly for mounting/tearing down the trusted #nav-bar Agent Control UI).
   async chromeEval(text, timeoutMs = 4000) {
     const consoleActor = await this.#ensureChromeConsole();
     if (!consoleActor) throw new Error('Firefox parent chrome console unavailable');

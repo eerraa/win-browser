@@ -1,11 +1,9 @@
-// Unit-only Electron boundary substitute. No claim of Chromium/OS behavior.
 import { EventEmitter } from 'node:events';
 let nextWC = 0;
 let focused = null;
 export const ownedWindows = [];
 export const ownedViews = [];
 export const profiles = [];
-// A 100×80 native image whose pixels a test can change (fixtureImage.pixels).
 export const fixtureImage = { width: 100, height: 80, pixels: Buffer.alloc(100 * 80 * 4) };
 const nativeImage = (width = fixtureImage.width, height = fixtureImage.height, pixels = Buffer.from(fixtureImage.pixels), crop = null) => ({
   isEmpty: () => false,
@@ -27,7 +25,6 @@ const nativeImage = (width = fixtureImage.width, height = fixtureImage.height, p
 });
 export const app = { getLocale: () => 'en-US', commandLine: { appendSwitch() {} } };
 export const nativeTheme = { shouldUseDarkColors: false };
-// Models OS keyboard focus arriving before its focus event is handled.
 export function deliverFocus(contents) { focused = contents; }
 export class FixtureContents extends EventEmitter {
   constructor() {
@@ -62,10 +59,6 @@ export class FixtureContents extends EventEmitter {
   send(channel, ...args) { this.sent.push([channel, ...args]); }
   reload() { this.reloads++; }
   stop() {}
-  // Human DevTools: models only the opened state and its events. With
-  // devToolsDelay the front end loads first; like Electron, it is not yet
-  // "opened" then, and a close request during that load has no effect.
-  // devToolsDelay 'manual' loads until finishDevToolsLoad(), however long.
   openDevTools(options) {
     this.devToolsOptions = options;
     if (this.devTools || this.devToolsLoading) return;
@@ -130,7 +123,6 @@ export class BrowserWindow extends EventEmitter {
   isMinimized() { return this.minimized; }
   minimize() { this.minimized = true; this.emit('minimize'); }
   restore() { if (this.minimized) { this.minimized = false; this.emit('restore'); } }
-  // Models OS activation: show() activates the window, showInactive() never does.
   focus() { this.activated = true; }
   isFocused() { return !!this.activated; }
   flashFrame(flag) { this.flashing = flag; }
@@ -138,7 +130,6 @@ export class BrowserWindow extends EventEmitter {
   showInactive() { this.visible = true; this.emit('show'); }
   hide() { this.visible = false; this.emit('hide'); }
   loadURL(url) { return this.webContents.loadURL(url); }
-  // Child views and their contents outlive the window, as in Electron.
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;

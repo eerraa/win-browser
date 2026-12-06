@@ -23,8 +23,6 @@ export function cdpTimings(timing) {
   };
 }
 
-// Firefox channel timestamps are absolute microseconds. Zero is an
-// unavailable endpoint, even when the other endpoint has a real timestamp.
 export function jugglerDuration(start, end) {
   return Number.isFinite(start) && start > 0 && Number.isFinite(end) && end >= start
     ? (end - start) / 1000 : undefined;
@@ -104,7 +102,6 @@ export function mapJugglerCause(cause, internalCause) {
 
 export function remoteValue(object, limit) {
   if (object.type === 'string') return { type: 'string', value: clip(object.value, limit) };
-  // BigInt and similar values can be arbitrarily long (10n ** 100000n).
   if (object.unserializableValue !== undefined) return { type: object.type, value: clip(object.unserializableValue, limit) };
   if (object.type === 'undefined') return { type: 'undefined' };
   if (object.subtype === 'null') return { type: 'null', value: null };

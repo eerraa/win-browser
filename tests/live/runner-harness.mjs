@@ -67,10 +67,8 @@ async function run() {
     });
     const caller = { sessionId: 'runner-fixture', callId: 'run', signal: new AbortController().signal, assertLive() {} };
     const call = args => host.execute(args, caller);
-    // The integrated path: one browse call { action: 'run' } through the host.
     const runIt = (script, { tabId, timeoutMs } = {}) => call({ action: 'run', script,
       ...(tabId === undefined ? {} : { tabId }), ...(timeoutMs === undefined ? {} : { timeoutMs }) });
-    // Only for a step outcome a real page cannot produce on demand.
     const runWith = (script, options) => runScript({
       script, caller, createSandbox: sandboxOptions => createRunnerSandbox({ ...sandboxOptions, preloadPath: runnerPreloadPath }),
       finalView: async tabId => (await call({ action: 'observe', tabId })).text, ...options,
@@ -133,7 +131,6 @@ async function run() {
         const guest = pageContents(`${origin}/counter`);
         const foreign = await routeOp({ sender: guest, senderFrame: guest.mainFrame }, 'forged-nonce', 'tabs', {});
         assert.equal(foreign.error.code, 'RUNNER_REFUSED');
-        // The real preload reaches the bridge with its own nonce.
         assert.equal((await sandbox.evaluate('window.__wbBridge.call("tabs", {})')).ok, true);
         assert.equal(reached, 1);
       } finally { sandbox.destroy(); }
@@ -160,7 +157,6 @@ async function run() {
     await check('a caught uncertain step seals the bridge; the retry inside the catch never reaches the page', async () => {
       const opened = await call({ action: 'open', url: `${origin}/counter` });
       const before = hit('/pay');
-      // The real click is dispatched; its outcome is then reported as unknown.
       const execute = async (args, runCaller) => {
         const result = await host.execute(args, runCaller);
         return args.action === 'click' ? { ...result, disposition: 'uncertain', replaySafe: false, code: 'DISPATCH_UNCONFIRMED' } : result;
@@ -220,14 +216,12 @@ async function run() {
           ['dns-prefetch', 'http://wb-probe.localhost:${tcpPort}/'], ['preload', 'http://127.0.0.1:${tcpPort}/c']]) {
           const link = document.createElement('link'); link.rel = rel; link.href = href; if (rel === 'preload') link.as = 'fetch'; document.head.append(link); }`;
       try {
-        // Through the run wrapper: the WebRTC constructors are gone.
         const report = await runIt(`${hints}
           const out = [typeof RTCPeerConnection, typeof webkitRTCPeerConnection, typeof RTCDataChannel];
           await sleep(1500);
           return out;`);
         assert.equal(report.status, 'ok', report.text);
         assert.match(report.text, /\nreturn \["undefined","undefined","undefined"\]/);
-        // Even with the API present (raw sandbox, no wrapper), ICE and hints go nowhere.
         const sandbox = await createRunnerSandbox({ onOp: async () => ({ ok: false }), preloadPath: runnerPreloadPath });
         try {
           const state = await sandbox.evaluate(`(async () => { ${hints}
@@ -272,7 +266,6 @@ async function run() {
       const report = await runIt("await page.getByRole('button', { name: 'Delete draft' }).click(); return 'unreachable';", { tabId: opened.tabId });
       assert.deepEqual([report.status, report.disposition, report.replaySafe], ['uncertain', 'uncertain', false], report.text);
       assert.match(report.text, /\n1 uncertain click t\d+ button "Delete draft" code=DIALOG_OPEN \d+ms/);
-      // The dialog outlives the run: it belongs to the run's own caller.
       const pending = (await call({ action: 'requests', tabId: opened.tabId })).pending;
       assert.deepEqual(pending.map(request => request.kind), ['javascript-dialog']);
       assert.equal(hit('/confirmed'), 0);
@@ -292,12 +285,9 @@ async function run() {
       const running = runIt("for (;;) { await page.getByRole('button', { name: 'Add' }).click(); await sleep(150); }", { tabId: opened.tabId });
       const seen = hit('/hit');
       await until(() => hit('/hit') >= seen + 2, 'the loop is clicking');
-      // A person's press reaching the page outside the shield (e.g. a native
-      // picker): no agent dispatch accounts for it.
       guest.sendInputEvent({ type: 'mouseDown', x: 5, y: 60, button: 'left', clickCount: 1 });
       guest.sendInputEvent({ type: 'mouseUp', x: 5, y: 60, button: 'left', clickCount: 1 });
       const report = await running;
-      // Failing closed pauses the tab and drains it toward the person.
       assert.ok(['paused', 'handoff'].includes(report.status), report.text);
       const tab = (await call({ action: 'list_tabs' })).tabs.find(entry => entry.tabId === opened.tabId);
       assert.equal(tab.paused, 'unexpected-page-input');

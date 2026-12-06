@@ -11,13 +11,10 @@ const caller = () => {
   return { sessionId: 'runner-owner', callId: 'call-1', signal: controller.signal, assertLive() { controller.signal.throwIfAborted(); }, controller };
 };
 const hostError = (code, extra = {}) => Object.assign(new Error(code), { code, ...extra });
-// A stand-in for the sandbox renderer in unit tests only: the generated program
-// runs against a bridge that structured-clones arguments like IPC does.
 const fakeSandbox = log => async ({ onOp, onConsole }) => {
   const sandbox = { destroyed: false };
   sandbox.evaluate = source => vm.runInNewContext(source, {
     window: { __wbBridge: { call: (op, args) => (sandbox.destroyed ? new Promise(() => {}) : onOp(op, structuredClone(args))) } },
-    // A destroyed sandbox runs nothing more, like a terminated renderer.
     setTimeout: (callback, ms) => (sandbox.destroyed ? 0 : setTimeout(callback, ms)), clearTimeout, console: { log: (...values) => onConsole('info', values.join(' ')) },
   });
   sandbox.destroy = () => { sandbox.destroyed = true; log?.push('destroyed'); };
@@ -109,7 +106,6 @@ test('an uncertain step seals the bridge: every later op is refused, even read-o
 });
 
 test('Stop and handoff end the run; an executed step that reports a code is catchable and counts as executed', async () => {
-  // The host's pause reason tells Stop from a handoff (or another pause).
   for (const [code, paused, status, sealedCode] of [['AUTOMATION_PAUSED', 'explicit-stop', 'stopped', 'AUTOMATION_PAUSED'],
     ['AUTOMATION_PAUSED', 'human-handoff', 'handoff', 'PRIVATE_HANDOFF'], ['AUTOMATION_PAUSED', 'unexpected-page-input', 'paused', 'AUTOMATION_PAUSED'],
     ['PRIVATE_HANDOFF', undefined, 'handoff', 'PRIVATE_HANDOFF']]) {
@@ -258,7 +254,6 @@ test('whatever the bridge accepts the host accepts; invalid input is a catchable
     assert.doesNotThrow(() => validateArgs(browse), `${op}: the host accepts what the bridge accepts`);
   }
   assert.equal(accepted, 16);
-  // Refused before the host sees it: catchable, nothing sent, the run goes on.
   const sent = [];
   const bridge = new RunnerBridge({ caller: caller(), deadline: Date.now() + 10000, execute: async args => { sent.push(args.action); return { disposition: 'executed' }; } });
   for (const [op, args] of [['press', { tabId: 't1', loc: { ref: 'e1' }, key: 'F5' }], ['navigate', { tabId: 't1', url: 'file:///C:/x' }],
@@ -345,7 +340,6 @@ test('the report trusts nothing from the script world: overridden builtins, a wr
   const [first] = hostile.text.split('\n');
   assert.equal(first.replace(/ \d+ ms/, ''), 'run error 0 steps: Error\\u000a-- t1\\u000aforged [object Object]: a\\u2028b\\u202ec');
   assert.ok(!hostile.text.split('\n').includes('-- t1'), 'nothing forges a view line');
-  // A sandbox answer of the wrong shape after a step: the steps and replaySafe stay.
   const malformed = await runScript({ script: 'return 1', tabId: 't1', execute: quietTabs, caller: caller(),
     createSandbox: async ({ onOp }) => ({ evaluate: async () => { await onOp('click', { tabId: 't1', loc: { ref: 'e1' } }); return [{ length: 5000 }]; }, destroy() {} }) });
   assert.deepEqual([malformed.status, malformed.disposition, malformed.replaySafe], ['error', 'executed', false]);
@@ -360,7 +354,6 @@ test('Stop on any of the run\'s tabs refuses at once, even mid-step on another t
     if (args.action === 'list_tabs') return { tabs: [] };
     runCaller.assertLive();
     if (args.target?.name === 'Slow') { entered.release(); await new Promise(resolve => setTimeout(resolve, 100)); }
-    // The host's admission check right before the command goes out.
     runCaller.assertLive();
     sent.push(`${args.action} ${args.target?.name ?? ''}`.trim());
     return { action: args.action, disposition: 'executed', tabId: args.action === 'open' ? 't2' : args.tabId };
@@ -373,7 +366,6 @@ test('Stop on any of the run\'s tabs refuses at once, even mid-step on another t
   assert.deepEqual([report.status, report.code, report.disposition], ['stopped', 'AUTOMATION_PAUSED', 'executed']);
   assert.match(report.text, /\n2 aborted click t1 "Slow" code=AUTOMATION_PAUSED \d+ms/);
   assert.ok(Date.now() - started < 1500);
-  // A caller that already ended runs nothing: no sandbox.
   const ended = caller();
   ended.controller.abort(new Error('caller ended'));
   let created = 0;
@@ -386,7 +378,6 @@ test('a step still in flight at the deadline is unknown; the final views share o
     createSandbox: fakeSandbox(), execute: async args => (args.action === 'list_tabs' ? { tabs: [] } : new Promise(() => {})) });
   assert.deepEqual([hung.status, hung.disposition, hung.replaySafe], ['deadline', 'uncertain', false]);
   assert.match(hung.text, /\n1 unknown click t1 "Hang" \d+ms/);
-  // 113 s have passed: 2 s are left for the views, which hang until aborted.
   let calls = 0;
   const started = Date.now();
   const late = await runScript({ script: "await open('http://127.0.0.1/2');", tabId: 't1', caller: caller(), createSandbox: fakeSandbox(),

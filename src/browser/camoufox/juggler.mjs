@@ -1,6 +1,3 @@
-// Pure-Node Juggler pipe transport for Camoufox (patched Firefox 158).
-// Talks directly to `camoufox.exe -juggler-pipe -silent` over stdio fds 3/4
-// using NUL-delimited JSON-RPC, with zero Python or Playwright dependencies.
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -15,7 +12,7 @@ function killProcessTree(pid) {
       execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 4000 }, () => resolve());
     });
   }
-  try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
+  try { process.kill(pid, 'SIGKILL'); } catch {}
   return Promise.resolve();
 }
 
@@ -38,8 +35,6 @@ export async function allocateLoopbackPort() {
   });
 }
 
-// Split JSON env payload into CAMOU_CONFIG_1..N / CAMOU_PREFS_1..N chunks
-// matching Camoufox's camoufox.cfg / MaskConfig loader (Windows env value cap).
 export function chunkCamouEnv(prefix, object) {
   const raw = JSON.stringify(object);
   const out = {};
@@ -75,14 +70,10 @@ export function defaultCamouPrefs({ enableRdp = true, hardenedRunner = false } =
     'devtools.debugger.force-local': true,
     'devtools.chrome.enabled': Boolean(enableRdp),
     'focusmanager.testmode': true,
-    // Keep new windows/tabs from grabbing foreground focus away from the user's active app.
     'browser.tabs.loadDivertedInBackground': true,
     'browser.tabs.loadInBackground': true,
     'dom.disable_window_flip': true,
     'browser.startup.preXulSkeletonUI': false,
-    // Block unsolicited persistent-storage doorhangers by default (SitePermissions
-    // DENY_ACTION = 2); explicit per-origin user decisions and normal cookies /
-    // localStorage / IndexedDB persistence remain intact.
     'permissions.default.persistent-storage': 2,
   };
   if (hardenedRunner) {
@@ -99,10 +90,6 @@ export function defaultCamouPrefs({ enableRdp = true, hardenedRunner = false } =
   return prefs;
 }
 
-/**
- * Low-level NUL-delimited JSON-RPC transport over a pair of readable/writable
- * streams (Camoufox's Juggler pipe fds 3 and 4, or an in-memory mock in tests).
- */
 export class JugglerTransport extends EventEmitter {
   #write;
   #read;
@@ -169,11 +156,6 @@ export class JugglerTransport extends EventEmitter {
     }
   }
 
-  /**
-   * Send a Juggler command. Like CDP's execution fence, caller abort settles
-   * the caller promise immediately while returning/tracking the actual browser
-   * promise separately when requested via `sendRaw`.
-   */
   sendRaw(method, params = {}, sessionId = undefined, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS) {
     if (this.#closed) return Promise.reject(new Error(`Juggler transport closed before ${method}`));
     const id = this.#nextId++;
@@ -212,16 +194,12 @@ export class JugglerTransport extends EventEmitter {
       entry.reject(error);
     }
     this.#pending.clear();
-    try { this.#write.end(); } catch { /* ignore */ }
-    try { this.#read.destroy(); } catch { /* ignore */ }
+    try { this.#write.end(); } catch {}
+    try { this.#read.destroy(); } catch {}
     this.emit('close', error);
   }
 }
 
-/**
- * Owns one Camoufox process launched with `-juggler-pipe -silent` and optional
- * `--start-debugger-server <loopbackPort>` for read-only Firefox RDP DevTools.
- */
 export class CamoufoxProcess extends EventEmitter {
   #child = null;
   #transport = null;
@@ -263,18 +241,12 @@ export class CamoufoxProcess extends EventEmitter {
     if (this.#rdpPort) args.push('--start-debugger-server', String(this.#rdpPort));
     if (this.headless) args.push('-headless');
 
-    // Always populate CAMOU_CONFIG (including for hardenedRunner): omitting
-    // CAMOU_CONFIG_1 triggers Camoufox's full fallback probe in both parent and
-    // first content process (+3.2 s cold-boot penalty).
     const config = this.camouConfig ?? defaultCamouConfig({ locale: this.locale });
     const prefs = { ...defaultCamouPrefs({ enableRdp: this.enableRdp, hardenedRunner: this.hardenedRunner }), ...(this.extraPrefs ?? {}) };
     const env = {
       ...this.env,
       MOZ_NO_REMOTE: '1',
-      // Prevent Windows Shift key held in another app at launch from opening Safe Mode.
       MOZ_DISABLE_SAFE_MODE_KEY: '1',
-      // Unforgeable per-launch nonce inherited across Windows -wait-for-browser
-      // launcher→browser process handoff so RDP toolbar mount verifies ownership.
       WB_LAUNCH_NONCE: this.launchNonce,
       ...(Object.keys(config).length ? chunkCamouEnv('CAMOU_CONFIG', config) : {}),
       ...chunkCamouEnv('CAMOU_PREFS', prefs),
@@ -355,7 +327,7 @@ export class CamoufoxProcess extends EventEmitter {
     try {
       await bounded(ready, STARTUP_TIMEOUT_MS, 'Camoufox Juggler startup', signal ?? undefined, () => {
         killProcessTree(child.pid).catch(() => {});
-        try { child.kill(); } catch { /* ignore */ }
+        try { child.kill(); } catch {}
       });
       const transport = new JugglerTransport(child.stdio[3], child.stdio[4]);
       this.#transport = transport;
@@ -393,7 +365,7 @@ export class CamoufoxProcess extends EventEmitter {
     if (force && this.#child && !this.#processExited) {
       this.#transport?.close('Camoufox process force-closing');
       killProcessTree(this.#child.pid).catch(() => {});
-      try { this.#child.kill('SIGKILL'); } catch { try { this.#child.kill(); } catch { /* ignore */ } }
+      try { this.#child.kill('SIGKILL'); } catch { try { this.#child.kill(); } catch {} }
     }
     if (this.#closeFlight) return this.#closeFlight;
     this.#closing = true;
@@ -410,7 +382,7 @@ export class CamoufoxProcess extends EventEmitter {
             : await bounded(this.#exited, 3000, 'Camoufox graceful exit').catch(() => null);
           if (!graceful && !this.#processExited) {
             await killProcessTree(this.#child.pid);
-            try { this.#child.kill('SIGKILL'); } catch { try { this.#child.kill(); } catch { /* ignore */ } }
+            try { this.#child.kill('SIGKILL'); } catch { try { this.#child.kill(); } catch {} }
             await bounded(this.#exited, 2500, 'Camoufox forced exit').catch(() => null);
           }
         }

@@ -1,8 +1,3 @@
-// Camoufox (Firefox 158 Juggler + narrow Firefox RDP) FrameDriver.
-// Mirrors src/browser/frames.mjs at the driver seam so the pure perception
-// layer (walker, semantics, model, refs, render, settle, signals) and
-// DevToolsRecorder work identically on Camoufox without falling back to the
-// page main world.
 import { BrowserActionabilityError, waitForBrowserActionable } from '../common/actionability.mjs';
 import { ELEMENT_SEMANTICS } from '../perception/semantics.mjs';
 import { browserRefPointExpression } from '../perception/target-point.mjs';
@@ -83,10 +78,10 @@ export class CamoufoxFrameDriver {
   #dialogCleanup = new Set();
   #inflight = new Set();
   #inputReady = new Set();
-  #worlds = new Map(); // frameId → Map<worldName, executionContextId>
+  #worlds = new Map();
   #worldWaiters = new Set();
   #rootFrameWaiters = new Set();
-  #ownerCache = new Map(); // childFrameId → { parentFrameId, parentDocId, ownerId }
+  #ownerCache = new Map();
 
   constructor({ page, process: proc, sessionId, rdp, invalidate }) {
     this.page = page;
@@ -97,9 +92,9 @@ export class CamoufoxFrameDriver {
     this.worldName = `wb-walker-${freshId()}`;
     this.evaluationWorldName = `wb-eval-${freshId()}`;
     this.devtoolsWorldName = `wb-devtools-${freshId()}`;
-    this.frames = new Map(); // frameId → { id, frameId, parentId, url, origin, name, documentId, contextId, evalContextId, devtoolsContextId }
-    this.pageWorlds = new Map(); // frameId → executionContextId (main world, name === '')
-    this.owners = new Map(); // child frameId → owner walker id in parent
+    this.frames = new Map();
+    this.pageWorlds = new Map();
+    this.owners = new Map();
     this.inputCredits = [];
     this.nativeMode = false;
     this.actorSignal = null;
@@ -290,9 +285,6 @@ export class CamoufoxFrameDriver {
       this.page.onFileChooserOpened?.(params);
     }
 
-    // Pass undefined as sessionId for page-scoped Juggler events so
-    // DevToolsRecorder tags main-frame events with `in: undefined` and child
-    // frames with `in: 'iframe'` via `#childFrames` (mirroring Electron CDP).
     this.page.devtools?.recordJuggler(method, params, undefined);
     if (['Page.navigationStarted', 'Page.navigationCommitted', 'Page.sameDocumentNavigation', 'Page.frameDetached'].includes(method)) {
       this.page.onInvestigationNavigation?.();
@@ -441,8 +433,6 @@ export class CamoufoxFrameDriver {
     return ordered;
   }
 
-  // Returns the exact array shape expected by composeModel(frames):
-  // [{ frameId, parentId, url, snapshot, error, ownerId, capped }]
   async snapshot(options = {}, signal = this.actorSignal) {
     const all = await this.refresh(signal);
     const root = all[0];
@@ -469,7 +459,7 @@ export class CamoufoxFrameDriver {
 
     const byId = new Map(captures.map(item => [item.frame.frameId, item]));
     this.owners.clear();
-    const childByParent = new Map(); // parentFrameId → Set<childFrameId>
+    const childByParent = new Map();
     for (const item of captures) {
       if (!item.frame.parentId) continue;
       const parent = byId.get(item.frame.parentId);
@@ -670,7 +660,6 @@ export class CamoufoxFrameDriver {
     }
   }
 
-  // Matches FrameDriver.hitChain: { hops, opacity, unverified }
   async hitChain(point, signal = this.actorSignal) {
     let frame = this.rootFrame();
     if (!frame) return { hops: [], opacity: 1, unverified: 'root frame unavailable' };

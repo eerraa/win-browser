@@ -15,8 +15,6 @@ export const ELECTRON_LIST_PROFILES = Object.freeze({
   profiles: Object.freeze([]),
 });
 
-// Shared capability snapshot for both live Electron BrowserHost.status() and
-// cold connection-authority gateway status() before Electron is lazily started.
 export function electronCapabilities({
   policy,
   automationMode = 'standard',
@@ -68,8 +66,6 @@ export function electronCapabilities({
   };
 }
 
-// Shared capability snapshot for both live CamoufoxHost.status() and cold
-// connection-authority gateway status() before companion-camoufox is started.
 export function camoufoxCapabilities({
   policy,
   automationMode = 'standard',
@@ -141,8 +137,6 @@ export function camoufoxCapabilities({
   };
 }
 
-// A trusted package/host configuration, never an MCP argument or chat receipt.
-// The companion loads one immutable snapshot before it admits tool calls.
 export class BrowserPolicy {
   #raw;
   #problem;

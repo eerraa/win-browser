@@ -1,8 +1,3 @@
-// Clean package build (build-release.md): native helpers, bundles and the
-// package are built in a fresh temp copy, so the repo build/ never holds native
-// helpers, and only the packaged folder comes back into dist/.
-//   node scripts/clean-package.mjs <MinGW licenses dir>            working tree → dist/win-browser-XXXXXX/win-browser
-//   node scripts/clean-package.mjs <MinGW licenses dir> --release  committed HEAD → dist/releases/v<version>/
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
@@ -16,10 +11,8 @@ if (!licenses || !path.isAbsolute(licenses) || flags.some(flag => flag !== '--re
   throw new Error('Usage: node scripts/clean-package.mjs <absolute MinGW licenses dir> [--release]');
 }
 const release = flags.includes('--release');
-// What a package is built from (build-release.md Clean package build, step 1).
 const SOURCES = ['src', 'scripts', 'native', 'third_party', 'browser-policy.json',
   'README.md', 'README.ko.md', 'THIRD_PARTY_NOTICES.md', 'package.json', 'LICENSE'];
-// Windows bsdtar: writes ZIP archives and never reads "C:" as a remote host.
 const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
 
 function run(command, args, cwd) {
@@ -53,7 +46,6 @@ async function exists(file) {
 
 let commit = null;
 if (release) {
-  // A release is exactly the committed tree: refuse uncommitted tracked changes.
   if (run('git', ['status', '--porcelain', '--untracked-files=no'], root).trim()) {
     throw new Error('Commit or stash tracked changes first; a release is built from HEAD');
   }
@@ -66,12 +58,9 @@ let result;
 try {
   if (release) {
     const archive = path.join(temp, 'source.tar');
-    // The committed bytes: core.autocrlf would rewrite text files on export, and
-    // the shipped Mixdog notices must match their recorded blob ids.
     run('git', ['-c', 'core.autocrlf=false', 'archive', '--format=tar', '-o', archive, commit, '--', ...SOURCES], root);
     run(tar, ['-x', '-f', archive, '-C', temp], temp);
     await rm(archive);
-    // Every exported file must hash to its blob in the commit.
     for (const entry of run('git', ['ls-tree', '-r', '-z', commit, '--', ...SOURCES], root).split('\0').filter(Boolean)) {
       const [meta, file] = entry.split('\t');
       const [, type, blob] = meta.split(' ');
@@ -89,11 +78,8 @@ try {
   if (!server.includes(`const VERSION = '${version}';`)) {
     throw new Error(`Version ${version} differs between package.json and src/mcp/main.mjs`);
   }
-  // Never replace an existing release directory.
   const out = path.join(root, 'dist', 'releases', `v${version}`);
   if (release && await exists(out)) throw new Error(`${out} already exists; releases are never replaced`);
-  // A real copy of node_modules: the SDK patch matches files by their real path
-  // under the build root. Only the Electron runtime may be a junction.
   await mkdir(path.join(temp, 'node_modules'));
   for (const entry of await readdir(path.join(root, 'node_modules'))) {
     if (entry === 'electron') await symlink(path.join(root, 'node_modules', 'electron'), electron, 'junction');
@@ -111,7 +97,7 @@ try {
     result = { directory, version, runtime: packaged.runtime, source: 'working tree' };
   } else {
     await mkdir(path.dirname(out), { recursive: true });
-    await mkdir(out); // EEXIST if a release of this version appeared meanwhile.
+    await mkdir(out);
     const directory = path.join(out, 'win-browser');
     await cp(packaged.directory, directory, { recursive: true });
     const zip = `win-browser-v${version}-windows-x64.zip`;
@@ -129,8 +115,6 @@ try {
     result = { directory, version, commit, runtime: packaged.runtime, zip: path.join(out, zip), zipSha256, files: listing.length };
   }
 } finally {
-  // Remove the Electron junction itself before the copy, so no recursive delete
-  // can ever reach the repository's runtime through it.
   try {
     if ((await lstat(electron)).isSymbolicLink()) await unlink(electron).catch(() => rmdir(electron));
   } catch (error) { if (error.code !== 'ENOENT') throw error; }

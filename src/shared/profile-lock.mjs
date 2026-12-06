@@ -1,8 +1,3 @@
-// Named persistent Camoufox profile directory management and cross-process
-// lock coordination under the owned `profiles/` root.
-// Shared between `src/mcp/gateway.mjs` (read-only cold `list_profiles`) and
-// `src/browser/camoufox/host.mjs` (full lock acquisition/release); zero Electron
-// or browser-layer dependencies.
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -119,12 +114,6 @@ async function isLockActive(lockPath) {
   return { active: false, pid: first.pid, meta: first };
 }
 
-/**
- * Acquire an exclusive cross-process lock for `profiles/camoufox-<slug>` under
- * `profilesRoot`. Serializes stale-lock recovery via `<lockPath>.recovery` so
- * two simultaneous contenders cannot unlink each other's fresh lock, and tags
- * the lock with a per-acquisition random token verified on release.
- */
 export async function acquireProfileLock(profilesRoot, slug, { connectionId = '', pid = process.pid } = {}) {
   const { profileDir, lockPath, dirName } = await resolveOwnedProfileDir(profilesRoot, slug, { createRoot: true });
   const recoveryPath = `${lockPath}.recovery`;
@@ -188,10 +177,6 @@ export async function acquireProfileLock(profilesRoot, slug, { connectionId = ''
   return { ok: false, reason: 'busy', slug, profileDir, lockPath, ownerPid: 0 };
 }
 
-/**
- * Release a previously acquired profile lock ONLY if the lock file still holds
- * our exact acquisition token (never blindly unlink another contender's lock).
- */
 export async function releaseProfileLock(handle) {
   if (!handle?.lockPath || !handle?.token) return false;
   try {
@@ -205,11 +190,6 @@ export async function releaseProfileLock(handle) {
   }
 }
 
-/**
- * Strictly read-only profile discovery: never creates directories, acquires
- * locks, or spawns browsers. Lists the pre-seeded defaults (`default`, `work`,
- * `personal`) plus any valid existing `camoufox-<slug>` directories on disk.
- */
 export async function inspectProfiles(profilesRoot, { activeBySlug = new Map(), persistenceEnabled = true } = {}) {
   const discovered = new Set(DEFAULT_PROFILES);
   const onDisk = new Set();
@@ -229,7 +209,7 @@ export async function inspectProfiles(profilesRoot, { activeBySlug = new Map(), 
         }
       }
     } catch (error) {
-      if (error?.code !== 'ENOENT') { /* read-only best effort */ }
+      if (error?.code !== 'ENOENT') {}
     }
   }
 

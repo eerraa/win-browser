@@ -1,13 +1,3 @@
-// Camoufox-backed BrowserHost (pure Node.js, zero Electron dependency).
-// Preserves the full browse contract, token-saving perception pipeline
-// (walker, composeModel, persistent e<n> refs, diffs, find, budgets),
-// complete Juggler + WebSocket + Firefox RDP network/DevTools debugging with
-// privacy windows, isolated temporary sessions via Firefox BrowserContexts,
-// named persistent on-disk profiles (`default`, `work`, `personal`, plus
-// validated slugs) each backed by its own locked Camoufox process, native
-// alert/confirm/prompt dialogs, standard vs elevated automation mode with
-// persisted user preference, native Firefox #nav-bar Agent Control toolbar,
-// and hardened Camoufox `run` sandboxes.
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { FenceQueue } from '../common/queue.mjs';
@@ -57,12 +47,12 @@ function mapPermissionKind(kind) {
 
 export class CamoufoxHost {
   #pages = new Map();
-  #profiles = new Map();           // callerSessionId → default profile
-  #sessions = new Map();           // ctx<n> → profile
-  #runtimes = new Map();           // 'default' | 'profile:<slug>' → runtime
-  #runtimeStartFlights = new Map();// runtimeKey → Promise<runtime>
-  #slugCoords = new Map();         // non-default persistent slug → lifecycle coordinator
-  #profileBindFlights = new Map(); // `${owner}\0${slug}` → Promise<profile>
+  #profiles = new Map();
+  #sessions = new Map();
+  #runtimes = new Map();
+  #runtimeStartFlights = new Map();
+  #slugCoords = new Map();
+  #profileBindFlights = new Map();
   #sessionSequence = 0;
   #queue = new FenceQueue();
   #closed = false;
@@ -81,7 +71,7 @@ export class CamoufoxHost {
   #signals = new SignalQueue();
   #tabSequence = 0;
   #snapshotSequence = 0;
-  #permissionGrants = new Map();   // `${origin}\0${kind}` → 'allow' | 'deny'
+  #permissionGrants = new Map();
   #activeTabId = null;
   #defaultProfilePersistence = 'ephemeral';
   #defaultReleaseFlight = Promise.resolve();
@@ -244,7 +234,6 @@ export class CamoufoxHost {
       const rt = profile.runtime;
       const disposed = await this.#disposeRuntime(rt, { keepLock: true });
       if (!disposed.clean) {
-        // Affirmative exit was not confirmed; do not declare dormancy or release lock.
         return false;
       }
       profile.runtime = null;
@@ -276,9 +265,6 @@ export class CamoufoxHost {
       if (cur && !cur.closed && cur.proc && !cur.proc.closed) {
         return fn(cur);
       }
-      // AC18: If the user closed the last Firefox window via × (zero live tabs
-      // remain on the default profile), keep the connection alive and start a
-      // fresh default Camoufox process on the next open.
       if (profile?.isDefault && profile.state === 'open' && !this.#closed && !this.#revoking) {
         const liveOnProfile = [...this.#pages.values()].filter(p => !p.closed && p.profile === profile);
         if (liveOnProfile.length === 0) {
@@ -299,7 +285,6 @@ export class CamoufoxHost {
     }
     if (this.#closed || this.#revoking) fail('CONNECTION_CLOSED', 'Browser connection is closed or terminating revocation');
     if (profile.state !== 'open' || coord.closing) fail('CLOSED_SESSION', `Browser session ${profile.id} is ${profile.state}`);
-    // Synchronously acquire usage ref and cancel idle retirement before any await.
     coord.activeOps++;
     this.#cancelProfileIdle(coord);
     try {
@@ -324,7 +309,6 @@ export class CamoufoxHost {
         coord.runtime = woken;
         profile.runtimeState = 'running';
         coord.runtimeGen++;
-        // Replay only permission grants scoped to this exact owner, profile, and active policy.
         await this.#replayPermissionGrants(profile, woken);
         return woken;
       });
@@ -349,7 +333,7 @@ export class CamoufoxHost {
 
     if (existingLockHandle) {
       lockHandle = existingLockHandle;
-      ownsLockOnFailure = false; // Retained by coordinator until explicit close_session / host.close.
+      ownsLockOnFailure = false;
       profileDir = existingLockHandle.profileDir;
       persistence = 'persistent';
       boundSlug = profileSlug ?? existingLockHandle.slug;
@@ -440,7 +424,6 @@ export class CamoufoxHost {
         try { runtime.rdp?.close(); } catch {}
         if (this.#runtimes.get(runtime.key) === runtime) this.#runtimes.delete(runtime.key);
         if (!runtime.closeFlight) {
-          // Process exited outside host disposal (e.g., user clicked × on the last window).
           if (runtime.key === 'default' && runtime.lockHandle) {
             const handle = runtime.lockHandle;
             runtime.lockHandle = null;
@@ -541,7 +524,6 @@ export class CamoufoxHost {
           failures.push({ stage: 'process-exit', reason: err.message });
         }
       }
-      // Only release the cross-process lock after affirmative process exit.
       if (!keepLock && runtime.lockHandle && exited && failures.every(f => f.stage !== 'process-exit')) {
         const released = await releaseProfileLock(runtime.lockHandle);
         if (released) {
@@ -614,7 +596,6 @@ export class CamoufoxHost {
     }
   }
 
-  // Exposed for live/unit tests that simulate a person clicking a Control Bar button.
   triggerControlBarAction(action, tabId = null, mode = null) {
     return this.#onControlBarAction(action, tabId, mode, null);
   }
@@ -667,7 +648,6 @@ export class CamoufoxHost {
     const wasElevated = this.#automationMode === 'elevated';
     this.#revertedThisConnection = true;
     if (wasElevated) {
-      // Synchronous downgrade takes effect immediately BEFORE any disk I/O.
       this.#automationMode = 'standard';
       this.#automationModeSource = 'revoked-by-user';
       for (const q of this.#pages.values()) {
@@ -691,7 +671,6 @@ export class CamoufoxHost {
     } catch {
       return false;
     }
-    // Re-check after disk write in case Revert or Revoke intervened.
     if (!this.#canElevate()) return false;
     this.#automationMode = 'elevated';
     this.#automationModeSource = 'user-preference';
@@ -788,8 +767,6 @@ export class CamoufoxHost {
     const downloadDir = path.join(this.dataDir, 'downloads', hash(temporary ? `${owner}\0${id}` : profileSlug ? `${owner}\0profile:${profileSlug}` : owner));
     await mkdir(downloadDir, { recursive: true });
 
-    // Under hook authority, distinct callers sharing one companion must never
-    // share the underlying Firefox default BrowserContext (C8 caller isolation).
     const needIsolatedContext = temporary || (isDefault && this.#profiles.size > 0);
     let browserContextId = undefined;
     if (needIsolatedContext) {
@@ -871,8 +848,6 @@ export class CamoufoxHost {
       return flight;
     }
 
-    // Synchronous per-slug reservation & capacity check before any await
-    // prevents cross-caller races and concurrent capacity-limit bypass.
     const existingCoord = this.#slugCoords.get(slug);
     if (existingCoord) {
       if (existingCoord.owner !== owner) {
@@ -1299,8 +1274,6 @@ export class CamoufoxHost {
       await p.driver.start();
       const root = await p.driver.waitForRootFrame(2000, signal);
       if (!root) fail('ROOT_UNAVAILABLE', 'Camoufox root frame failed to initialize');
-      // Attach Firefox RDP watcher BEFORE initial navigation so worker/SW
-      // network resources and eager console reads are active from the first load.
       if (runtime.rdp) {
         await runtime.rdp.attachTab(p.id, {
           matchTab: t => t.url === 'about:blank' || t.url === url,
@@ -1696,9 +1669,6 @@ export class CamoufoxHost {
           rt.byBrowserContext.delete(profile.browserContextId);
         }
       } else {
-        // Named persistent profile: shut down its live Camoufox process (if awake)
-        // and release its lock ONLY after affirmative exit (or directly if dormant),
-        // preserving all on-disk login storage.
         if (rt && !rt.closed) {
           const disposed = await this.#disposeRuntime(rt, { keepLock: false });
           failures.push(...disposed.failures);
@@ -1757,7 +1727,6 @@ export class CamoufoxHost {
         activeBySlug,
         persistenceEnabled: Boolean(this.persistentProfilesEnabled && this.profilesRoot),
       });
-      // Mark profiles held or reserved by another caller inside this same companion as in-use-other without leaking their handles.
       for (const s of this.#sessions.values()) {
         if (s.state !== 'open' || s.persistence !== 'persistent' || !s.profileSlug || s.owner === caller.sessionId) continue;
         const entry = profiles.find(row => row.profile === s.profileSlug);
@@ -1869,7 +1838,6 @@ export class CamoufoxHost {
       });
     }
 
-    // Immediate non-lane DevTools reads (console, network, performance)
     if (devtoolsActions.has(action) && action !== 'inspect') {
       const p = this.#owned(args.tabId, caller, signal, false);
       p.presentation.assertObservable();
@@ -2023,7 +1991,6 @@ export class CamoufoxHost {
       return { disposition: 'executed', action: 'close_tab', tabId: p.id, text: 'tab closed' };
     }
 
-    // Per-tab serialized lane actions (observe, read, inspect, navigate, click, fill, type, press, select, scroll, upload, evaluate)
     const p = this.#owned(args.tabId, caller, signal, false);
     if (p.dialog) return this.#dialogFirst(p, caller, action);
     return this.#run(p, args, caller, signal);
@@ -2351,7 +2318,6 @@ export class CamoufoxHost {
     };
     assertSensitiveInputAllowed();
 
-    // Focus and verify the validated element in one RPC before keyboard input.
     const ensureFocused = async () => {
       const stillLive = await p.driver.callOn(frame, objectId, `function(){
         if (!this.isConnected || this.disabled || this.readOnly) return false;
@@ -2370,8 +2336,6 @@ export class CamoufoxHost {
       if (missed(outcome)) state.code = 'TARGET_MISMATCH';
       return;
     }
-    // Check effective automationMode synchronously right at the final text send
-    // boundary so an intervening Revert prevents any characters from dispatching.
     const beforeSensitiveInsert = () => {
       assertSensitiveInputAllowed();
       markSent();
@@ -2440,7 +2404,6 @@ export class CamoufoxHost {
     for (const p of this.#pages.values()) {
       if (!p.closed) { p.closedByAgent = true; this.#closePageRecord(p); }
     }
-    // Wait for any in-flight runtime startups, profile binds, or slug transitions so nothing leaks.
     await Promise.allSettled([
       ...this.#runtimeStartFlights.values(),
       ...this.#profileBindFlights.values(),
@@ -2453,7 +2416,6 @@ export class CamoufoxHost {
       investigationClosed,
       Promise.resolve(this.createRunnerSandbox?.close?.()),
     ]);
-    // Release any locks still held by dormant named persistent profiles.
     await Promise.allSettled([...this.#slugCoords.values()].map(async coord => {
       if (coord.lockHandle && (!coord.runtime || coord.runtime.closed)) {
         const released = await releaseProfileLock(coord.lockHandle);

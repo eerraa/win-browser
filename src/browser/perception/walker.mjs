@@ -1,21 +1,4 @@
-// Page-side perception walker (decision D15). One synchronous evaluation per
-// frame returns that frame's snapshot together with its checkpoint, so no
-// cross-frame quiet requirement exists. The script runs only in this plugin's
-// isolated world: page scripts cannot reach it, and sensitive values never
-// leave it.
-//
-// Role, accessible-name and state logic comes from `semantics.mjs` (derived
-// from Mixdog); `walkerInstallSource` composes it with this module's own
-// traversal and `renderedText`.
-
 const SEMANTICS = Object.freeze(['compact', 'inferRole', 'accessibleName', 'stateList']);
-// Rendered text of an element: innerText when it is rendered (innerText of an
-// unrendered element is its textContent). An aria-labelledby target may be
-// hidden (ARIA names include it); then only its text nodes outside script,
-// style, template and noscript count. A label that contains the control it
-// names never names it with the control's own text (a select's options, a
-// textarea's content): those text nodes are skipped, and so are unrendered
-// ones of a rendered label.
 const RENDERED_TEXT = `const renderedText = (node, hidden = false, exclude = null) => {
   if (!node || node.nodeType !== 1) return '';
   const shown = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -34,9 +17,6 @@ const RENDERED_TEXT = `const renderedText = (node, hidden = false, exclude = nul
   return out;
 };`;
 
-// Self-contained: serialized with toString(), so it must not close over
-// anything in this module. `U` carries the composed role, name and state
-// helpers (semantics.mjs) and `renderedText`.
 function pageInstall(U) {
   if (globalThis.__independentState) return true;
   const { compact, inferRole, accessibleName, stateList, renderedText } = U;
@@ -49,8 +29,6 @@ function pageInstall(U) {
   globalThis.__independentState = state;
 
   const SIGNIFICANT_ATTRIBUTE = /^(?:aria-|role$|disabled$|hidden$|inert$|open$|value$|checked$|selected$|href$|src$)/;
-  // Text-only and style/class churn (tickers, clocks, animations) keep the
-  // revision moving but do not delay a settle; the diff still reports them.
   const significant = records => records.some(record => record.type === 'childList'
     ? [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1)
     : record.type === 'attributes' && SIGNIFICANT_ATTRIBUTE.test(record.attributeName));
@@ -69,8 +47,6 @@ function pageInstall(U) {
   for (const event of ['input', 'change']) addEventListener(event, () => changed(true), true);
   for (const event of ['scroll', 'resize']) addEventListener(event, () => changed(false), true);
 
-  // Persistent identity: one local id per (element, role, name). A role or
-  // name change gives the element a new id, so its old ref can never alias it.
   let nextId = 1;
   const records = new WeakMap();
   const byId = new Map();
@@ -109,14 +85,11 @@ function pageInstall(U) {
   const IMPLICIT = { nav: 'navigation', main: 'main', form: 'form', dialog: 'dialog', table: 'table', search: 'search',
     section: 'region', img: 'img', iframe: 'iframe', frame: 'iframe', option: 'option', output: 'status' };
   const SKIP = new Set(['script', 'style', 'noscript', 'template', 'head', 'meta', 'link', 'title', 'base']);
-  // Matched against name, id, aria-label, placeholder and label text.
   const SECRET = new RegExp(['pass', 'pwd', '^pw$', 'secret', 'token', 'otp', 'one.?time', 'cvv', 'cvc', '\\bcsc\\b', 'security.?code',
     'card.?(?:num|no)', 'cc.?num', 'ssn', '^pin(?:code)?$', 'auth.?(?:num|code)', 'sms.?code', 'verif(?:y|ication).?code', '^code$',
     '인증\\s*번호', '보안\\s*코드', '주민\\s*(?:등록\\s*)?번호', '비밀\\s*번호', '암호', '승인\\s*번호'].join('|'), 'i');
   const AUTOCOMPLETE_SECRET = /one-time-code|cc-|current-password|new-password/i;
   const NOT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'hidden', 'range', 'color']);
-  // Sticky per document: once sensitive (or typed by the person during a
-  // handoff), an element stays sensitive, e.g. after a show-password toggle.
   const sticky = new WeakSet();
   const labelText = el => { try { return Array.from(el.labels || [], label => label.innerText || '').join(' '); } catch { return ''; } };
   const otpShaped = el => {
@@ -145,14 +118,9 @@ function pageInstall(U) {
   state.sensitive = el => {
     if (!el || el.nodeType !== 1) return false;
     let style = null;
-    try { style = getComputedStyle(el); } catch { /* detached */ }
+    try { style = getComputedStyle(el); } catch {}
     return isSensitive(el, el.localName, style);
   };
-  // Elements that received trusted input; at return the host marks those typed
-  // since the handoff began as sensitive (state.privatize), in this document
-  // and in documents loaded during the handoff.
-  // One entry per element, its latest trusted input time; never truncated, so
-  // a flood of input elsewhere cannot push a typed field out.
   const typedAt = new WeakMap();
   let typed = [];
   addEventListener('input', event => {
@@ -173,9 +141,6 @@ function pageInstall(U) {
       if (el && at >= since) { sticky.add(el); marked++; }
     }
     if (allNonEmpty) {
-      // CDP was detached during part of the human handoff, so documents loaded
-      // while detached may have missed the trusted-input listener. Conservatively
-      // privatize every non-empty editable field in this document.
       const roots = [document];
       let count = 0;
       while (roots.length) {
@@ -195,8 +160,6 @@ function pageInstall(U) {
     }
     return marked;
   };
-  // A non-empty sensitive field anywhere in this document (open shadow roots
-  // included); page-code evaluations are refused while one exists.
   state.sensitivePresent = () => {
     const roots = [document];
     let count = 0;
@@ -214,24 +177,19 @@ function pageInstall(U) {
     }
     return false;
   };
-  // Trusted pointer and key input outside an agent dispatch reaches the host
-  // through a binding that exists only in this world (escape-path guard).
   for (const type of ['pointerdown', 'keydown']) {
     addEventListener(type, event => {
       if (!event.isTrusted) return;
-      try { globalThis.__wbTrustedInput?.(type); } catch { /* binding absent */ }
+      try { globalThis.__wbTrustedInput?.(type); } catch {}
     }, true);
   }
-  // A choice in a browser picker or dropdown window is made in a separate
-  // popup: the page sees no pointerdown or keydown, only the trusted value
-  // change on the control that opened it.
   const pickerTypes = new Set(['date', 'datetime-local', 'month', 'week', 'time', 'color']);
   const opensPicker = el => el?.localName === 'select' ? !el.multiple && el.size <= 1
     : el?.localName === 'input' && (pickerTypes.has(el.type) || !!el.list);
   for (const type of ['input', 'change']) {
     addEventListener(type, event => {
       if (!event.isTrusted || !opensPicker(event.composedPath()[0])) return;
-      try { globalThis.__wbTrustedInput?.('value'); } catch { /* binding absent */ }
+      try { globalThis.__wbTrustedInput?.('value'); } catch {}
     }, true);
   }
 
@@ -257,14 +215,6 @@ function pageInstall(U) {
     if (role === 'slider' || role === 'spinbutton' || role === 'progressbar') return compact(el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow'), 40);
     return '';
   };
-  // A control whose computed name is empty (an image-only link or button) is
-  // named by the text alternatives of its rendered embedded content in tree
-  // order, each taken as accessible-name computation takes it
-  // (aria-labelledby, aria-label, an img's alt, an svg's own title, title); a
-  // descendant that supplies one is not entered. Nested controls, form fields
-  // and editable content keep their own names and values, so a wrapper never
-  // takes a nested control's name; aria-hidden, display:none,
-  // visibility:hidden and opacity:0 descendants supply nothing.
   const NESTED_CONTROL_TAGS = new Set(['a', 'button', 'input', 'select', 'textarea', 'summary']);
   const svgTitle = el => compact(renderedText(el.querySelector(':scope > title'), true), 120);
   const alternativeOf = (node, tag) => labelledName(node) || compact(node.getAttribute('aria-label'), 120)
@@ -330,16 +280,11 @@ function pageInstall(U) {
     const semantic = CONTROLS.has(role) || (NESTED_CONTROL_TAGS.has(tag) && role !== tag);
     if (semantic || el.isContentEditable && !el.parentElement?.isContentEditable) return 'interactive';
     if (inInteractive || tag === 'html' || tag === 'body' || (tag === 'label' && el.control)) return null;
-    // cursor:pointer is inherited; only its outermost element is a target.
     if ((Number.isFinite(tabindex) && tabindex >= 0) || el.hasAttribute('onclick')
       || (style.cursor === 'pointer' && parentStyle?.cursor !== 'pointer')) return 'clickable';
     return null;
   };
   const INLINE = /^(?:inline|inline-block|inline-flex|inline-grid|contents|ruby)$/;
-  // Custom checkboxes, radios and file pickers hide the input (opacity 0, a
-  // tiny box, display:none) behind a styled label. The input is still the
-  // control: it is emitted with its label's box, and pointer input aims at
-  // the label, which activates it.
   const PROXIED = new Set(['checkbox', 'radio', 'file']);
   const solid = node => {
     if (!node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
@@ -354,7 +299,6 @@ function pageInstall(U) {
     const el = state.resolve(id);
     return el ? labelProxy(el) || el : null;
   };
-  // Is the element (or its label proxy) inside this document's viewport now?
   state.inView = id => {
     const el = state.resolve(id);
     const target = el && (labelProxy(el) || el);
@@ -375,15 +319,9 @@ function pageInstall(U) {
     let scanned = 0, capped = false;
     const inViewport = b => b[2] >= 1 && b[3] >= 1 && b[0] + b[2] > 0 && b[1] + b[3] > 0 && b[0] < vw && b[1] < vh;
     const box = rect => [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)];
-    // One order counter for nodes and text runs keeps document order between them.
     let order = 0;
     const emit = (el, node) => { node.o = order++; nodes.push(node); elements.push(el); return node; };
 
-    // ctx: p (emitted ancestor id), absorb (text belongs to an emitted name),
-    // interactive (inside a control), live, fixed, block (current text run).
-    // enter() handles an element before its children and returns either a
-    // finished summary or a frame to descend into; exit() finishes a frame.
-    // The walk is iterative, so DOM depth cannot overflow the stack.
     const enter = (el, ctx, parentStyle) => {
       if (scanned >= maxScan) { capped = true; return null; }
       scanned++;
@@ -438,7 +376,6 @@ function pageInstall(U) {
           node = emit(el, { id: identify(el, role, name), p: ctx.p, k: 'c', r: role, n: name, s: statesOf(el, style, active)
             .filter(s => s.startsWith('scrollable')), b, vp: inViewport(b) });
         } else if (!ctx.interactive && !ctx.live && !ctx.fixed && style.position === 'fixed') {
-          // Toast-like candidate; confirmed or dropped once its subtree is known.
           node = emit(el, { id: identify(el, 'toast', ''), p: ctx.p, k: 'toast', r: 'toast', n: '', b, vp: inViewport(b) });
         } else if (!ctx.interactive && role === 'img') {
           const name = nameOf(el, tag, 'img');
@@ -446,13 +383,9 @@ function pageInstall(U) {
         }
       }
       if (node?.k === 'i') summary.controls++;
-      // Frame documents are walked in their own world; SVG internals are art.
       if (LEAF_TAGS.has(tag)) return { summary };
       const child = {
         p: node ? node.id : ctx.p,
-        // A generic clickable may be dropped as a wrapper, so its text is kept
-        // until then; a kept one drops the text its name already carries.
-        // A control's label text is that control's name.
         absorb: ctx.absorb || (tag === 'label' && !!el.control)
           || !!node && (ABSORB_KINDS.has(node.k) || (node.k === 'i' && !node.generic)),
         interactive: ctx.interactive || node?.k === 'i',
@@ -463,7 +396,6 @@ function pageInstall(U) {
       };
       const run = child.absorb ? null : child.block || { parts: [], el, b, o: order++ };
       child.block = run;
-      // Visually hidden (sr-only) text is not on screen.
       const tiny = b[2] <= 1 && b[3] <= 1;
       const assigned = !el.shadowRoot && tag === 'slot' ? el.assignedNodes({ flatten: true }) : null;
       const children = el.shadowRoot ? el.shadowRoot.childNodes
@@ -486,8 +418,6 @@ function pageInstall(U) {
           } else node.drop = true;
         } else node.drop = true;
       }
-      // Wrapper removal: a generic clickable without a name, or one that wraps
-      // real controls, is not a separate target; its controls are.
       if (node?.generic && (!node.n || summary.controls > 1)) node.drop = true;
       return summary;
     };
@@ -514,7 +444,6 @@ function pageInstall(U) {
       }
     }
 
-    // Drop wrappers and unconfirmed candidates; re-home their children.
     const alias = new Map();
     const carriesText = new Set();
     const resolveParent = p => { while (alias.has(p)) p = alias.get(p); return p; };
@@ -528,10 +457,8 @@ function pageInstall(U) {
       kept.push(node);
       keptElements.push(elements[i]);
     }
-    // Text directly inside a toast or a kept generic clickable is already its value or name.
     const keptTexts = texts.filter(text => !carriesText.has(text.p));
     for (const text of keptTexts) text.p = resolveParent(text.p);
-    // Occlusion: does a hit test at the center or a quarter point reach it?
     for (let i = 0; i < kept.length; i++) {
       const node = kept[i];
       if (!OCCLUDE_KINDS.has(node.k) || !node.vp) continue;
@@ -550,7 +477,6 @@ function pageInstall(U) {
       if (el && el.isConnected) continue;
       gone.push(id);
       byId.delete(id);
-      // A reinserted element gets a new id (and so a new ref).
       if (el) records.delete(el);
     }
     return {
@@ -580,13 +506,10 @@ function pageInstall(U) {
     return { inView: rect.width >= 1 && rect.height >= 1 && rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight,
       proxied: target !== el };
   };
-  // Current role and name of a live element, computed exactly as the walk does.
   state.describe = id => {
     const el = state.resolve(id);
     return el ? describeEl(el, getComputedStyle(el)) : null;
   };
-  // Combined read-only target validation: role/name, live viewport visibility,
-  // and control metadata in one isolated-world evaluation (saves serial RPCs).
   state.inspectTarget = id => {
     const el = state.resolve(id);
     if (!el) return { described: null, view: null, info: null };
@@ -606,17 +529,11 @@ function pageInstall(U) {
       },
     };
   };
-  // Exposes one validated element to the ref-point expression (target-point.mjs).
   state.target = id => {
     const el = state.actionTarget(id);
     window.__independentTargetSnapshot = el ? { id: 'independent-target', refs: new Map([['t', { element: el, frames: [] }]]) } : undefined;
     return !!el;
   };
-  // One-shot capture guard around a dispatch: did the trusted pointerdown,
-  // keydown or beforeinput land on the validated element? A keydown or
-  // beforeinput elsewhere is cancelled in the same turn, so no key or text
-  // acts on another element. id 0 arms a frame that holds no target: any
-  // such event there is stray.
   let guard = null;
   state.disarmGuard = () => {
     const current = guard;
@@ -647,7 +564,6 @@ function pageInstall(U) {
     const role = roleOf(el, tag);
     return { role: ARIA.has(role) ? role : 'generic', name: compact(nameOf(el, tag, 'interactive'), 60) };
   };
-  // What covers a target, named by the walker (never textContent).
   state.coveringAt = id => {
     const el = state.actionTarget(id);
     if (!el) return null;
@@ -655,14 +571,12 @@ function pageInstall(U) {
     const hit = deepHit(rect.left + rect.width / 2, rect.top + rect.height / 2);
     return hit && hit !== el && !composedContains(el, hit) ? label(hit) : null;
   };
-  // The element at a viewport point with its effective opacity and
-  // visibility; an iframe also reports its content box for the next hop.
   state.hitAt = (x, y) => {
     const hit = deepHit(x, y);
     if (!hit) return null;
     let opacity = 1;
     for (let node = hit; node; node = node.parentElement || node.getRootNode()?.host) {
-      try { opacity *= Number(getComputedStyle(node).opacity); } catch { /* detached */ }
+      try { opacity *= Number(getComputedStyle(node).opacity); } catch {}
     }
     const tag = hit.localName;
     const out = { ...label(hit), opacity, visible: hit.checkVisibility({ opacityProperty: true, visibilityProperty: true }) };
@@ -677,8 +591,6 @@ function pageInstall(U) {
     }
     return out;
   };
-  // Resolves once no significant mutation happened for `ms` (counted from the
-  // call, so a reaction has time to start), or at `cap`.
   state.quiet = (ms, cap) => new Promise(resolve => {
     const start = performance.now();
     const tick = () => {
@@ -690,10 +602,6 @@ function pageInstall(U) {
     };
     tick();
   });
-  // Rendered text of `root` with the own text of every sensitive element in
-  // its subtree (a contenteditable secret is part of innerText) replaced, so
-  // neither a read nor a text match reveals or probes it. masked: whether
-  // the subtree holds a sensitive element.
   state.maskedText = root => {
     let text = String(root?.innerText || '');
     let masked = false, count = 0;
@@ -718,7 +626,6 @@ function pageInstall(U) {
   return true;
 }
 
-/** Install script for one isolated world; compose with `ELEMENT_SEMANTICS` (semantics.mjs). */
 export function walkerInstallSource(semantics) {
   for (const name of SEMANTICS) {
     if (typeof semantics?.[name] !== 'string' || !semantics[name]) throw new TypeError(`Missing ${name} source`);
@@ -733,9 +640,6 @@ return (${pageInstall.toString()})({ compact, inferRole, accessibleName, stateLi
 })()`;
 }
 
-// With a documentId, an expression answers `{ stale: 'document' }` (or null
-// for resolve) when the frame now holds another document: local ids restart
-// in every document, so an id is meaningful only with its document.
 const call = (body, documentId, staleValue = "{ stale: 'document' }") => `(() => { const s = globalThis.__independentState;
   if (!s) return ${staleValue === 'null' ? 'null' : '{ missing: true }'};
   ${documentId === undefined ? '' : `if (s.documentId !== ${JSON.stringify(String(documentId))}) return ${staleValue};`}
@@ -755,6 +659,5 @@ export const inViewExpression = (id, documentId) => call(`return { view: s.inVie
 export const actionTargetExpression = (id, documentId) => call(`return s.actionTarget(${Number(id)});`, documentId, 'null');
 export const coveringExpression = (id, documentId) => call(`return { covering: s.coveringAt(${Number(id)}) };`, documentId);
 export const hitExpression = (x, y) => call(`return { hit: s.hitAt(${Number(x)}, ${Number(y)}) };`);
-/** Runs `browserRefPointExpression('t')` (target-point.mjs) against one validated element. */
 export const targetPointExpression = (id, refPointExpression, documentId) => call(
   `if (!s.target(${Number(id)})) return { error: 'stale' }; return ${refPointExpression};`, documentId, "{ error: 'stale' }");

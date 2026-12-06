@@ -52,8 +52,6 @@ async function run() {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     port = server.address().port;
     await app.whenReady();
-    // Keep the private Electron app alive between closing one isolated case and
-    // opening the next. This is not a page/agent target and is never shown.
     anchor = new BrowserWindow({ show: false, webPreferences: {
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
     } });
@@ -71,7 +69,6 @@ async function run() {
         let observed = await call({ action: 'open', url });
         try {
           assert.equal(observed.disposition, 'executed', rendered(observed));
-          // open settles on the root document; a cross-origin iframe may still be loading.
           for (let tries = 0; tries < 40 && !/button "Nested"/.test(rendered(observed)); tries++) {
             await new Promise(resolve => setTimeout(resolve, 50));
             observed = await call({ action: 'observe', tabId: observed.tabId });
@@ -87,7 +84,6 @@ async function run() {
             assert.ok(outer.sessionId, 'Outer frame must be an actual OOPIF target');
             assert.equal(inner.sessionId, outer.sessionId);
           }
-          // Nested frames are inlined below their iframes; the ref acts in the inner document.
           const ref = refOf(observed, 'button', 'Nested');
           let point;
           const send = driver.send;
@@ -95,8 +91,6 @@ async function run() {
             if (method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed') point = { x: params.x, y: params.y };
             return send.call(this, method, params, ...rest);
           };
-          // Clicked right after open: the first input to a new document waits
-          // for its first presented frame instead of being silently dropped.
           const result = await call({ action: 'click', tabId: observed.tabId, ref });
           const frame = guest.mainFrame.framesInSubtree.find(f => f.url && new URL(f.url).pathname === '/inner');
           const effect = await frame.executeJavaScript('document.querySelector("output").textContent');
@@ -112,7 +106,6 @@ async function run() {
               cover.style='position:absolute;inset:0;z-index:99999;background:rgba(255,0,0,.1)';
               document.body.append(cover);
             })()`);
-            // The same ref stays valid; the covered ancestor frame fails before input.
             await assert.rejects(call({ action: 'click', tabId: observed.tabId, ref }), error => error.code === 'FRAME_OCCLUDED'
               && error.requestedInputDispatched === false);
             assert.equal(await frame.executeJavaScript('document.querySelector("output").textContent'), '1');
@@ -131,8 +124,6 @@ async function run() {
       });
     }
     for (const kind of scope === 'geometry' ? [] : ['text', 'attribute', 'structure', 'attached-root', 'nested-root']) {
-      // A renamed control is a new element for its old ref; unrelated changes
-      // (structure, new shadow roots) leave the ref acting on its own node.
       await check(`shadow ${kind}: old ref acts only on its own unchanged node`, async () => {
         const url = `http://127.0.0.1:${port}/shadow?case=${kind}`;
         const observed = await call({ action: 'open', url });

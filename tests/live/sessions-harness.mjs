@@ -17,7 +17,6 @@ const until = (predicate, label) => bounded((async () => {
   for (;;) { const value = await predicate(); if (value) return value; await pause(25); }
 })(), 8000, label);
 
-// The same origin, database, cache name, URLs and worker scope in every session.
 async function storage(marker) {
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open('session-fixture', 1);
@@ -124,7 +123,6 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
     assertLive() { controller.signal.throwIfAborted(); } };
   const call = args => host.execute(args, caller);
   const evaluate = async (tabId, expression) => {
-    // Local fixture errors are safe diagnostics; production still withholds them.
     const diagnostic = `(async()=>{try{return await (${expression})}catch(error){return {fixtureError:String(error),stack:error.stack}}})()`;
     const result = await call({ action: 'evaluate', tabId, expression: diagnostic, snapshot: 'none', world: 'page' });
     assert.equal(result.disposition, 'executed', JSON.stringify(result));
@@ -164,8 +162,6 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   assert.deepEqual(await evaluate(b2.tabId, 'fetch("/http-cache").then(r=>r.json())'), cachedB);
   console.log('PASS bidirectional cookies/localStorage/IndexedDB/service-worker/CacheStorage/HTTP-cache isolation and same-session sharing');
 
-  // Both sessions are handed over. One return fails, the other still completes;
-  // only a second trusted human request can recover the failed page in place.
   const presented = FrameDriver.prototype.presented;
   let failA = true;
   FrameDriver.prototype.presented = async function() {
@@ -258,8 +254,6 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   }
   console.log('PASS alternating DOM/iframe/evaluate/console/network/inspect results and window labels belong to the right sessions');
 
-  // Read initial response bodies before detaching CDP: a detach legitimately
-  // discards Chromium's stored body handles, which must never be re-fetched.
   await call({ action: 'handoff', tabId: a.tabId });
   a.contents.debugger.detach();
   await until(async () => !(await call({ action: 'list_tabs' })).tabs.find(t => t.tabId === a.tabId).connected, 'debugger detach during handoff');
@@ -281,14 +275,9 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   await pressed;
   bFrame.show(); bFrame.focus(); b.contents.focus();
   await until(() => bFrame.isFocused(), 'B fixture foreground');
-  // This release goes to B. A cannot observe it, just as with a different app
-  // or a native menu. Synthetic Chromium input does not hold a physical key.
   b.contents.sendInputEvent({ type: 'keyUp', keyCode: 'Control' });
   assert.deepEqual(await host.permissions.surface.inputIdle(aFrame), { known: false, idle: false },
     'A background owner cannot supply reliable idle proof');
-  // Electron's isFocused is thread-local activation, not Win32 foreground.
-  // Real OS foreground acquisition requires an attended desktop; never turn
-  // a denied focus request into idle proof just to run the UI regression.
   if (process.env.WB_NATIVE_FOREGROUND_CHECK === '1') {
     await until(async () => {
       const state = await host.permissions.surface.inputIdle(bFrame);
@@ -302,9 +291,6 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   const aToolbar = presentationOf(a.contents).toolbar;
   aToolbar.focus();
   await until(() => aFrame.isFocused(), 'A trusted return foreground');
-  // Control only the OS sample boundary for the deterministic live UI case.
-  // The native suite separately executes the production guard and bit scan;
-  // no foreground denial is replaced in production or counted as a live pass.
   const inputIdle = host.permissions.surface.inputIdle;
   let proof = { known: false, idle: false };
   host.permissions.surface.inputIdle = async () => proof;
@@ -350,8 +336,6 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   assert.equal(await evaluate(a.tabId, 'fetch("/sw-marker").then(r=>r.text())'), 'A');
   await until(async () => (await call({ action: 'console', tabId: a.tabId, filter: 'SW_MARKER A' })).rows?.length, 'A worker recording stays independent of B handoff');
   assert.ok((await call({ action: 'console', tabId: a.tabId, filter: 'SW_MARKER' })).rows.every(row => row.msg === 'SW_MARKER A'));
-  // Synthetic human input on the same live page; real credentials are never used.
-  // An agent handoff only flashes; the person must activate the intended window.
   frameOf(b.contents).focus();
   b.contents.focus();
   const point = await b.contents.executeJavaScript('(()=>{const r=document.querySelector("#alias").getBoundingClientRect();return {x:Math.round(r.x+10),y:Math.round(r.y+10)}})()');
@@ -379,9 +363,6 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   assert.deepEqual(await stored(a.tabId), expected('A'));
   console.log('PASS manual sign-in/return/privacy and B logout preserve A; popups inherit B');
 
-  // Regression: two popups in the same session, one with a nested cross-origin
-  // OOPIF that navigates cross-origin, fills an input, and immediately enters
-  // handoff alongside the other popup; both enter native-handoff and return cleanly.
   const otherOrigin = `http://localhost:${server.address().port}`;
   const beforePopups = new Set((await call({ action: 'list_tabs' })).tabs.map(t => t.tabId));
   await evaluate(a.tabId, '(window.open("/oauth-form", "oauth-1"), window.open("/nested-host", "oauth-2"), "opened")');
@@ -392,8 +373,6 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   const pop1Contents = pageContents(origin + '/oauth-form');
   const pop2Contents = pageContents(origin + '/nested-host');
   await until(async () => (await call({ action: 'observe', tabId: pop2.tabId, mode: 'full' })).text.includes('Leaf frame'), 'nested OOPIF loaded');
-  // Cross-origin navigation tears down the parent OOPIF and drops grandchild
-  // detach events in Chromium; fill + immediate handoff must still succeed.
   await call({ action: 'navigate', tabId: pop2.tabId, url: otherOrigin + '/oauth-form' });
   const pop2Obs = await call({ action: 'observe', tabId: pop2.tabId });
   await call({ action: 'handoff', tabId: pop1.tabId });
@@ -403,7 +382,6 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   let popStates = (await call({ action: 'list_tabs' })).tabs;
   assert.equal(popStates.find(t => t.tabId === pop1.tabId).mode, 'native-handoff');
   assert.equal(popStates.find(t => t.tabId === pop2.tabId).mode, 'native-handoff');
-  // Detached handoff + navigation + typing must conservatively privatize on return.
   pop2Contents.debugger.detach();
   await until(async () => !(await call({ action: 'list_tabs' })).tabs.find(t => t.tabId === pop2.tabId).connected, 'pop2 detached during handoff');
   await pop2Contents.loadURL(origin + '/oauth-form?detached=1');

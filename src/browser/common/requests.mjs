@@ -1,7 +1,5 @@
 import { BrowserHostError, fail, freshId, validateNativeResponse } from '../../shared/contract.mjs';
 
-// Reference/lifecycle registry only. Each adapter supplies its own native-state,
-// policy and typed-response validation; option refs are not approval tokens.
 export class BrowserRequests {
   #records = new Map();
   #closed = false;

@@ -1,7 +1,3 @@
-// Pure bounded linear redaction for URLs, headers, free text, and bodies.
-// Zero protocol/DOM/Electron dependencies so pure perception (`render.mjs`),
-// DevTools recorders, and Camoufox/Electron drivers can share one source.
-
 const REDACT_LIMITS = Object.freeze({
   storedURL: 2000,
   header: 256,
@@ -9,9 +5,6 @@ const REDACT_LIMITS = Object.freeze({
   jsonParse: 1024 * 1024,
 });
 
-// Every pattern below runs on page-controlled text that is first cut to a
-// bounded length, and every pattern is linear: no nested or overlapping
-// quantifiers, and scans that can fail start only at token boundaries.
 const SENSITIVE_HEADER = /^(?:cookie|set-cookie|authorization|proxy-authorization|dpop)$|token|secret|api[-_]?key|key$|session|passw|credential|csrf|xsrf|auth|signature|ticket|jwt|assertion|saml/i;
 const SENSITIVE_FIELD = /pass|pwd|^pw$|secret|token|auth|session|otp|cvv|cvc|card.?(?:num|no)|credential|api.?key|access.?key|private.?key|signature|ssn|jwt|assertion|saml|ticket|(?:^|[-_.])(?:key|code|state|sig|nonce)$|^(?:key|code|state|sig|nonce)[-_.]/i;
 const URL_HEADER = /^(?:location|content-location|referer)$/i;
@@ -29,7 +22,6 @@ export const clip = (value, max) => {
   return text.length <= max ? text : `${text.slice(0, max)}…(+${text.length - max})`;
 };
 
-// Redacts at most 2×max characters of page text, then clips to max.
 export function redactClip(value, max, redact = redactText) {
   const text = String(value ?? '');
   const out = redact(text.length > max * 2 ? text.slice(0, max * 2) : text);
@@ -38,7 +30,6 @@ export function redactClip(value, max, redact = redactText) {
 
 const secretValue = value => JWT_SHAPE.test(value) || /^(?:Bearer|Basic|Digest|Negotiate)\s/i.test(value);
 
-// Query or fragment parameters: sensitive names and token-shaped values.
 function redactParams(params) {
   let changed = false;
   for (const [key, value] of [...params]) {
@@ -59,8 +50,6 @@ function redactFragment(fragment) {
   return redactParams(params) ? `${route}${params}` : fragment;
 }
 
-// Credentials, sensitive query and fragment parameters, token-shaped values.
-// `relative` also accepts header values such as Location: /callback?code=…
 export function redactURL(value, relative = false) {
   const text = String(value ?? '');
   let url, base = false;
@@ -76,8 +65,6 @@ export function redactURL(value, relative = false) {
   return base ? url.href.slice(RELATIVE.length) : url.href;
 }
 
-// Sensitive `name: value` / `name=value` pairs. Non-sensitive values are not
-// skipped, so names nested in them are still found; each scan is linear.
 function redactPairs(text) {
   let out = '', last = 0, match;
   KEY_VALUE.lastIndex = 0;
@@ -97,20 +84,15 @@ function redactPairs(text) {
   return out + text.slice(last);
 }
 
-// Free text (console messages, header values, unparsed bodies): URLs inside
-// the text, Bearer/Basic/JWT-shaped values and sensitive name/value pairs.
 export function redactText(value) {
   return redactPairs(String(value ?? '')
     .replace(TEXT_URL, url => {
-      // Rewrite only URLs that held something to redact; keep the text as written otherwise.
       const out = redactURL(url);
       try { return out === new URL(url).href ? url : out; } catch { return url; }
     })
     .replace(SECRET_VALUE, (_match, scheme) => scheme ? `${scheme} ${REDACTED}` : REDACTED));
 }
 
-// Investigation displays URLs as R23 evidence locations. Other text keeps
-// the same name- and shape-based masking as ordinary DevTools reads.
 export function redactInvestigationText(value) {
   return redactText(String(value ?? '').replace(TEXT_URL, raw => {
     try {
@@ -156,7 +138,6 @@ export function maskCompleteJson(text, maxBytes) {
   }
 }
 
-// Multipart: a sensitive part's value lines up to the next boundary.
 function redactMultipart(text) {
   const lines = text.split('\n');
   let state = null;
@@ -173,14 +154,11 @@ function redactMultipart(text) {
   return lines.join('\n');
 }
 
-// Best effort for request and response bodies: JSON (parsed when at most
-// 1 MiB), form and multipart field names, then the free-text rules on at most
-// 2×max characters. The result is clipped to max.
 export function redactBody(text, max) {
   const value = String(text ?? '');
   const trimmed = value.length <= REDACT_LIMITS.jsonParse ? value.trim() : '';
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    try { return clip(JSON.stringify(redactValue(JSON.parse(trimmed))), max); } catch { /* not JSON or too deep: text rules */ }
+    try { return clip(JSON.stringify(redactValue(JSON.parse(trimmed))), max); } catch {}
   }
   return redactClip(value, max, head => {
     const pairs = head.split('&');
@@ -188,7 +166,7 @@ export function redactBody(text, max) {
       return pairs.map(pair => {
         const key = pair.slice(0, pair.indexOf('='));
         let name = key;
-        try { name = decodeURIComponent(key.replace(/\+/g, ' ')); } catch { /* keep the raw name */ }
+        try { name = decodeURIComponent(key.replace(/\+/g, ' ')); } catch {}
         return SENSITIVE_FIELD.test(name) ? `${key}=${REDACTED}` : `${key}=${redactText(pair.slice(key.length + 1))}`;
       }).join('&');
     }

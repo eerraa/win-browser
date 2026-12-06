@@ -1,7 +1,3 @@
-// Engine-neutral host shaping, ref validation, upload validation, and shared
-// contract constants composed by both Electron `BrowserHost` and `CamoufoxHost`.
-// Pure Node (zero Electron or Camoufox imports) so both engines stay strictly
-// aligned on public envelopes, error codes, and bounds.
 import { createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { pause } from '../../shared/async.mjs';
@@ -11,7 +7,6 @@ import { rankBrowserSemanticMatch } from '../perception/match.mjs';
 import { quote, renderDiff, renderFind, renderHeader, renderSnapshot, renderText } from '../perception/render.mjs';
 import { formatSignals } from './signals.mjs';
 
-// Shared contract bounds (contracts.md Observation and input / Browser sessions).
 export const TILE = 24;
 const WAIT_POLL_MS = 100;
 export const SHORT_SETTLE = new Set(['scroll', 'evaluate']);
@@ -22,8 +17,6 @@ export const MAX_SESSION_TABS = 32;
 export const MAX_TEMPORARY_SESSIONS = 16;
 export const RETURN_TIMEOUT_MS = 25000;
 
-// A frame owner's box in its parent document, sampled now and after each of
-// the next two animation frames: true only if it never moved (D21).
 export const OWNER_STABLE = `function(){return new Promise(resolve=>{
   const box=()=>{const r=this.getBoundingClientRect();return [r.left,r.top,r.width,r.height]};
   const first=box();let frames=0;setTimeout(()=>resolve(false),1000);
@@ -60,10 +53,6 @@ export function releaseClosedPage(p) {
   p.navListeners?.clear();
 }
 
-// Paint holding: resolve as soon as real `first-contentful-paint` fires via
-// `PerformanceObserver` (which page script cannot forge), capped at `maxMs`
-// after `responseStart`. Falls back to returning the numeric wait in minimal
-// VM sandboxes without `PerformanceObserver`/`setTimeout`.
 export function paintHoldingExpression(maxMs) {
   const bound = Number(maxMs);
   return `(()=>{
@@ -99,9 +88,6 @@ export function assertLiveCaller(caller, signal, closed) {
   if (closed) fail('CONNECTION_CLOSED', 'Browser connection is closed or terminating revocation');
 }
 
-// Local regular files only; returns their real paths, which are what the page
-// receives. Network and device paths (\\host\share, \\?\UNC\…, //host) are
-// refused before any filesystem call (prevents NTLM credential leaks).
 export async function validateUploadFiles(files, multiple, { dataRoot, connectionDataDir }) {
   if (!Array.isArray(files) || !files.length || files.length > 32 || (!multiple && files.length !== 1)) {
     fail('INVALID_UPLOAD_FILE', 'File selection must match the input multiplicity');
@@ -131,7 +117,6 @@ function formatRequestLines(pending) {
 }
 
 export function drainPageSignals(p, caller, { signals, nativeRequests, header = false }) {
-  // Script steps keep the queue for the run's final views.
   if (caller?.keepSignals) return [];
   const queued = signals.drain(p.owner, p.id)
     .filter(signal => !(header && signal.tabId === p.id && signal.kind === 'navigated'));
@@ -188,7 +173,6 @@ export function buildUnobserved(p, args, cause, state = {}, caller = null, { sig
   };
 }
 
-// No fallback to another node: same-role+name refs are a hint only.
 export function failStaleRef(p, entry, reason, { refs }) {
   const generation = p.presentation.generation;
   const now = (p.model?.items ?? []).filter(item => item.id !== undefined && item.role === entry.role && item.name === entry.name
@@ -277,7 +261,6 @@ export async function presentModel(
   let nextView = null;
   const merges = [];
   const view = next => { nextView = next; };
-  // find and scope add what they showed to the current view.
   const merge = partial => { if (base) merges.push(partial); };
   const commit = () => {
     if (nextView) p.base = { view: nextView, snapshotId, rootDocument: root.documentId, generation, url: model.url, scroll: model.scroll.y };

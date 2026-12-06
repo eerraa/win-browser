@@ -4,9 +4,6 @@ import { spawn } from 'node:child_process';
 import { bounded } from '../../shared/async.mjs';
 import { controlStrings } from '../../shared/ui-strings.mjs';
 
-// Trusted native surface: deliberately has no page ID, debugger, preload or IPC.
-// Web input and a native-dialog click are NOT approval evidence. Windows-owned
-// UserConsentVerifier must verify the immutable displayed descriptor as well.
 export class ConsentSurface {
   constructor(helperPath) {
     this.helperPath = helperPath;
@@ -61,8 +58,6 @@ export class ConsentSurface {
       const hwnd = `0x${(handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE())).toString(16)}`;
       const result = await this.verify(prompt, hwnd, message);
       if (prompt.cancelled) return;
-      // Late result, navigation, Stop, revoke, removed device or lost requester
-      // must fail closed, even if Windows verified the previous descriptor.
       decide(descriptor.id, result.verified === true && result.mode === 'verify'
         && result.result === 0 && result.hresult === '0x00000000' && revalidate() ? 'approve' : 'deny');
     } catch {
@@ -85,7 +80,6 @@ export class ConsentSurface {
         if (bytes > 8192) { child.kill(); reject(new Error('Invalid consent response')); }
         else output += data.toString('utf8');
       });
-      // Consume without logging: helper stderr must never leak user data.
       child.stderr.resume();
       child.on('close', code => {
         if (code !== 0) reject(new Error('Windows verification unavailable or failed'));
@@ -166,7 +160,6 @@ export function installPageMenu(window, { stop, resume, handoff, elevate, confir
     { id: 'revert-standard', label: 'Revert connection to standard mode', enabled: false, click: revertStandard },
     { label: 'Accept pending page dialog', click: acceptDialog },
     { label: 'Dismiss pending page dialog', click: dismissDialog },
-    // Enabled only in native handoff; the host refuses it in every other mode.
     { id: 'open-devtools', label: 'Open DevTools (while you have control)', enabled: false, click: openDevTools },
     { id: 'disconnect-connection', label: 'Revoke permissions and close connection', click: async () => {
       if (confirmRevoke) { await confirmRevoke(); return; }

@@ -1,7 +1,3 @@
-// Out-of-band user preferences stored in the configured data root
-// (`WB_DATA_DIR/user-preferences.json`).
-// Never writable by MCP arguments, page scripts, or the `run` sandbox: written
-// only by direct user file edit or authenticated browser toolbar input.
 import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -10,7 +6,6 @@ export const PREFERENCES_FILE = 'user-preferences.json';
 const ALLOWED_MODES = new Set(['standard', 'elevated']);
 const ALLOWED_KEYS = new Set(['version', 'automationMode']);
 
-// Serialize writes per file path inside this process so rapid clicks never race.
 const writeQueues = new Map();
 
 function normalizeForCompare(targetPath) {
@@ -25,11 +20,6 @@ function isWithinDir(candidatePath, dirPath) {
   return candidate === dir || candidate.startsWith(prefix);
 }
 
-/**
- * Refuse uploading internal win-browser control, credential, preference, or
- * browser-profile files (cookies/SQLite DBs/IPC keys) to websites while still
- * allowing ordinary local files and saved browser downloads.
- */
 export function isProtectedInternalPath(resolvedFile, { dataRoot = null, connectionDataDir = null } = {}) {
   const file = normalizeForCompare(resolvedFile);
   const base = path.basename(file);
@@ -166,14 +156,6 @@ export async function saveUserPreferences(dataRoot, { automationMode }) {
   return next;
 }
 
-/**
- * Shared startup precedence across Camoufox and Electron companions:
- *   1. Explicit WB_AUTOMATION_MODE env var (hard pin; overrides policy & user pref)
- *   2. Malformed browser-policy.json → fail closed to standard (never fall through to saved elevated!)
- *   3. Explicit valid browser-policy.json automationMode (policy pin)
- *   4. Valid <dataRoot>/user-preferences.json automationMode
- *   5. Default: standard
- */
 export function resolveAutomationMode({ envMode = null, policy = null, prefs = null } = {}) {
   if (envMode === 'standard' || envMode === 'elevated') {
     return {

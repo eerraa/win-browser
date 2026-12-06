@@ -1,29 +1,13 @@
-// The main-process side of the script runner bridge. Every op is one browse
-// call through the same host pipeline (ownership, pause and handoff gates,
-// validation, dispatch once, settle) under the run's caller. The op allowlist
-// and argument shapes are checked here; the sandbox is never trusted.
-//
-// Outcomes (decision recorded in docs at integration):
-// - not-executed: nothing was sent; the script gets a catchable error.
-// - executed with a code: the step ran and reported a failure (catchable).
-// - uncertain: the bridge seals (every later op refused) and the run ends.
-// - Stop, handoff, cancellation and the deadline end the run.
 import { pause } from '../../shared/async.mjs';
 import { validateArgs } from '../../shared/contract.mjs';
 
 const TAB = /^t[1-9]\d{0,9}$/;
 const REF = /^e[1-9]\d{0,9}$/;
-// The host's wait bounds (contract.mjs validateArgs): at most 10 s, 500 characters.
 export const RUNNER_WAIT = Object.freeze({ defaultMs: 5000, maxMs: 10000, pollMs: 100, textChars: 500 });
-// Floods: ops per run (refused ones included), ops in flight at once.
 export const RUNNER_FLOOD = Object.freeze({ ops: 2000, inFlight: 4 });
-// Host refusals that mean the tab was never accepted as the run's own.
 const UNACCEPTED = new Set(['CLOSED_TAB', 'FOREIGN_TAB', 'INVALID_ARGUMENT', 'UNAUTHENTICATED_CALLER']);
-// Codes worth waiting out: the element is not there yet or not actionable yet.
 const RETRY = new Set(['TARGET_NOT_FOUND', 'NOT_ACTIONABLE']);
-// Codes that end the run: the person or the caller took control.
 const TERMINAL = { AUTOMATION_PAUSED: 'paused', PRIVATE_HANDOFF: 'handoff' };
-/** Run status for a tab's pause reason (host `paused`): Stop, handoff, or another pause. */
 export const pauseStatus = reason => (reason === 'explicit-stop' ? 'stopped'
   : /handoff|intervention/.test(String(reason ?? '')) ? 'handoff' : 'paused');
 
@@ -56,7 +40,6 @@ const timeoutMs = value => {
   return value;
 };
 
-// op → { action, input, wait (auto-wait on RETRY codes), keys, build(args) → browse args }.
 const at = (args, extra) => ({ tabId: args.tabId, ...extra });
 const withLoc = args => (args.loc === undefined ? {} : locator(args.loc));
 export const RUNNER_OPS = Object.freeze({
@@ -80,11 +63,9 @@ export const RUNNER_OPS = Object.freeze({
     build: a => at(a, { wait: { ...(a.text !== undefined ? { text: a.text } : a.gone !== undefined ? { gone: a.gone } : { url: a.url }),
       ...(a.timeoutMs === undefined ? {} : { timeoutMs: Math.max(1, a.timeoutMs) }) } }) },
   tabs: { action: 'list_tabs', keys: [], build: () => ({}) },
-  // mutates: the accepted op changed the browser, so the run is not replay-safe.
   close: { action: 'close_tab', mutates: true, keys: ['tabId'], build: a => at(a, {}) },
 });
 
-/** Strict op and argument check; returns the browse arguments. Throws INVALID_RUNNER_OP. */
 export function validateOp(op, args) {
   if (typeof op !== 'string' || !Object.hasOwn(RUNNER_OPS, op)) invalid(`Unknown or disallowed runner op ${JSON.stringify(String(op)).slice(0, 80)}`);
   const spec = RUNNER_OPS[op];
@@ -119,13 +100,10 @@ export function validateOp(op, args) {
   if (op === 'evaluate' && typeof args.expression !== 'string') invalid('evaluate: expression is required');
   timeoutMs(args.timeoutMs);
   const browse = { action: spec.action, ...spec.build(args), ...(spec.input && spec.action !== 'handle_dialog' ? { snapshot: 'none' } : {}) };
-  // The host's own argument rules decide last: whatever the host would refuse
-  // is refused here, before anything runs (catchable, never sealing).
   try { validateArgs(browse); } catch (error) { invalid(`${op}: ${error.message}`); }
   return browse;
 }
 
-// Short step label; never echoes typed text or file contents.
 function label(op, args) {
   const loc = args.loc?.ref ?? (args.loc?.target ? [args.loc.target.role, args.loc.target.name !== undefined ? JSON.stringify(args.loc.target.name.slice(0, 40)) : null,
     args.loc.target.selector ? `css=${JSON.stringify(args.loc.target.selector.slice(0, 40))}` : null,
@@ -176,8 +154,6 @@ export class RunnerBridge {
   executedAny = false;
   sealed = null;
 
-  // onEnd(outcome) aborts the run at once, so ops already in flight are
-  // refused before they dispatch (the host checks the run caller's signal).
   constructor({ execute, caller, deadline, tabs = [], now = Date.now, onEnd = () => {} }) {
     this.#execute = execute;
     this.#caller = caller;
@@ -187,7 +163,6 @@ export class RunnerBridge {
     for (const tabId of tabs) if (tabId) this.touched.add(tabId);
     this.ended = new Promise(resolve => { this.#ended = resolve; });
   }
-  /** Seals the bridge and ends the run; the first end wins. */
   end(outcome) {
     if (this.sealed) return this.sealed;
     this.sealed = outcome;
@@ -195,7 +170,6 @@ export class RunnerBridge {
     this.#onEnd(outcome);
     return outcome;
   }
-  /** Settles when no op is in flight (bounded by the caller). */
   settled() { return Promise.allSettled([...this.#inFlight]); }
 
   async handle(op, args) {
@@ -217,8 +191,6 @@ export class RunnerBridge {
   }
   async #perform(op, args, browse, started) {
     const spec = RUNNER_OPS[op];
-    // A tab joins the run (final view, interruption watch) once the host
-    // accepted it as the caller's own.
     const accept = code => { if (browse.tabId && !UNACCEPTED.has(code)) this.touched.add(browse.tabId); };
     const step = { op, what: label(op, args), outcome: 'pending', ms: 0, input: !!spec.input };
     this.steps.push(step);
@@ -236,8 +208,6 @@ export class RunnerBridge {
         const code = String(error?.code ?? 'BROWSER_ERROR');
         accept(code);
         if (this.#caller.signal.aborted) {
-          // The run is ending (deadline, interruption, cancellation). An input
-          // the host may have sent is classified by its own disposition.
           finish(spec.input && error?.requestedInputDispatched !== false ? 'uncertain' : 'aborted', code);
           if (step.outcome === 'uncertain') this.executedAny = true;
           this.end(this.#caller.signal.reason?.runStatus ? { status: this.#caller.signal.reason.runStatus } : { status: 'cancelled' });
@@ -250,14 +220,13 @@ export class RunnerBridge {
           return this.#refuse(code, error.message);
         }
         if (spec.input && error?.requestedInputDispatched !== false) {
-          // The host never throws after a dispatch; anything else is unknown.
           finish('uncertain', code);
           this.executedAny = true;
           this.end({ status: 'uncertain', code, message: error?.message });
           return { ok: false, error: { code, kind: 'uncertain', message: 'Outcome unknown; the run is sealed and ends' } };
         }
         if (spec.wait && RETRY.has(code) && this.#now() + RUNNER_WAIT.pollMs < waitUntil) {
-          try { await pause(RUNNER_WAIT.pollMs, this.#caller.signal); } catch { /* the next pass sees the abort */ }
+          try { await pause(RUNNER_WAIT.pollMs, this.#caller.signal); } catch {}
           continue;
         }
         finish('not-executed', code);
@@ -280,10 +249,8 @@ export class RunnerBridge {
       finish('not-executed', result.code);
       return { ok: false, error: { code: result.code ?? 'NOT_EXECUTED', kind: 'not-executed', message: String(result.text ?? 'Not executed').split('\n')[0].slice(0, 300) } };
     }
-    // An accepted close or dialog answer changed the browser whatever its result says.
     const executed = !!spec.mutates || (disposition === 'executed' && spec.input);
     if (executed) this.executedAny = true;
-    // tabs and close return JSON objects without a page disposition.
     finish(executed ? 'executed' : disposition === 'observed' ? 'observed' : 'done', result?.code);
     if (result?.code) {
       return { ok: false, error: { code: result.code, kind: executed ? 'executed' : 'observed', message: executed

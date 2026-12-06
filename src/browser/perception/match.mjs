@@ -3,17 +3,8 @@
 // Independent fork; Mixdog changes after that commit are not tracked
 // (third_party/mixdog/provenance.json).
 // Changed: only the element matcher is kept (the query parser and line filter
-// are not used here); TypeScript types removed.
+// are not used here); TypeScript types and code comments removed.
 
-/**
- * How a `find` query ranks elements (render.mjs `renderFind`): whitespace
- * splits the query into keywords that match with OR, and an element matching
- * every keyword ranks above a partial match. The matcher also understands
- * `/pattern/` or `/pattern/i`; `find` itself admits words only (contract.mjs).
- */
-
-/** Self-contained element matcher, instantiated below for the host. Keep it
- *  free of module references. */
 const BROWSER_SEMANTIC_MATCH_SOURCE = `function(rawQuery, fields) {
   const compact = (value) => String(value == null ? '' : value).replace(/\\s+/g, ' ').trim();
   const query = compact(rawQuery);
@@ -76,7 +67,6 @@ const BROWSER_SEMANTIC_MATCH_SOURCE = `function(rawQuery, fields) {
   };
 }`;
 
-/** `(query, { name, value, role, href }) => { field, score, matched, terms } | null`. */
 export const rankBrowserSemanticMatch = new Function(
   `return (${BROWSER_SEMANTIC_MATCH_SOURCE})`
 )();

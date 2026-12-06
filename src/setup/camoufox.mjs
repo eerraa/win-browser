@@ -38,12 +38,6 @@ export function validateDownloadUrl(rawUrl, allowedHosts = ALLOWED_DOWNLOAD_HOST
   return parsed;
 }
 
-/**
- * Inspect ZIP archive entry listing + verbose mode lines before extraction.
- * Rejects path traversal, absolute paths, drive prefixes, NTFS alternate data
- * streams, Windows reserved device names, trailing dots/spaces, case-insensitive
- * file collisions, and any non-file/non-directory entry (symlinks, hardlinks, etc.).
- */
 export function verifyZipEntries(entries, verboseLines = []) {
   for (const line of verboseLines) {
     if (!line.trim()) continue;
@@ -239,14 +233,6 @@ export async function downloadAndVerifyZip({
   return { size: written, sha256 };
 }
 
-/**
- * Provision the pinned Camoufox runtime cleanly and atomically:
- * - Reuses an already-verified install at `destDir` without modifying it.
- * - Fails closed if `destDir` already exists in a damaged/mismatched state.
- * - Verifies exact archive size and SHA-256 against pinned provenance BEFORE extraction.
- * - Validates every archive entry against traversal/link/reserved-name attacks BEFORE extraction.
- * - Extracts into a sibling staging dir, writes verified `version.json`, and publishes by atomic rename.
- */
 export async function setupCamoufox({
   root = null,
   zipPath = null,
@@ -311,7 +297,6 @@ export async function setupCamoufox({
   const tempZip = zipPath ? null : path.join(parentDir, `.download-${id}.zip`);
   const staging = path.join(parentDir, `.staging-${id}`);
   try {
-    // Re-check after acquiring the lock in case a prior run finished cleanly.
     if (existsSync(targetDir)) {
       if (await verifyInstalledCamoufox(targetDir, pin)) {
         return {

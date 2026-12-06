@@ -8,8 +8,6 @@ import { fileURLToPath } from 'node:url';
 
 test('real Electron browser sessions: storage, tabs, DevTools, handoff and scoped cleanup', { timeout: 90000 }, async () => {
   const root = fileURLToPath(new URL('../../', import.meta.url));
-  // Chromium's nested on-disk CacheStorage index paths hit Windows MAX_PATH
-  // with a long fixture prefix; keep the real default profile path unchanged.
   const directory = await mkdtemp(path.join(os.tmpdir(), 'wb-ses-'));
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;

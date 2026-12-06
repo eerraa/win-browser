@@ -46,7 +46,6 @@ async function until(predicate, label, timeoutMs = 8000) {
   throw new Error(`Timed out: ${typeof label === 'function' ? label() : label}`);
 }
 
-// Minimal RFC-6455 WebSocket server helper (text echo + server push, zero deps).
 async function startFixtureServer() {
   const state = { clicks: 0, uploaded: '', workerHits: 0, privHits: 0, ua: '', privWaiters: [] };
   const releasePrivate = () => { for (const fn of state.privWaiters.splice(0)) fn(); };
@@ -281,7 +280,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
 
   const caller = makeCaller('live-owner');
 
-  // 1. Open page, verify token-saving perception, iframes, shadow DOM, sensitive masking, navigator.webdriver === false
   const opened = await host.execute({ action: 'open', url: srv.url }, caller.next());
   assert.equal(opened.disposition, 'executed');
   const tabId = opened.tabId;
@@ -291,7 +289,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   assert.match(opened.text, /button "Run Action"/);
   assert.match(opened.text, /button "Shadow Click"/);
 
-  // Wait for iframe + WS + worker + SW to finish bootstrapping
   let obs;
   try {
     await until(async () => {
@@ -304,21 +301,18 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
     throw new Error(`${err.message}\nCONSOLE=${JSON.stringify(dbgCon)}\nNETWORK=${JSON.stringify(dbgNet)}`);
   }
 
-  // Verify diff, find, and persistent refs
   const found = await host.execute({ action: 'observe', tabId, find: 'Shadow Click' }, caller.next());
   const shadowRef = refOf(found.text, 'button', 'Shadow Click');
   const shadowClicked = await host.execute({ action: 'click', tabId, ref: shadowRef }, caller.next());
   assert.equal(shadowClicked.disposition, 'executed');
   assert.match(shadowClicked.text, /shadow-ok/);
 
-  // Click button inside iframe
   const fullObs = await host.execute({ action: 'observe', tabId, mode: 'full' }, caller.next());
   const frameBtnRef = refOf(fullObs.text, 'button', 'Inside Frame');
   const frameClick = await host.execute({ action: 'click', tabId, ref: frameBtnRef }, caller.next());
   assert.equal(frameClick.disposition, 'executed');
   assert.match(frameClick.text, /frame-clicked/);
 
-  // 2. Complete network debugging: redirect chain, redacted headers/POST body, response body, 404, WebSocket frames, SW & worker
   const netList = await until(async () => {
     const res = await host.execute({ action: 'network', tabId, limit: 100 }, caller.next());
     const hasRedir = res.rows.some(r => r.u.includes('/redir-start')) && res.rows.some(r => r.u.includes('/redir-final'));
@@ -343,7 +337,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   const finalBody = await host.execute({ action: 'network', tabId, id: redirFinal.id, body: true }, caller.next());
   assert.ok(finalBody.body.includes('"redirected":true') && !finalBody.body.includes('SECRET_TOKEN_VALUE'), 'response body redacted');
 
-  // WebSocket detail & frames
   const wsRow = netList.rows.find(r => r.ty === 'websocket');
   assert.ok(!wsRow.u.includes('WS_URL_SECRET'));
   const wsDetail = await host.execute({ action: 'network', tabId, id: wsRow.id }, caller.next());
@@ -353,42 +346,34 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   assert.ok(wsFrames.frames.some(f => f.dir === 'out' && !f.data.includes('WS_FRAME_SECRET')));
   assert.ok(wsFrames.frames.some(f => f.dir === 'in' && f.data.includes('echo:')));
 
-  // Dedicated Worker request & console
   const workerNet = netList.rows.find(r => r.u.includes('/worker-api'));
   assert.ok(workerNet, `Expected /worker-api in network rows:\n${JSON.stringify(netList.rows, null, 2)}`);
   const workerDetail = await host.execute({ action: 'network', tabId, id: workerNet.id }, caller.next());
   assert.equal(workerDetail.s, 200);
   if (workerDetail.reqHeaders?.Authorization) assert.equal(workerDetail.reqHeaders.Authorization, '[redacted]');
 
-  // Service Worker synthesized response (if SW activated on loopback HTTP)
   const swRow = netList.rows.find(r => r.u.includes('/sw-synth'));
   if (swRow) {
     const swBody = await host.execute({ action: 'network', tabId, id: swRow.id, body: true }, caller.next());
     assert.ok(swBody.body.includes('"fromSw":true') && !swBody.body.includes('SW_SECRET_KEY'));
   }
 
-  // Console logs (main + worker, redacted)
   const con = await host.execute({ action: 'console', tabId, limit: 50 }, caller.next());
   assert.ok(con.rows.some(r => r.msg.includes('live-console-error') && !r.msg.includes('CONSOLE_SECRET')));
   assert.ok(con.rows.some(r => r.msg.includes('dedicated-worker-hello') && r.in === 'worker'), `Expected worker console:\n${JSON.stringify(con.rows)}`);
 
-  // 3. SENSITIVE_PRESENT blocks page code beside filled password; clear password with fill "" then verify console(expression) + inspect + performance!
   const pwRef = refOf(fullObs.text, 'textbox', 'Password');
-  // Standard mode refuses non-empty fill into password!
   await assert.rejects(
     host.execute({ action: 'fill', tabId, ref: pwRef, text: 'NEW_SECRET' }, caller.next()),
     err => err.code === 'SENSITIVE_INPUT_REFUSED' && err.requestedInputDispatched === false,
   );
-  // Page code refused while INITIAL_SECRET_PW is in password field
   await assert.rejects(
     host.execute({ action: 'console', tabId, expression: 'window.appState.answer' }, caller.next()),
     err => err.code === 'SENSITIVE_PRESENT',
   );
-  // Clear password with text: ""
   const cleared = await host.execute({ action: 'fill', tabId, ref: pwRef, text: '' }, caller.next());
   assert.equal(cleared.disposition, 'executed');
 
-  // Eager side-effect-free console(expression) via Firefox RDP
   const eagerOk = await host.execute({ action: 'console', tabId, expression: 'window.appState.answer' }, caller.next());
   assert.deepEqual([eagerOk.type, eagerOk.value], ['number', 42]);
   const wdFlag = await host.execute({ action: 'console', tabId, expression: 'window.appState.webdriver' }, caller.next());
@@ -397,11 +382,9 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
     host.execute({ action: 'console', tabId, expression: 'window.appState.answer = 999' }, caller.next()),
     err => err.code === 'SIDE_EFFECT',
   );
-  // Prove mutation was genuinely aborted
   const afterSideEffect = await host.execute({ action: 'console', tabId, expression: 'window.appState.answer' }, caller.next());
   assert.equal(afterSideEffect.value, 42);
 
-  // Inspect element: computed style + Firefox RDP matched CSS rules (/app.css) + native DOM event listeners!
   const actionBtnRef = refOf(fullObs.text, 'button', 'Run Action');
   const inspected = await host.execute({ action: 'inspect', tabId, ref: actionBtnRef, values: ['color'] }, caller.next());
   assert.equal(inspected.visible, true);
@@ -411,11 +394,9 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   assert.ok(inspected.listeners && inspected.listeners.click >= 1,
     `Expected native click listener via RDP, got:\n${JSON.stringify(inspected)}`);
 
-  // Performance metrics
   const perf = await host.execute({ action: 'performance', tabId }, caller.next());
   assert.ok(perf.m.nodes > 5 && perf.nav);
 
-  // 4. Fill username + click Run Action + upload local file + refuse UNC upload
   const userRef = refOf(fullObs.text, 'textbox', 'Username');
   await host.execute({ action: 'fill', tabId, ref: userRef, text: 'camou-user' }, caller.next());
   const runClick = await host.execute({ action: 'click', tabId, ref: actionBtnRef }, caller.next());
@@ -431,7 +412,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   assert.equal(uploaded.disposition, 'executed');
   assert.match(uploaded.text, /file:sample\.txt/);
 
-  // 5. Native JS prompt() with promptText AND confirm() via respond
   const promptBtnRef = refOf(fullObs.text, 'button', 'Open Prompt');
   const promptHit = await host.execute({ action: 'click', tabId, ref: promptBtnRef }, caller.next());
   assert.equal(promptHit.code, 'DIALOG_OPEN');
@@ -450,7 +430,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   const afterConfirm = await host.execute({ action: 'observe', tabId, mode: 'text' }, caller.next());
   assert.match(afterConfirm.text, /confirm:false/);
 
-  // 6. Handoff privacy: freeze in-flight request and drop mid-handoff HTTP + WS events, then resume via Control Bar
   await host.execute({
     action: 'evaluate', tabId, world: 'page',
     expression: 'fetch("/private-wait").then(() => { fetch("/private-hit"); window.__ws?.send("PRIVATE_WS_SECRET"); }); "armed"',
@@ -463,7 +442,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   srv.releasePrivate();
   await until(() => srv.state.privHits >= 1, 'private fetch fired during handoff');
   await delay(120);
-  // Simulate human return via Control Bar
   host.triggerControlBarAction('resume', tabId);
   await until(async () => {
     const tabs = await host.execute({ action: 'list_tabs' }, caller.next());
@@ -477,7 +455,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   assert.ok(!netAfterHandoff.rows.some(r => r.u.includes('/private-hit')), 'fetch during handoff must never be recorded');
   assert.ok(netAfterHandoff.withheld >= 1, `expected withheld >= 1 after handoff, got ${JSON.stringify(netAfterHandoff)}`);
 
-  // 7. Isolated sessions via Firefox BrowserContexts (cookie + localStorage separation)
   const sesB = await host.execute({ action: 'create_session', name: 'Secondary' }, caller.next());
   assert.equal(sesB.temporary, true);
   const tabB = (await host.execute({ action: 'open', url: srv.url + 'form', sessionId: sesB.sessionId }, caller.next())).tabId;
@@ -490,7 +467,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   const closedSes = await host.execute({ action: 'close_session', sessionId: sesB.sessionId }, caller.next());
   assert.equal(closedSes.cleanupComplete, true);
 
-  // 8. Checkbox label with nested link avoids clicking link, page-level scroll works without ref/target/point, and hardened Camoufox `run` script runner
   const formOpened = await host.execute({ action: 'open', url: srv.url + 'form' }, caller.next());
   const formTab = formOpened.tabId;
   const agreeMatch = formOpened.text.match(/(e\d+) checkbox "I agree to the HubSpot Terms and Privacy Policy"/);
@@ -523,7 +499,6 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
   assert.match(ran.text, /"net":"blocked"/);
   assert.equal(srv.state.clicks, clicksBefore + 1, 'run script must execute Save click once and block direct fetch');
 
-  // 9. Hardened Camoufox `run` deadline kills a CPU-bound loop cleanly
   const deadlineRun = await host.execute({
     action: 'run', tabId: formTab, timeoutMs: 1200,
     script: 'for (;;) {}',
@@ -561,20 +536,17 @@ test('live Camoufox 158: elevated mode permits sensitive input with masking, one
   const tabId = opened.tabId;
   const pwRef = refOf(opened.text, 'textbox', 'Password');
 
-  // Elevated mode allows filling sensitive password field while keeping value masked
   const filled = await host.execute({ action: 'fill', tabId, ref: pwRef, text: 'ELEVATED_SECRET_99' }, caller.next());
   assert.equal(filled.disposition, 'executed');
   assert.ok(!filled.text.includes('ELEVATED_SECRET_99'), 'sensitive value must remain masked in elevated mode');
   const readBack = await host.execute({ action: 'read', tabId, ref: pwRef }, caller.next());
   assert.ok(!readBack.text.includes('ELEVATED_SECRET_99') && readBack.text.includes('sensitive (value withheld)'));
 
-  // SENSITIVE_PRESENT still blocks evaluate/console(expression) even in elevated mode
   await assert.rejects(
     host.execute({ action: 'evaluate', tabId, expression: '1+1' }, caller.next()),
     err => err.code === 'SENSITIVE_PRESENT',
   );
 
-  // One-way Control Bar revert drops connection back to standard mode immediately
   host.triggerControlBarAction('revert-standard');
   assert.equal((await host.execute({ action: 'status' }, caller.next())).automationMode, 'standard');
   await assert.rejects(
@@ -582,7 +554,6 @@ test('live Camoufox 158: elevated mode permits sensitive input with masking, one
     err => err.code === 'SENSITIVE_INPUT_REFUSED' && err.requestedInputDispatched === false,
   );
 
-  // Download tracking
   const dlLink = refOf(opened.text, 'link', 'Download File');
   await host.execute({ action: 'click', tabId, ref: dlLink }, caller.next());
   const dls = await until(async () => {
@@ -621,7 +592,6 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
     ensureConnected: (...a) => rdp.ensureConnected(...a),
     chromeEval: (...a) => { chromeEvalCount++; return origChromeEval(...a); },
   };
-  // Verify wrong launch nonce refuses toolbar mount before testing real matching launchNonce
   const wrongBar = new ChromeToolbarClient({ getRdp: () => countingRdp, getExpectedNonce: () => 'forged-wrong-nonce', headless: false, locale: 'ko-KR' });
   wrongBar.sync({ elevated: false, activeId: 't1', visible: true, tabs: [{ id: 't1', label: 't1', status: 'x', primaryText: 'x', primaryAction: 'take-control', stopEnabled: true, needsReturn: false }] });
   await until(() => chromeEvalCount >= 1, 'wrong-nonce toolbar probe', 3000);
@@ -683,12 +653,10 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   assert.equal(mounted.revokeText, '연결 종료');
   assert.equal(chromeEvalCount, 1, 'initial mount uses exactly one chromeEval');
 
-  // Untrusted synthetic .click() on the Elevate and Disconnect buttons must be ignored (requireTrusted: true)
   await origChromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); const b = w.document.getElementById("wb-agent-nav-bar"); b._wbElevate.click(); b._wbRevoke.click(); return true; })()');
   await delay(150);
   assert.equal(received.length, 0, 'untrusted synthetic .click() on Elevate or Disconnect must never trigger actions');
 
-  // Push handoff state update over SSE stream (must update #nav-bar WITHOUT another chromeEval!)
   toolbar.sync({
     elevated: false,
     activeId: 't1',
@@ -721,7 +689,6 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   assert.equal(updated.statusText, '직접 조작 중');
   assert.equal(chromeEvalCount, 1, 'SSE state sync must require zero additional chromeEval calls');
 
-  // Click the actual button inside Firefox #nav-bar and verify authenticated loopback callback arrives
   await origChromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); w.document.getElementById("wb-agent-nav-bar")._wbPrimary.click(); return true; })()');
   await until(() => received.length === 1, 'authenticated loopback action from #nav-bar button click', 5000);
   assert.deepEqual(received, [{ action: 'resume', tabId: 't1' }]);

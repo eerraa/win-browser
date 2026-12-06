@@ -22,7 +22,6 @@ async function launch(data, argument, marker) {
     timer = setTimeout(() => {
       stderr += 'Electron did not close after 140 seconds\n';
       child.kill();
-      // A stuck native backend can leave inherited pipes open after kill.
       child.stdout.destroy();
       child.stderr.destroy();
       child.unref();

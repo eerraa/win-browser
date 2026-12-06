@@ -1,7 +1,3 @@
-// Live checks of the review fixes in real Electron: handoff privacy of
-// signals and downloads, cross-origin frame races before input, sensitive
-// fields, transparent frames over points, page-input escape detection, and
-// perception bounds (scroll diffs, reinserted nodes, many frames, deep DOM).
 import { app, BrowserWindow, dialog } from 'electron';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -15,7 +11,6 @@ app.setPath('userData', path.join(directory, 'electron'));
 app.on('window-all-closed', () => {});
 const setMenu = BrowserWindow.prototype.setMenu;
 BrowserWindow.prototype.setMenu = function(value) { this.__independentBrowserTestMenu = value; return setMenu.call(this, value); };
-// The person answers page dialogs during a handoff; stand in for the OS box.
 dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
 const hits = new Map();
 const hit = name => hits.get(name) ?? 0;
@@ -80,9 +75,6 @@ const pages = () => {
       <label>City <input id="city" list="cities"></label><datalist id="cities"><option value="Seoul"><option value="Busan"></datalist>`,
     '/many': `<!doctype html><title>Many frames</title><button>Top</button>
       <script>for(let i=0;i<1000;i++){const f=document.createElement('iframe');f.srcdoc='<p>frame '+i+'</p>';f.style.cssText='width:12px;height:12px;border:0';document.body.append(f)}</script>`,
-    // display:contents: Chromium's own layout overflows its stack on a deep
-    // chain of boxes (the page alone crashes the renderer at 5000); a chain
-    // without boxes is still a 12000-deep DOM for the walker.
     '/deep': `<!doctype html><title>Deep</title><button>Shallow</button>
       <script>let el=document.body;for(let i=0;i<12000;i++){const d=document.createElement('div');d.style.display='contents';el.append(d);el=d}
       const b=document.createElement('button');b.textContent='Deep';el.append(b);</script>`,
@@ -162,7 +154,6 @@ async function run() {
 
     await check('a transparent frame toggled over the target never receives a click', async () => {
       const page = await open('/trap');
-      // The flickering trap may cover it at observation time: the full view lists it anyway.
       const real = refOf(await call({ action: 'observe', tabId: page.tabId, mode: 'full' }), 'button', 'Real');
       const outcomes = [];
       for (let attempt = 0; attempt < 6; attempt++) {
@@ -195,7 +186,6 @@ async function run() {
       const frame = text.match(/(e\d+) iframe/)[1];
       assert.equal(frameOf(page.contents).isFocused(), false);
       assert.equal((await call({ action: 'evaluate', tabId: page.tabId, expression: 'document.hasFocus()' })).value, true);
-      // A child document has focus only while focus is inside it: click into it first.
       await call({ action: 'click', tabId: page.tabId, ref: refOf(await call({ action: 'observe', tabId: page.tabId }), 'button', 'Inner') });
       const inFrame = await call({ action: 'evaluate', tabId: page.tabId, frame, expression: '[document.hasFocus(), document.activeElement.tagName]' });
       console.log('OOPIF_FOCUS', JSON.stringify(inFrame.value));
@@ -221,7 +211,6 @@ async function run() {
       assert.ok(!read.includes('pw-secret-1'));
       const refused = await call({ action: 'evaluate', tabId: page.tabId, expression: 'document.title' }).catch(error => error);
       assert.deepEqual([refused.code, refused.requestedInputDispatched], ['SENSITIVE_PRESENT', false]);
-      // The person types into an ordinary field during a handoff.
       await page.contents.executeJavaScript("for (const id of ['pw','auth']) document.getElementById(id).value=''; document.querySelectorAll('input[maxlength]').forEach(i=>i.value=''); 1");
       await call({ action: 'handoff', tabId: page.tabId });
       await until(async () => (await tab(page.tabId)).mode === 'native-handoff', 'native handoff');
@@ -260,7 +249,6 @@ async function run() {
       const fruit = refOf(seen, 'combobox', 'Fruit');
       const city = refOf(seen, '(?:combobox|textbox)', 'City');
       const value = id => page.contents.executeJavaScript(`document.getElementById('${id}').value`, true);
-      // The agent's own key, select and text input change these values inside its dispatches.
       await call({ action: 'press', tabId: page.tabId, ref: fruit, key: 'ArrowDown' });
       assert.equal(await value('fruit'), 'banana', 'ArrowDown on a closed select changes it');
       await call({ action: 'select', tabId: page.tabId, ref: fruit, values: ['cherry'] });
@@ -268,9 +256,6 @@ async function run() {
       assert.deepEqual([await value('fruit'), await value('city')], ['cherry', 'Busan']);
       await pause(1200);
       assert.equal((await tab(page.tabId)).paused, null, 'agent input on picker controls never trips the guard');
-      // A choice in a dropdown or datalist window changes the value with no
-      // pointerdown or keydown in the page. Typeahead (a char without a key
-      // down) and text the agent never sent stand in for the person.
       await page.contents.executeJavaScript("document.getElementById('fruit').focus(); 1", true);
       await page.contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'char', text: 'a' });
       await until(async () => (await tab(page.tabId)).paused === 'unexpected-page-input', 'fail closed on a dropdown choice');
@@ -288,7 +273,6 @@ async function run() {
       const before = hit('/cached');
       const seen = await call({ action: 'observe', tabId: page.tabId });
       const old = refOf(seen, 'button', 'Cached');
-      // Removing one of three lines is a large change: the result may be a full view.
       const removed = rendered(await call({ action: 'click', tabId: page.tabId, ref: refOf(seen, 'button', 'Remove') }));
       assert.ok(new RegExp(`\\n- ${old}\\b`).test(removed) || !removed.includes('"Cached"'), removed);
       const restored = await call({ action: 'click', tabId: page.tabId, ref: refOf(seen, 'button', 'Restore') });
@@ -335,7 +319,6 @@ async function run() {
     await check('page code is refused beside a same-origin login iframe and while a named popup is in handoff', async () => {
       const outer = await open('/outer');
       await until(async () => /iframe/.test(rendered(await call({ action: 'observe', tabId: outer.tabId }))), 'frame observed');
-      // The isolated world of the parent reaches the child document directly.
       for (const args of [{ action: 'evaluate', tabId: outer.tabId, expression: "document.querySelector('iframe').contentDocument.querySelector('input').value" },
         { action: 'console', tabId: outer.tabId, expression: 'document.title' }]) {
         const refused = await call(args).catch(error => error);
@@ -373,7 +356,6 @@ async function run() {
 
     await check('a container read and text waits never reveal or probe a sensitive contenteditable', async () => {
       const page = await open('/editable');
-      // A live region's own value is masked the same way.
       const seen = rendered(await call({ action: 'observe', tabId: page.tabId, mode: 'full' }));
       assert.ok(!seen.includes('4111') && /status "Card details"/.test(seen), seen);
       const text = rendered(await call({ action: 'read', tabId: page.tabId, target: { role: 'status' } }));
@@ -433,7 +415,6 @@ async function run() {
         await until(() => toolbar.executeJavaScript('document.getElementById("elevated") && !document.getElementById("elevated").hidden'), 'elevated toolbar button visible');
         assert.match(frame.getTitle(), /\[(?:Elevated|권한 상승)\]$/);
 
-        // Stray shield click + wheel do not interrupt elevated automation or leak to the page.
         shield.sendInputEvent({ type: 'mouseDown', x: 50, y: 50, button: 'left', clickCount: 1 });
         shield.sendInputEvent({ type: 'mouseUp', x: 50, y: 50, button: 'left', clickCount: 1 });
         shield.sendInputEvent({ type: 'mouseWheel', x: 50, y: 50, deltaX: 0, deltaY: -120 });
@@ -443,8 +424,6 @@ async function run() {
         assert.equal(tabState.paused, null);
         assert.equal(tabState.automationMode, 'elevated');
 
-        // Fill sensitive password field in elevated mode; value is written in DOM
-        // but withheld in snapshots, reads and find, and evaluate stays blocked.
         const seen = rendered(await eCall({ action: 'observe', tabId: opened.tabId, mode: 'full' }));
         const pwRef = seen.match(/(e\d+) textbox "Password"[^\n]*sensitive/)[1];
         const filled = await eCall({ action: 'fill', tabId: opened.tabId, ref: pwRef, text: 'ELEVATED_SECRET_99' });
@@ -457,13 +436,11 @@ async function run() {
         const evalBlocked = await eCall({ action: 'evaluate', tabId: opened.tabId, expression: '1' }).catch(e => e);
         assert.equal(evalBlocked.code, 'SENSITIVE_PRESENT');
 
-        // Manual handoff (e.g. CAPTCHA) still transitions cleanly and returns to elevated automation.
         await eCall({ action: 'handoff', tabId: opened.tabId });
         await until(async () => (await eCall({ action: 'list_tabs' })).tabs.find(t => t.tabId === opened.tabId).mode === 'native-handoff', 'elevated manual handoff');
         await menu(frame, 'Resume automation');
         await until(async () => (await eCall({ action: 'list_tabs' })).tabs.find(t => t.tabId === opened.tabId).mode === 'automation', 'elevated manual return');
 
-        // Clicking the toolbar Revert button immediately downgrades to standard mode.
         frame.focus();
         toolbar.focus();
         await clickToolbar(toolbar, '#elevated[data-action="revert-standard"]');

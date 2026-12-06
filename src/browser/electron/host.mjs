@@ -34,12 +34,6 @@ import {
   TILE, validateUploadFiles, waitForCondition,
 } from '../common/host-common.mjs';
 
-/**
- * Electron-main only. Construct AFTER app.ready, one host per MCP companion
- * connection. Browser session ids select owned profiles, never caller authority.
- * onRevokeConnection({connectionId, disposition, confirmed:false}) must request
- * companion termination; ONLY its parent gateway can confirm exit/revocation.
- */
 export class BrowserHost {
   #pages = new Map();
   #profiles = new Map();
@@ -57,7 +51,6 @@ export class BrowserHost {
   #automationPreferenceReason = null;
   #revertedThisConnection = false;
   #disconnectPrompting = new WeakSet();
-  // Connection-wide refs (D14), result signals and short ids.
   #refs = new RefRegistry();
   #signals = new SignalQueue();
   #tabSequence = 0;
@@ -153,7 +146,6 @@ export class BrowserHost {
     } catch {
       return false;
     }
-    // Re-verify after async write so an intervening Revert or Revoke always wins.
     if (!this.#canElevate()) return false;
     this.#automationMode = 'elevated';
     this.#automationModeSource = 'user-preference';
@@ -164,9 +156,6 @@ export class BrowserHost {
     }
     return true;
   }
-  // One-way connection-wide user downgrade back to standard mode. Takes effect
-  // synchronously across all existing tabs, popups, queued work, and active
-  // script runs while preserving Stop and native-handoff states.
   #revertToStandard() {
     if (this.#closed || this.#revoking) return;
     this.#revertedThisConnection = true;
@@ -237,8 +226,6 @@ export class BrowserHost {
     if (input) p.presentation.assertAutomation(p.actorGeneration ?? p.presentation.generation);
     return p;
   }
-  // Page events withdraw permissions, dialogs and DevTools as needed. Refs are
-  // not voided here: each one is validated against its own node at use (C7).
   #invalidate(p, reason) {
     this.#analysis.invalidate(p);
     p.modelFresh = null;
@@ -256,34 +243,24 @@ export class BrowserHost {
     this.#invalidate(p, reason);
     this.permissions.withdraw(p);
     this.dialogs.withdraw(p);
-    // Abort reasons carry result codes: a cancelled action reports why (#run).
     p.returnController?.abort(new BrowserHostError('AUTOMATION_PAUSED', `Automation paused: ${reason}`, { paused: reason }));
     this.#queue.abort(p.id, new BrowserHostError('AUTOMATION_PAUSED', `Automation paused: ${reason}`, { paused: reason }));
     p.presentation.refresh();
     if (p.presentation.mode !== 'automation') this.#beginPrivate(p);
     this.#signal(p, { kind: 'state', state: reason === 'explicit-stop' ? 'stopped' : `paused: ${reason} (only the person can resume)` });
   }
-  // The person's activity is private from the moment control starts to move
-  // to them: queued page-content signals of the tab are dropped, and fields
-  // they type become sensitive at return (#resume, privatize).
   #beginPrivate(p) {
     p.privateSince ??= Date.now();
     this.#signals.purge(p.owner, p.id);
   }
-  // Only state and closed signals leave a tab that is not in automation.
   #signal(p, signal) {
     if (p.closed && signal.kind !== 'closed') return;
     if (!CONTROL_SIGNALS.has(signal.kind) && p.presentation?.mode !== 'automation') return;
     this.#signals.push(p.owner, { tabId: p.id, ...signal });
   }
-  /** A caller session ended: its queued signals are dropped. */
   endSession(sessionId) {
     this.#signals.end(sessionId);
   }
-  // source: 'human' (toolbar Take control / menu Human handoff), 'shield',
-  // 'agent' (browse handoff), or 'inherited' (popup of a private parent).
-  // Agent and inherited handoffs only flash and never take focus (D19); only
-  // an explicit human Take control may escape a wedged CDP session by detaching.
   #handoff(p, reason, { source = 'shield' } = {}) {
     if (this.#closed || this.#revoking || p.closed) return Promise.resolve();
     if (p.presentation.mode === 'native-handoff') return Promise.resolve();
@@ -313,16 +290,10 @@ export class BrowserHost {
           await p.driver.setNativeMode(true);
         } catch (error) {
           if (p.manualSource !== 'human' || signal.aborted) throw error;
-          // Human Take control escape: if main CDP is wedged while idle,
-          // detach so Chromium releases focus emulation and file interception.
-          // The next human return reconnects cleanly and conservatively masks.
           p.driver.detachForRecovery();
           p.detachedWhilePrivate = true;
         }
       }
-      // Targets spawned right after a preceding action (e.g. fill -> handoff)
-      // may attach while setNativeMode awaits; drain them cleanly (bounded)
-      // before the final synchronous guard right ahead of reveal.
       for (let pass = 0; pass < 5 && p.driver.hasPendingCleanup(); pass++) {
         signal.throwIfAborted();
         await p.driver.waitForIdle(signal);
@@ -354,7 +325,6 @@ export class BrowserHost {
     p.returnFailure = null;
     p.presentation.clear();
     try {
-      // Withdraw before the queued return waits; late choices never authorize it.
       this.permissions.withdraw(p);
       stage = 'queue';
       const returning = this.#queue.run(p.id, async signal => {
@@ -375,18 +345,12 @@ export class BrowserHost {
         this.#invalidate(p, 'trusted-human-resume');
         p.driver.actorSignal = signal;
         try {
-          // Human DevTools never outlive native handoff (D11).
           await step('devtools', () => this.#closeDevTools(p));
           if (p.devtoolsShown) {
-            // The page view kept its in-window focus while DevTools was active, so no
-            // focus event moved it to chrome; re-activate the window with chrome focused.
             p.devtoolsShown = false;
             if (!p.presentation.frame.isDestroyed()) p.presentation.frame.focus();
             p.presentation.toolbar.focus();
           }
-          // No configuration command can reach a detached debugger, and a human
-          // retry after an automation-mode failure resets a wedged CDP attachment
-          // behind the actual-operation fence before restoring automation mode.
           const forceReconnect = previousFailure?.stage === 'automation-mode';
           if (!p.connected || !p.driver.isAttached() || forceReconnect) {
             if (!p.connected || !p.driver.isAttached()) p.detachedWhilePrivate = true;
@@ -397,17 +361,11 @@ export class BrowserHost {
             });
           }
           await step('automation-mode', () => p.driver.setNativeMode(false));
-          // The trusted return proves a presented frame and a readable root
-          // document; it never captures an image.
           await step('presentation', () => p.driver.presented());
-          // Whatever the person typed during the handoff stays theirs: those
-          // fields are sensitive before the first agent-visible observation.
           if (p.privateSince !== undefined) {
             await step('privacy', () => p.driver.privatize(p.privateSince, !!p.detachedWhilePrivate));
           }
           await step('observation', () => this.#perceive(p, null, signal, true));
-          // Deliver every DevTools event queued during the handoff while
-          // recording is still off, on every page sharing the profile.
           await step('devtools-flush', () => Promise.all(this.#profilePages(p).map(q => q.driver?.devtoolsFlush())));
           stage = 'commit';
           p.presentation.finishReturn(generation);
@@ -419,8 +377,6 @@ export class BrowserHost {
           this.#signal(p, { kind: 'state', state: 'returned' });
         } finally { p.driver.actorSignal = undefined; }
       }, controller.signal);
-      // This bounds the person's wait, never the lane's actual-operation fence.
-      // A late command still settles in the lane; its aborted step cannot commit.
       await bounded(returning, RETURN_TIMEOUT_MS, 'Human return', undefined,
         () => controller.abort(new BrowserHostError('RETURN_TIMEOUT', 'Human return timed out')));
     } catch (error) {
@@ -430,10 +386,6 @@ export class BrowserHost {
       const interrupted = controller.signal.aborted && cause?.code === 'AUTOMATION_PAUSED';
       p.returnFailure = { attempt, stage, code, retry: 'human-only',
         ...(interrupted ? { interruptedBy: p.paused } : {}) };
-      // Only fixed stages/codes reach owned tab metadata and chrome. Never
-      // expose a raw error, URL, field value or held-key name beside a login.
-      // A refused precondition must leave native releases reachable. In other
-      // failures keep the shield, preserving a newer Stop/interruption reason.
       if (!(code === 'CONTROLS_HELD' && p.presentation.mode === 'native-handoff' && !controller.signal.aborted)) {
         p.presentation.failClosed(interrupted ? p.paused : 'return-failed');
       }
@@ -446,9 +398,6 @@ export class BrowserHost {
   #profilePages(p) {
     return [...this.#pages.values()].filter(q => q.profile === p.profile && !q.closed);
   }
-  // Every mode transition passes here: DevTools privacy windows (this page and
-  // the profile's shared workers), the human DevTools menu item, and closing
-  // human DevTools whenever the person no longer controls the page.
   #devtoolsMode(p) {
     for (const q of this.#profilePages(p)) q.devtools?.boundary();
     p.devtools?.boundary();
@@ -459,12 +408,8 @@ export class BrowserHost {
     }
   }
   #openDevTools(p) {
-    // Only for the page view, only while the person controls it; never for
-    // the toolbar or shield documents.
     if (p.closed || this.#closed || this.#revoking || p.contents.isDestroyed()
       || p.presentation.mode !== 'native-handoff' || p.devtoolsOpening || p.contents.isDevToolsOpened()) return;
-    // Settles synchronously on 'devtools-opened' (after the guard below has
-    // run), or after a bound if the front end never loads.
     let finish;
     p.devtoolsOpening = new Promise(resolve => {
       const timer = setTimeout(() => finish(), DEVTOOLS_LIMITS.commandMs);
@@ -477,14 +422,10 @@ export class BrowserHost {
       };
     });
     p.contents.once('devtools-opened', finish);
-    // Outstanding until the front end actually opens, however long it loads.
     p.devtoolsRequested = true;
     p.contents.openDevTools({ mode: 'detach', activate: true });
   }
   async #closeDevTools(p) {
-    // DevTools still loading its front end is not yet "opened", and a close
-    // request has no effect then. However long it loads, it is closed the
-    // moment it opens outside native handoff (the devtools-opened handler).
     if (p.contents.isDestroyed() || !p.contents.isDevToolsOpened()) return;
     const closed = new Promise(resolve => p.contents.once('devtools-closed', resolve));
     p.contents.closeDevTools();
@@ -641,7 +582,6 @@ export class BrowserHost {
       const directory = path.join(this.dataDir, 'profiles', key);
       if (!temporary) await mkdir(directory, { recursive: true });
       await mkdir(downloadDir, { recursive: true });
-      // No existing profile, account, cookies, host settings or agents are copied.
       const browserSession = temporary
         ? session.fromPartition(`independent-session-${freshId()}`, { cache: true })
         : session.fromPath(directory, { cache: true });
@@ -651,13 +591,10 @@ export class BrowserHost {
         const p = [...this.#pages.values()].find(page => !page.closed && page.contents === wc);
         if (!p || profile.state !== 'open' || this.#closed || this.#revoking) { event.preventDefault(); return; }
         profile.downloads.add(item);
-        // Never trust a server filename as a path.
         const filename = path.basename(item.getFilename()).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 120) || 'download';
         const target = path.join(downloadDir, `${freshId()}-${filename}`);
         item.setSavePath(target);
         const entry = { id: freshId(), filename, path: target, state: 'progressing', receivedBytes: 0, totalBytes: item.getTotalBytes() };
-        // A download the person started outside automation is private for its
-        // whole life: never listed, never signalled, including when it ends.
         const hidden = p.presentation?.mode !== 'automation';
         if (!hidden) {
           p.downloads.push(entry);
@@ -678,7 +615,6 @@ export class BrowserHost {
   }
   #disposeSession(profile) {
     if (profile.closeFlight) return profile.closeFlight;
-    // Fence admission synchronously, including opens still awaiting startup.
     profile.state = 'closing';
     const pages = this.#profilePages({ profile });
     const closedTabIds = pages.map(p => p.id);
@@ -738,21 +674,15 @@ export class BrowserHost {
       session: profile.browserSession, nodeIntegration: false, nodeIntegrationInSubFrames: false,
       nodeIntegrationInWorker: false, contextIsolation: true, sandbox: true, webSecurity: true,
       allowRunningInsecureContent: false, navigateOnDragDrop: false, webviewTag: false,
-      // Navigation must never move OS keyboard focus into a shielded page.
       backgroundThrottling: false, focusOnNavigation: false, preload: undefined,
     };
   }
   #registerPage(owner, profile, view, parent, size) {
-    // model: the latest full page model (host side, D13); base: the agent's
-    // last view of the tab, the diff base; shot: the latest snapshot that
-    // carried a screenshot, for points (D18); cursor: DevTools signal cursor.
     const p = {
       id: `t${++this.#tabSequence}`, owner, profile, view, contents: view.webContents, closed: false, connected: true, visible: false,
       paused: parent?.paused ?? null, model: null, base: null, shot: null, cursor: null,
       dialog: null, downloads: [], permissionDocuments: new Map(), returnAttempt: 0, returnFailure: null, detachedWhilePrivate: false,
     };
-    // Service and shared workers serve every page of the profile: their
-    // events are private while any page of the profile is not in automation.
     profile.devtoolsPrivacy ??= new PrivacyWindows(() => [...this.#pages.values()]
       .every(q => q.closed || q.profile !== profile || (q.presentation?.mode ?? 'automation') === 'automation'));
     p.devtools = new DevToolsRecorder(() => p.presentation?.mode ?? 'automation',
@@ -761,7 +691,6 @@ export class BrowserHost {
     const inheritedActor = parent && this.permissions.actor(parent);
     if (inheritedActor) this.permissions.bindActor(p, inheritedActor.caller, inheritedActor.signal);
     const wc = p.contents;
-    // The window toolbar and its native menu are the only human controls.
     const humanActions = {
       stop: () => this.#pause(p, 'explicit-stop'),
       resume: () => this.#resume(p),
@@ -800,16 +729,12 @@ export class BrowserHost {
     p.revertStandardMenuItem = pageMenu.items.find(item => item.id === 'revert-standard');
     if (p.elevateMenuItem) p.elevateMenuItem.enabled = this.#canElevate();
     if (p.revertStandardMenuItem) p.revertStandardMenuItem.enabled = this.#automationMode === 'elevated';
-    // DevTools outside native handoff would be human input that bypasses the shield.
     wc.on('devtools-opened', () => {
       p.devtoolsShown = true;
       const requested = p.devtoolsRequested;
       p.devtoolsRequested = false;
       if (p.presentation.mode === 'native-handoff') return;
       wc.closeDevTools();
-      // Draining or returning: the handoff is ending and its close path waits.
-      // A front end the person requested during handoff that finished loading
-      // after it ended is closed without failing closed.
       if (p.presentation.mode === 'automation' && !requested) p.presentation.failClosed('devtools-outside-handoff');
     });
     p.frame.on('closed', () => {
@@ -850,16 +775,12 @@ export class BrowserHost {
       this.permissions.note('bluetooth', 'Unverifiable requester frame; Bluetooth is unsupported', p);
       callback('');
     });
-    // Electron's public createWindow contract preserves Chromium's opener,
-    // session and POST navigation. We synchronously own/shield the adopted
-    // view before returning its WebContents; never replace its initial document.
     wc.setWindowOpenHandler(details => {
       try { if (details.url !== 'about:blank') pageURL(details.url); } catch { return { action: 'deny' }; }
       if (p.closed || profile.state !== 'open' || this.#closed || this.#revoking) return { action: 'deny' };
       return { action: 'allow', outlivesOpener: false, createWindow: options => {
         if (p.closed || profile.state !== 'open' || this.#closed || this.#revoking) throw new Error('Popup owner closed before creation');
         const popupView = new WebContentsView({ webContents: options.webContents });
-        // Adopted contents do not inherit this preference; match owned pages.
         popupView.webContents.setBackgroundThrottling(false);
         const popup = this.#registerPage(owner, profile, popupView, p, {
           width: options.width,
@@ -868,7 +789,6 @@ export class BrowserHost {
         });
         popup.ready.catch(() => this.#invalidate(p, 'popup-failed'));
         this.#signal(p, { kind: 'popup', popupTabId: popup.id, title: '', url: details.url });
-        // A popup ends a running settle at once; the result reports it.
         p.settleInterrupt?.('popup');
         return popup.contents;
       } };
@@ -878,13 +798,9 @@ export class BrowserHost {
     p.onNativeDialog = record => {
       this.#analysis.invalidate(p);
       this.#signal(p, { kind: 'dialog', type: record.type, message: record.message });
-      // A dialog ends a running settle at once; the result reports it.
       p.settleInterrupt?.('dialog');
       return this.dialogs.opened(p, record);
     };
-    // Trusted pointer, key or picker value input in the page outside an agent
-    // dispatch came from an escape path around the shield (native pickers,
-    // dropdowns, popups).
     p.onTrustedInput = () => {
       if (p.closed || p.presentation.mode !== 'automation') return;
       p.presentation.failClosed('unexpected-page-input');
@@ -908,55 +824,17 @@ export class BrowserHost {
         if (!inheritedManual && parent.presentation.mode === 'automation') return;
         await parent.manualFlight;
         await this.#handoff(p, parent.paused || 'inherited-native-handoff', { source: 'inherited' });
-      }).catch(() => { /* Initialization closes its owned windows on failure. */ });
+      }).catch(() => {});
     }
     return p;
   }
 
-  /**
-   * args use EXACTLY these fields; unknown keys and aliases are rejected.
-   * No tabId: status | list_tabs | revoke | open{url}.
-   * With tabId:
-   *   navigate{url}; observe{mode?,find?,scope?,depth?,screenshot?,wait?};
-   *   close_tab; hide; show; downloads; handoff; permissions
-   *   click{ref|target|point}; scroll{ref|target|point,deltaX,deltaY}
-   *   fill/type{ref|target,text}; press{ref|target,key}
-   *   select{ref|target,values:string[]}; upload{ref|target,files:absolutePath[]}
-   *   every page-changing action also takes screenshot? and snapshot? (diff|full|none).
-   *   read{ref?|target?}; evaluate{expression,frame?,world?}
-   *   handle_dialog{accept:boolean,promptText?}.
-   *   DevTools reads: console{since?,filter?,limit?} | console{expression,frame?,limit?};
-   *   network{since?,filter?,limit?} | network{id,body?,limit?}; inspect{ref|target,values?}; performance.
-   * ref: e<n> from any earlier result of this connection; it acts only on its
-   * own live node (same document, role, name and presentation generation, C7).
-   * target={role?,name?,exact?,selector?,frame?}, at least role/name/selector;
-   * frame (here and on evaluate/console) is an iframe ref.
-   * point={x,y,snapshotId}: CSS viewport pixels of that snapshot's screenshot.
-   * press keys are exported from contract.mjs; no key-chord aliases.
-   * evaluate runs in its OWN isolated page world (DOM access, no page-main JS
-   * globals, Node, private refs or host binding); world:'page' opts into the
-   * page main world. It is always treated as a mutation, never a retryable read.
-   * caller={sessionId,callId,signal,assertLive()}: trusted IPC authority ONLY.
-   * Page results are objects that src/mcp/tool.mjs renders as text: a status
-   * line (action, disposition, ref, tabId, snapshotId, code, observed/cause,
-   * replaySafe) and `text` (signals, page header, snapshot, find or diff).
-   * Dispositions: observed; executed (observed:false + cause when the result
-   * observation failed after an acknowledged dispatch); not-executed (thrown,
-   * requestedInputDispatched:false); uncertain (replaySafe:false). Never
-   * replay automatically. status, list_tabs, requests, respond, permissions,
-   * downloads and the DevTools reads return JSON objects.
-   * Permissions exposes pending descriptors/reasons, NEVER decide/approve.
-   * Handoff and Stop can ONLY resume from the page window's toolbar or menu.
-   */
   async execute(unchecked, caller, requestSignal) {
     try {
       const result = await this.#execute(validateArgs(unchecked), caller, requestSignal);
       const p = this.#pages.get(result.tabId ?? unchecked.tabId);
       return p ? { ...result, sessionId: p.profile.id, sessionName: p.profile.name } : result;
     } catch (error) {
-      // An input action (or run) that throws never dispatched: after a
-      // dispatch, #run, respond, handle_dialog and run return a result
-      // instead of throwing. Invalid arguments are refused before anything.
       tagNotDispatchedError(error, unchecked);
       throw error;
     }
@@ -1035,7 +913,6 @@ export class BrowserHost {
       else p.presentation.show({ cueTaskbar: true });
       const visible = p.presentation.logicalVisible();
       const title = args.action === 'show' && p.presentation.mode === 'automation' ? p.contents.getTitle() : '';
-      // hide starts a new presentation generation (refs retire); show does not.
       return this.#plain(p, args.action, `window ${visible ? 'visible' : 'hidden'}`
         + (args.action === 'show' && visible ? ' (taskbar highlighted without taking focus)' : '')
         + (title ? `; title ${JSON.stringify(title)}` : '')
@@ -1071,11 +948,9 @@ export class BrowserHost {
       }
     }
     if (args.action === 'downloads') return { items: structuredClone(p.downloads) };
-    // Buffer reads answer beside the action lane, even while an action runs.
     if (args.action === 'network' || args.action === 'performance' || (args.action === 'console' && args.expression === undefined)) {
       return this.#devtoolsRead(p, args, caller, signal);
     }
-    // Dialog handling is cleanup: it must bypass a lane parked on that dialog.
     if (args.action === 'handle_dialog') {
       if (!p.dialog) fail('NO_DIALOG', 'No pending dialog');
       if (p.dialog.attempted) fail('DIALOG_UNCERTAIN', 'Dialog response was already dispatched; never replay an uncertain response');
@@ -1100,18 +975,12 @@ export class BrowserHost {
     }
     if (p.dialog) return this.#dialogFirst(p, caller, args.action);
     if (args.action === 'console') {
-      // Page-world reads run page code (best-effort side-effect check), so an
-      // explicit Stop or any other pause refuses them like input.
       if (p.paused) fail('AUTOMATION_PAUSED', `Automation paused: ${p.paused}; page-world reads wait until the person resumes`, { paused: p.paused });
       return this.#devtoolsRead(p, args, caller, signal);
     }
     return this.#run(p, args, caller, signal);
   }
 
-  // Script runner (D20, runner/): every op is one execute() call under the
-  // run's caller, through the same gates and pipeline as a direct call. Steps
-  // render no snapshot and drain no signals; the result carries the final
-  // diff of every touched tab, which drains them once.
   async #runScript(args, caller, signal) {
     if (args.tabId !== undefined) await this.#owned(args.tabId, caller, signal, true).ready;
     const runCaller = { sessionId: caller.sessionId, callId: caller.callId, signal, assertLive: () => caller.assertLive(),
@@ -1120,7 +989,6 @@ export class BrowserHost {
       script: args.script, tabId: args.tabId, timeoutMs: args.timeoutMs ?? RUN_BOUNDS.defaultMs, caller: runCaller,
       execute: (stepArgs, stepCaller) => this.execute(stepArgs, stepCaller),
       createSandbox: options => this.createRunnerSandbox({ ...options, preloadPath: this.runnerPreloadPath }),
-      // Synchronous: whether the person controls one of the run's tabs.
       tabState: tabId => {
         const p = this.#pages.get(tabId);
         return p && !p.closed && p.owner === caller.sessionId ? { paused: p.paused, mode: p.presentation.mode } : null;
@@ -1128,7 +996,6 @@ export class BrowserHost {
       finalView: async (tabId, viewSignal) => {
         const both = AbortSignal.any([signal, viewSignal]);
         const p = this.#owned(tabId, caller, both);
-        // A lane parked behind a dialog never observes: name the dialog instead.
         if (p.dialog) return this.#dialogFirst(p, caller, 'observe').text;
         const canReuse = p.model && p.modelFresh
           && p.modelFresh.generation === p.presentation.generation
@@ -1154,14 +1021,10 @@ export class BrowserHost {
     });
   }
 
-  // DevTools reads (devtools.mjs): never an observation or screenshot, never a
-  // ref change, never the action lane. Callers passed the observe gates.
   async #devtoolsRead(p, args, caller, signal) {
     if (args.action === 'console' && args.expression === undefined) return { tabId: p.id, ...p.devtools.consoleRows(args) };
     if (args.action === 'network' && args.id === undefined) return { tabId: p.id, ...p.devtools.networkRows(args) };
     if (args.action === 'network' && !args.body) return { tabId: p.id, ...p.devtools.detail(args.id) };
-    // Behind a modal JS dialog the browser cannot answer; refuse first, like
-    // every other page read or action.
     if (p.dialog) return this.#dialogFirst(p, caller, args.action);
     if (!p.connected) fail('DEBUGGER_DISCONNECTED', 'Browser debugger disconnected; observe to reconnect');
     const generation = p.presentation.generation;
@@ -1171,17 +1034,11 @@ export class BrowserHost {
       ? await responseBody(p.driver, p.devtools.bodyTarget(args.id), args.limit ?? DEVTOOLS_LIMITS.chars, signal)
       : args.action === 'console' ? await pageRead(p.driver, { expression: args.expression, frameId, limit: args.limit }, signal)
         : await performanceSnapshot(p.driver, signal);
-    // A person may have taken control while the browser answered.
     this.#owned(p.id, caller, signal);
     p.presentation.assertObservable();
     if (p.presentation.generation !== generation) fail('PRESENTATION_CHANGED', 'Presentation changed during the DevTools read; read again');
     return { tabId: p.id, ...result };
   }
-  // Page code (evaluate in either world, console expressions) reaches every
-  // same-origin document of its page and of the profile's other windows
-  // (contentDocument, opener, open('', name)). It never runs while one of them
-  // holds a filled sensitive or privately typed field (M4), nor while any
-  // window of the profile is under the person's control.
   async #assertNoSensitive(p, frame) {
     if (!frame) fail('STALE_FRAME', 'The frame is not available; observe again');
     const refuse = reason => fail('SENSITIVE_PRESENT', reason, { requestedInputDispatched: false });
@@ -1196,8 +1053,6 @@ export class BrowserHost {
     }
   }
   async #inspect(p, args, caller, signal) {
-    // A ref is validated against its own node; a selector reaches elements
-    // the projection omits. Neither path observes or changes refs.
     let frame, objectId, located;
     if (args.ref) {
       ({ frame, objectId } = await this.#validate(p, { action: 'inspect', ref: args.ref }, caller, signal));
@@ -1215,29 +1070,13 @@ export class BrowserHost {
     } finally { await p.driver.release(frame, objectId); }
   }
 
-  // Pipeline (D16, D17): validate the target and its frame chain (read-only,
-  // except scrolling it into view) → dispatch once → bounded settle → one
-  // result observation with one read-only re-take. Phases: sent (the first
-  // input command was dispatched) and acked (every command of the input was
-  // acknowledged). Failure before sent: not-executed (thrown); between sent
-  // and acked: uncertain; after acked: executed, observed:false when the
-  // observation failed. Input is never resent.
   async #run(p, args, caller, requestSignal) {
     const timeout = new AbortController();
     const signal = AbortSignal.any([requestSignal, timeout.signal]);
-    // delivered: the caller already has a result (a parked dialog, a timeout);
-    // the lane may still finish, but it never moves the agent's diff base or
-    // drains signals into a result nobody receives.
     const state = { sent: false, acked: false, delivered: false, preparation: 'none', ref: args.ref };
     let dialogListener;
     const mutation = args.action === 'open' || inputActions.has(args.action);
     const markSent = () => { state.sent = true; p.modelFresh = null; };
-    // A dialog that opens after dispatch parks the lane; the caller gets the
-    // dialog instead of waiting for it. Before every command of the input was
-    // acknowledged, its outcome is unknown. A JS dialog blocks the renderer,
-    // so its acknowledgement cannot arrive; any other native request (file
-    // chooser, permission) leaves the renderer running, so its input gets a
-    // short grace to be acknowledged (or the whole action to finish) first.
     const decide = () => {
       if (!state.sent || state.delivered) return;
       const result = state.acked ? this.#unobserved(p, args, 'DIALOG_OPEN', state, caller) : this.#pendingUncertain(p, args, state, caller);
@@ -1257,9 +1096,6 @@ export class BrowserHost {
       p.driver.actorSignal = laneSignal;
       p.driver.beforeInputDispatch = () => this.#owned(p.id, caller, laneSignal, true);
       p.driver.beforeCleanupDispatch = () => p.presentation.assertShielded();
-      // A run step's native requests (dialogs, choosers, permissions) belong
-      // to the run's own caller, so they outlive the run and the agent can
-      // answer them after its result (requestOwner, runner).
       this.permissions.bindActor(p, caller.requestOwner?.caller ?? caller, caller.requestOwner?.signal ?? signal);
       let armed;
       try {
@@ -1280,17 +1116,14 @@ export class BrowserHost {
           state.acked = true;
         } else if (args.action === 'evaluate') {
           const frame = args.frame ? this.#frameOf(p, args.frame) : await this.#rootFrame(p);
-          // A missing page world fails here, before dispatch (not-executed).
           const contextId = await p.driver.evaluationContext(frame, args.world);
           await this.#assertNoSensitive(p, frame);
           this.#owned(p.id, caller, laneSignal, true);
           state.frameId = frame.id;
           armed = this.#arm(p);
           try {
-            // Marked sent inside the guard, right before the command goes out.
             state.value = await p.driver.evaluateUser(frame, args.expression, args.world, contextId, markSent);
           } catch (error) {
-            // The page answered: the script ran and threw, or returned no JSON.
             if (!['PAGE_SCRIPT_ERROR', 'NON_JSON_RESULT'].includes(error?.code)) throw error;
             state.code = error.code;
           }
@@ -1361,7 +1194,6 @@ export class BrowserHost {
     return armNavigation(listener => {
       const start = details => { if (details.isMainFrame && !details.isSameDocument) listener({ kind: 'start' }); };
       const ready = () => listener({ kind: 'ready' });
-      // ERR_ABORTED: superseded by another navigation, which reports itself.
       const failed = (_event, code, _description, _url, isMainFrame) => { if (isMainFrame && code !== -3) listener({ kind: 'fail', code }); };
       wc.on('did-start-navigation', start);
       wc.on('dom-ready', ready);
@@ -1380,8 +1212,6 @@ export class BrowserHost {
       settled = await settle({
         armed, signal, interrupt, short: SHORT_SETTLE.has(args.action),
         bounds: SHORT_PROBE_ACTIONS.has(args.action) ? { probeMs: 20 } : undefined,
-        // The host enforces the cap: a page that never answers cannot hold the
-        // settle for the CDP command limit.
         quiet: (ms, cap) => {
           let timer;
           const capped = new Promise(resolve => { timer = setTimeout(() => resolve({ quiet: false }), cap + 100); });
@@ -1415,7 +1245,6 @@ export class BrowserHost {
       snapshot: args.snapshot ?? 'diff', screenshot: args.screenshot === true, lines, value: state.value, state,
     });
   }
-  // Acknowledged input whose result could not be observed: executed, never resent.
   #unobserved(p, args, cause, state = {}, caller = null) {
     return buildUnobserved(p, args, cause, state, caller, { signals: this.#signals, nativeRequests: this.nativeRequests });
   }
@@ -1429,17 +1258,11 @@ export class BrowserHost {
     return drainPageSignals(p, caller, { signals: this.#signals, nativeRequests: this.nativeRequests, header });
   }
 
-  // Read-only work in the lane: observe (with wait), read, inspect, and the
-  // observation after a dialog answer.
   async #read(p, args, caller, signal) {
     if (args.action === 'inspect') return this.#inspect(p, args, caller, signal);
     if (args.action === 'read' && (args.ref || args.target)) {
       const target = await this.#validate(p, args, caller, signal);
       try {
-        // Rendered text only, never textContent (no CSS or script text). The
-        // walker decides sensitivity now (sticky rules, fields typed by the
-        // person during a handoff), not the last model.
-        // A container's text masks every sensitive element in its subtree.
         const value = await p.driver.callOn(target.frame, target.objectId, `function() {
           const s = globalThis.__independentState;
           if (!s || s.sensitive(this)) return {text:'', value:null, sensitive:true};
@@ -1472,8 +1295,6 @@ export class BrowserHost {
     });
   }
 
-  // One page model from parallel per-frame walker snapshots (D15). Never an
-  // image. Retires refs whose node, document or generation is gone.
   async #perceive(p, caller, signal, returning = false) {
     if (caller) this.#owned(p.id, caller, signal);
     else if (p.closed || this.#closed || this.#revoking) fail('CONNECTION_CLOSED', 'Page closed during trusted return');
@@ -1501,8 +1322,6 @@ export class BrowserHost {
       takeScreenshot: (tab, tabModel, snapId) => this.#screenshot(tab, tabModel, snapId),
     });
   }
-  // On request only: the image at CSS scale (image pixels = CSS pixels). It
-  // grounds points only if the page did not move while it was taken.
   async #screenshot(p, model, snapshotId) {
     const root = await this.#rootFrame(p);
     const image = await this.#captureImage(p);
@@ -1518,8 +1337,6 @@ export class BrowserHost {
     return { mimeType: 'image/png', data: scaled.toPNG().toString('base64'), width: w, height: h };
   }
   async #captureImage(p) {
-    // A newly committed document has no copyable surface until it presents a
-    // frame; wait for an actual frame instead of polling the capture API.
     await p.driver.presented();
     let image;
     try { image = await p.contents.capturePage(undefined, { stayHidden: true, stayAwake: true }); } catch { image = null; }
@@ -1568,11 +1385,6 @@ export class BrowserHost {
     }
     return this.#refs.lookup(refFor(matches[0]));
   }
-  // Validation before dispatch (C7): the ref's own live node (same document,
-  // role and name), visibility, enabled state, a stable rect, a hit test at
-  // the dispatch point and hit tests of its ancestor frame owners. Only the
-  // target's frame chain is checked. Read-only except scrolling an out-of-view
-  // target into view (preparation=scrolled).
   async #validate(p, args, caller, signal, onPreparation = () => {}) {
     const input = !['read', 'inspect'].includes(args.action);
     this.#owned(p.id, caller, signal, input);
@@ -1580,8 +1392,6 @@ export class BrowserHost {
     await p.driver.refresh();
     const frame = p.driver.frames.get(entry.frameId);
     if (!frame) this.#staleRef(p, entry, 'is in a frame that is gone');
-    // Paint holding is waited out first, so the hit tests below are the last
-    // reads before dispatch (H1).
     if (input) await p.driver.inputReady(frame, signal);
     if (!input) {
       const described = await p.driver.describe(frame, entry.id, entry.documentId);
@@ -1600,9 +1410,6 @@ export class BrowserHost {
       objectId = await p.driver.resolveObject(frame, entry.id, entry.documentId);
     }
     try {
-      // Decided live, not from the last model: the page may have scrolled.
-      // A child frame's own viewport may itself be scrolled out of the root
-      // view, so an iframe target the model saw offscreen is prepared too.
       if (needsScroll) {
         await p.driver.prepare(frame, objectId, () => onPreparation('scrolled'),
           now.proxied ? { id: entry.id, documentId: entry.documentId } : null);
@@ -1620,7 +1427,6 @@ export class BrowserHost {
       throw error;
     }
   }
-  // A point acts only on the unchanged screenshot tile it was read from (D18).
   async #validatePoint(p, args, caller, signal) {
     this.#owned(p.id, caller, signal, true);
     const shot = p.shot;
@@ -1644,11 +1450,8 @@ export class BrowserHost {
       || !shot.image.crop(tile).toBitmap().equals(image.crop(tile).toBitmap())) {
       fail('STALE_COORDINATES', 'The pixels around the point changed since the screenshot');
     }
-    // An unchanged tile can hide a transparent frame over the point: hit-test
-    // the point from the root through every frame (M2).
     const chain = await p.driver.hitChain({ x, y });
     const last = chain.hops.at(-1);
-    // The hit element, the host of a hit iframe, and the host of the frame it is in.
     const where = hop => `${hop.role}${hop.name ? ` ${quote(hop.name)}` : ''}${hop.src ? ` from ${quote(hostOf(hop.src))}` : ''}`
       + ` in ${quote(hostOf(hop.document.url))}`;
     if (chain.unverified) fail('POINT_UNVERIFIED', `The point cannot be verified through its frames: ${chain.unverified}`);
@@ -1661,11 +1464,6 @@ export class BrowserHost {
 
   async #perform(p, target, args, caller, signal, markSent, state) {
     const { frame, entry, point, objectId } = target;
-    // The ownership check, the pressed mark and markSent run inside the
-    // guarded command itself, right before it is sent (L1): a Stop in
-    // between leaves nothing marked sent and nothing to release. A press or
-    // key also takes the one credit its trusted event may claim (M5), and
-    // every command a value credit for the picker value changes it causes.
     const dispatch = async (method, params, sessionId, onDispatch = () => {}) => {
       const expected = method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed' ? 'pointerdown'
         : method === 'Input.dispatchKeyEvent' && ['rawKeyDown', 'keyDown'].includes(params.type) ? 'keydown' : null;
@@ -1680,10 +1478,6 @@ export class BrowserHost {
         });
       } finally { for (const credit of credits) p.driver.settleCredit(credit); }
     };
-    // One-shot guard in the target's walker world: did the trusted event land
-    // on the validated element (H1)? Read-only until the dispatch. Text and
-    // keys also arm every other frame of the page, where a stray event is
-    // cancelled in the same turn (M2): focus can move between frames.
     const guarded = async (type, send) => {
       if (!entry) return send();
       const others = type === 'pointerdown' ? []
@@ -1708,9 +1502,6 @@ export class BrowserHost {
           { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 }, undefined, () => { pressed = true; }));
         mismatch = missed(outcome);
       } finally {
-        // Releasing an already pressed button is cleanup, not fresh input. A
-        // press that landed elsewhere is released far outside the viewport,
-        // so no click forms on what it hit.
         if (pressed) {
           const at = mismatch ? { x: -100000, y: -100000 } : point;
           await p.driver.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 });
@@ -1720,9 +1511,6 @@ export class BrowserHost {
       return;
     }
     if (args.action === 'scroll') {
-      // Scroll the verified DOM's actual overflow container exactly once. A
-      // synthetic wheel targets whatever is under the point and its ACK races
-      // layout, so it cannot prove which container scrolled.
       const dx = args.deltaX ?? 0, dy = args.deltaY ?? 0;
       const scrollFrame = frame;
       const start = entry
@@ -1742,7 +1530,6 @@ export class BrowserHost {
       if (!scroller.objectId) fail('INVALID_SCROLL_TARGET', 'No connected native scrolling container');
       try {
         this.#owned(p.id, caller, signal, true);
-        // Marked sent inside the guard, right before the command goes out (L1).
         await p.driver.callOn(scrollFrame, scroller.objectId, `function(x,y){
           if(!this.isConnected)throw new Error('Scroller replaced');
           this.scrollBy({left:x,top:y,behavior:'instant'});
@@ -1787,12 +1574,6 @@ export class BrowserHost {
         };
         assertSensitiveInputAllowed();
         await dispatch('DOM.focus', { objectId }, frame.sessionId);
-        // Keys go to the focused element, so BEFORE each step the target must
-        // still be the live, enabled, focused element of the same document,
-        // in the frame that has focus (activeElement stays set in a frame
-        // that lost focus). Never after the last one: Tab moves focus, Enter
-        // may navigate or remove the field, Escape may close a widget; that is
-        // the effect.
         const ensureEditable = async () => {
           await p.driver.refresh();
           if (p.driver.frames.get(frame.id)?.documentId !== frame.documentId) fail('STALE_FRAME', 'Document changed after focus');
@@ -1801,13 +1582,6 @@ export class BrowserHost {
           if (!stillLive) fail('TARGET_CHANGED', 'Target changed or lost focus after focus; no text was replayed');
           this.#owned(p.id, caller, signal, true);
         };
-        // Each step is guarded in the same turn: a keydown or beforeinput that
-        // is not on the validated element is cancelled before it acts, and
-        // nothing after it is sent. Returns whether the step landed.
-        // A key with a character (Enter) goes down as keyDown, so Chromium
-        // also sends that character as a real keyboard does: forms submit and
-        // a textarea breaks the line, and a keydown the page cancels
-        // suppresses it. Every other key is a rawKeyDown.
         const key = async ({ text, ...data }) => {
           await ensureEditable();
           let pressed = false;
@@ -1838,7 +1612,6 @@ export class BrowserHost {
 
   #revoke() {
     if (this.#revokeFlight) return this.#revokeFlight;
-    // Synchronous fail-closed admission stop BEFORE any callback/await.
     this.#revoking = true;
     this.#analysis.close();
     for (const p of this.#pages.values()) this.#pause(p, 'permission-revocation');

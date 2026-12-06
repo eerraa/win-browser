@@ -1,6 +1,3 @@
-// One script run: a fresh sandbox, the bridge under the run's caller, a hard
-// deadline, a watch for Stop and handoff on touched tabs, and a compact
-// report. Electron-free: the sandbox factory is injected (sandbox.mjs).
 import vm from 'node:vm';
 import { RUN_BOUNDS } from '../../shared/contract.mjs';
 import { RUNNER_API_SOURCE } from './api.mjs';
@@ -9,20 +6,15 @@ import { pauseStatus, RunnerBridge } from './bridge.mjs';
 export const RUN_LIMITS = Object.freeze({
   defaultMs: RUN_BOUNDS.defaultMs, minMs: RUN_BOUNDS.minMs, maxMs: RUN_BOUNDS.maxMs, scriptChars: RUN_BOUNDS.scriptChars,
   returnChars: 4000, consoleChars: 2000, consoleLineChars: 300, stepLines: 60, settleMs: 3000, watchMs: 250,
-  // Final views: at most `views` tabs, `viewChars` each and `viewTotalChars`
-  // together, within `finalMs` and the gateway's 120 s call limit (`callMs`).
   views: 4, viewChars: 6000, viewTotalChars: 12000, finalMs: 10000, callMs: 115000, reportChars: 24000,
 });
 const CODES = {
   error: 'SCRIPT_ERROR', syntax: 'SCRIPT_SYNTAX', deadline: 'RUN_DEADLINE', stopped: 'AUTOMATION_PAUSED',
   paused: 'AUTOMATION_PAUSED', handoff: 'PRIVATE_HANDOFF', cancelled: 'CANCELLED', crashed: 'RUNNER_CRASHED', limit: 'RUN_LIMIT',
 };
-// Report text comes from the script's world: line breaks, C0/C1 controls,
-// U+2028/2029 and bidi controls are escaped so it cannot forge report lines.
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 const escape = text => text.replace(UNSAFE, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const field = (value, max) => (typeof value === 'string' && value ? escape(value.slice(0, max)) : undefined);
-// Cuts at a line boundary and says how much is left.
 const clipLines = (text, max, rest) => {
   if (text.length <= max) return text;
   const cut = text.lastIndexOf('\n', max);
@@ -31,12 +23,6 @@ const clipLines = (text, max, rest) => {
 };
 const invalid = message => { throw Object.assign(new Error(message), { code: 'INVALID_RUN', requestedInputDispatched: false }); };
 
-/**
- * The sandbox program: the API, then the script as an async function body.
- * Builtins the wrapper needs are captured before the script runs (it may
- * replace globals and prototypes). WebRTC constructors are removed: ICE
- * would reach the network outside request interception.
- */
 export function runnerSource(script, tabId) {
   return `(async () => {
 'use strict';
@@ -44,7 +30,7 @@ const __wbSlice = Function.prototype.call.bind(String.prototype.slice);
 const __wbStringify = JSON.stringify, __wbString = String;
 const __wbField = (value, max) => { try { return __wbSlice(typeof value === 'string' ? value : __wbString(value), 0, max); } catch { return '[unreadable]'; } };
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate', 'RTCSessionDescription']) {
-  try { delete globalThis[name]; } catch { /* not configurable */ }
+  try { delete globalThis[name]; } catch {}
 }
 const __wbApi = (${RUNNER_API_SOURCE})(window.__wbBridge.call, ${JSON.stringify(tabId ?? null)});
 try {
@@ -57,18 +43,13 @@ ${script}
   return { status: 'ok', value: __wbSlice(json, 0, ${RUN_LIMITS.returnChars}), length: json.length };
 } catch (error) {
   let name, code, kind, message;
-  try { name = error && error.name; code = error && error.code; kind = error && error.kind; message = (error && error.message) || error; } catch { /* hostile getter */ }
+  try { name = error && error.name; code = error && error.code; kind = error && error.kind; message = (error && error.message) || error; } catch {}
   return { status: 'error', name: __wbField(name || 'Error', 100), code: code ? __wbField(code, 64) : undefined,
     kind: kind ? __wbField(kind, 32) : undefined, message: __wbField(message, 1000) };
 }
 })()`;
 }
 
-/**
- * Compile-only checks in main; nothing is run. The script must parse as one
- * async function body on its own (a script that closes the wrapper and goes
- * on outside it does not), and the whole program must compile.
- */
 export function syntaxError(script, tabId) {
   try {
     vm.runInNewContext('new (async function () {}).constructor("page", "{ open, tabs, sleep, RunnerError }", source)',
@@ -80,9 +61,6 @@ export function syntaxError(script, tabId) {
   }
 }
 
-// The sandbox's answer is data from the script's world: only a plain
-// { status, … } object of strings is believed; everything is clipped and
-// escaped here, whatever the wrapper did.
 function scriptOutcome(value) {
   const plain = value !== null && typeof value === 'object' && !Array.isArray(value);
   if (plain && value.status === 'ok') {
@@ -97,7 +75,6 @@ function scriptOutcome(value) {
   return { status: 'error', message: 'The script returned a malformed result' };
 }
 
-/** Status of the person's control over a tab, from list_tabs. */
 function interruption(tab) {
   if (!tab) return null;
   if (tab.paused === 'explicit-stop') return 'stopped';
@@ -105,11 +82,6 @@ function interruption(tab) {
   return tab.paused ? pauseStatus(tab.paused) : null;
 }
 
-/**
- * execute(args, caller) is BrowserHost.execute; caller is the run call's
- * trusted caller. createSandbox({onOp, onConsole}) → {evaluate(source), destroy()}.
- * finalView(tabId) → text of the tab after the run (null to skip).
- */
 export async function runScript({ script, tabId, timeoutMs = RUN_LIMITS.defaultMs, execute, caller, createSandbox,
   finalView = null, tabState = null, now = Date.now, watchMs = RUN_LIMITS.watchMs }) {
   if (typeof script !== 'string' || !script.trim() || script.length > RUN_LIMITS.scriptChars) invalid(`script must be 1..${RUN_LIMITS.scriptChars} characters`);
@@ -122,10 +94,6 @@ export async function runScript({ script, tabId, timeoutMs = RUN_LIMITS.defaultM
   const forward = () => stop('cancelled');
   caller.signal.addEventListener('abort', forward, { once: true });
   let bridge;
-  // keepSignals: step results drain no signals; the final views do, once.
-  // requestOwner: native requests of steps belong to the run's own caller.
-  // assertLive runs before every op and right before every dispatch: an
-  // ended run, or Stop or handoff on any of its tabs, refuses at once.
   const runCaller = {
     sessionId: caller.sessionId, callId: `${caller.callId}:run`, signal: controller.signal, keepSignals: true,
     requestOwner: caller.requestOwner,
@@ -200,7 +168,7 @@ export async function runScript({ script, tabId, timeoutMs = RUN_LIMITS.defaultM
             if (reason) { resolve({ kind: 'interrupt', status: reason }); return; }
           }
         }
-      } catch { /* the bridge or deadline reports a lost caller */ }
+      } catch {}
       if (!finished) timers.push(setTimeout(tick, watchMs));
     };
     timers.push(setTimeout(tick, watchMs));
@@ -224,8 +192,6 @@ export async function runScript({ script, tabId, timeoutMs = RUN_LIMITS.defaultM
   else if (outcome.kind === 'abort') status = controller.signal.reason?.runStatus ?? 'cancelled';
   else if (outcome.kind === 'syntax') { status = 'syntax'; message = escape(outcome.message); }
   else { status = outcome.kind; message = escape(String(outcome.error?.message ?? outcome.error).slice(0, 300)); }
-  // Seal first so nothing new is admitted, then end any in-flight op and the
-  // sandbox. The first end wins (an uncertain step, an interruption).
   ({ status, message } = bridge.end({ status, message }));
   stop(status);
   sandbox?.destroy();
@@ -233,12 +199,9 @@ export async function runScript({ script, tabId, timeoutMs = RUN_LIMITS.defaultM
   await Promise.race([bridge.settled(), new Promise(resolve => { settleTimer = setTimeout(resolve, RUN_LIMITS.settleMs); })]);
   clearTimeout(settleTimer);
 
-  // An input still in flight after the bounded settle has an unknown outcome.
   for (const step of bridge.steps) if (step.outcome === 'pending') step.outcome = step.input ? 'unknown' : 'aborted';
   const uncertain = status === 'uncertain' || bridge.steps.some(step => ['uncertain', 'unknown'].includes(step.outcome));
   const disposition = uncertain ? 'uncertain' : bridge.executedAny ? 'executed' : status === 'ok' ? 'observed' : 'not-executed';
-  // Final views: one budget for all of them inside the gateway call limit;
-  // tabs over the caps are named for the agent to observe.
   const views = [];
   if (finalView && !caller.signal.aborted) {
     const budget = Math.max(0, Math.min(RUN_LIMITS.finalMs, RUN_LIMITS.callMs - (now() - started)));

@@ -30,22 +30,18 @@ test('companion authenticates single gateway role, issues fresh per-call ids, an
   await state.listening.promise;
   assert.doesNotMatch(app.userAgentFallback, /Electron\/|IndependentWindowsBrowser\//);
 
-  // Hook role is no longer accepted on companion hello.
   state.listener.accept({});
   const rejected = state.peers[0];
   await assert.rejects(rejected.handler('hello', { channel, key, role: 'hook' }), /Unauthenticated local connection/);
 
-  // Single gateway peer authenticates with constant-time key + channel.
   state.listener.accept({});
   const gateway = state.peers[1];
   await gateway.handler('hello', { channel, key, role: 'gateway' });
 
-  // A second concurrent gateway connection is rejected.
   state.listener.accept({});
   const secondGateway = state.peers[2];
   await assert.rejects(secondGateway.handler('hello', { channel, key, role: 'gateway' }), /Gateway already connected/);
 
-  // Each call gets a fresh callId, strips _channel/_lease, and shares the connection abort signal.
   const first = await gateway.handler('call', { args: { action: 'list_tabs', _channel: channel, _lease: 'ignored' } });
   const second = await gateway.handler('call', { args: { action: 'list_tabs', _channel: channel } });
   assert.notEqual(first.callId, second.callId, 'every call must receive a distinct callId');

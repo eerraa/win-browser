@@ -34,13 +34,11 @@ test('recording starts on every attached session, with network buffers bounded p
   assert.deepEqual(devtools.attach('frame', 'iframe').map(([method]) => method), ['Network.enable', 'Log.enable']);
   assert.deepEqual(devtools.attach('w', 'service_worker').map(([method]) => method), ['Runtime.enable', 'Network.enable', 'Log.enable']);
   for (const [method, params] of page) assert.doesNotMatch(JSON.stringify([method, params]), /cache|intercept|pause|emulat|throttl/i);
-  // 6 MiB main + 1 MiB per session until the 10 MiB page total is spent.
   const sizes = ['a', 'b', 'c'].map(id => devtools.attach(id, 'iframe')[0][1].maxTotalBufferSize);
   assert.deepEqual(sizes, [MiB, MiB, 0]);
   assert.equal(devtools.attach('c', 'iframe')[0][1].maxResourceBufferSize, 0);
   devtools.detach('frame');
   assert.equal(devtools.attach('d', 'iframe')[0][1].maxTotalBufferSize, MiB, 'A detached session returns its budget');
-  // Re-attaching the main session reuses its own share.
   assert.equal(devtools.attach(undefined, 'page')[0][1].maxTotalBufferSize, 6 * MiB);
 });
 
@@ -156,7 +154,6 @@ test('network rows carry status, failures and cache flags; details redact secret
   assert.deepEqual(JSON.parse(detail.reqBody), { user: 'alice', password: '[redacted]', nested: { otp: '[redacted]' } });
   assert.equal(devtools.detail('n4').reqBody, 'name=a&pass=[redacted]&csrf_token=[redacted]');
   assert.doesNotMatch(JSON.stringify([rows, detail, devtools.detail('n4')]), /SECRET/);
-  // Incremental reads return new or changed rows only.
   respond(devtools, 'd', 201);
   finish(devtools, 'd');
   assert.deepEqual(devtools.networkRows({ since: next }).rows.map(row => [row.id, row.s]), [['n4', 201]]);
@@ -198,7 +195,6 @@ test('nothing generated while the person controls the page is recorded; in-fligh
   devtools.boundary();
   await later();
   finish(devtools, 'flight');
-  // Late delivery of an entry produced during the handoff stays private.
   log(devtools, 'late private', { timestamp: emittedDuringHandoff });
   devtools.record('Network.requestWillBeSent', { requestId: 'late', request: { url: 'http://127.0.0.1/late-private', method: 'GET', headers: {} },
     timestamp: 11, wallTime: emittedDuringHandoff / 1000, initiator: { type: 'other' } });
@@ -290,7 +286,6 @@ test('redirect hops never serve a later hop body; a chain frozen or withheld at 
   assert.equal(devtools.detail('n1').resHeaders.Location, '/final?code=%5Bredacted%5D');
   assert.throws(() => devtools.bodyTarget('n1'), error => error.code === 'BODY_UNAVAILABLE' && /redirect/.test(error.message));
   assert.equal(devtools.bodyTarget('n2').requestId, 'chain');
-  // A hop running at handoff freezes its chain: later hops never appear.
   request(devtools, 'frozen', 'http://127.0.0.1/a');
   request(devtools, 'withheld', 'http://127.0.0.1/b');
   state.mode = 'native-handoff';
@@ -319,14 +314,13 @@ test('private windows: profile-shared workers, a backward clock step and a bound
     log(devtools, 'sw before', {}, 'sw');
     request(devtools, 'sw-flight', 'http://127.0.0.1/sw', {}, 'sw');
     request(devtools, 'page-flight', 'http://127.0.0.1/page');
-    state.profile = false; // another page of the profile is in handoff
+    state.profile = false;
     devtools.boundary();
     log(devtools, 'PRIVATE sw', {}, 'sw');
     log(devtools, 'page still records');
     log(devtools, 'dedicated worker still records', {}, 'w');
     request(devtools, 'sw-private', 'http://127.0.0.1/PRIVATE', {}, 'sw');
     finish(devtools, 'page-flight');
-    // Backward clock step while private: the window widens.
     const stepped = now() - 60000;
     Date.now = () => stepped;
     log(devtools, 'PRIVATE stepped', {}, 'sw');
@@ -342,7 +336,6 @@ test('private windows: profile-shared workers, a backward clock step and a bound
     assert.equal(rows.withheld, 3);
     assert.deepEqual(devtools.networkRows({}).rows.map(row => [row.u, row.st]), [['http://127.0.0.1/sw', 'incomplete'], ['http://127.0.0.1/page', undefined]]);
   } finally { Date.now = now; }
-  // 40 windows collapse into at most DEVTOOLS_LIMITS.privateWindows; old spans stay covered.
   const windows = new PrivacyWindows(() => state.mode === 'automation');
   const times = [];
   let clock = 1000;
@@ -400,7 +393,6 @@ test('page-world reads are V8 side-effect-free with a timeout and return values 
   reply = { result: { type: 'object' }, exceptionDetails: { text: 'Uncaught', exception: { description: 'ReferenceError: missing is not defined\n    at <anonymous>:1:1' } } };
   assert.deepEqual(await pageRead(driver, { expression: 'missing' }), { exception: 'ReferenceError: missing is not defined' });
   await assert.rejects(pageRead(driver, { expression: '1', frameId: 'gone' }), error => error.code === 'STALE_FRAME');
-  // Long unserializable values and class names are clipped like previews.
   reply = { result: { type: 'bigint', unserializableValue: `${'9'.repeat(100002)}n` } };
   assert.deepEqual(await pageRead(driver, { expression: '10n ** 100000n', limit: 4 }), { type: 'bigint', value: '9999…(+99999)' });
   reply = { result: { type: 'object', className: 'C'.repeat(50), description: 'x' } };
@@ -415,7 +407,6 @@ test('a page-world read past its timeout is SCRIPT_TIMEOUT; each read releases o
     devtoolsCommand: async (method, params) => {
       if (method === 'Runtime.releaseObjectGroup') { groups.push(['release', params.objectGroup]); return {}; }
       groups.push(['evaluate', params.objectGroup]);
-      // V8 reports a terminated evaluation as a protocol error, not exceptionDetails.
       if (hang) throw new Error('Execution was terminated');
       return { result: { type: 'number', value: 1 } };
     },
@@ -427,7 +418,6 @@ test('a page-world read past its timeout is SCRIPT_TIMEOUT; each read releases o
   const evaluated = groups.filter(([kind]) => kind === 'evaluate').map(([, group]) => group);
   assert.notEqual(evaluated[0], evaluated[1], 'a unique group per read');
   assert.deepEqual(groups.filter(([kind]) => kind === 'release').map(([, group]) => group).sort(), evaluated.slice().sort());
-  // Other protocol failures stay what they are; a cancelled read reports the cancellation.
   driver.devtoolsCommand = async method => { if (method === 'Runtime.evaluate') throw new Error('Target closed'); return {}; };
   await assert.rejects(pageRead(driver, { expression: '1' }), error => error.code === undefined && /Target closed/.test(error.message));
   const controller = new AbortController();
@@ -445,7 +435,6 @@ test('same-process iframe rows carry in; a frame document reported again by its 
   log(devtools, 'from main', { executionContextId: 3 });
   assert.deepEqual(devtools.consoleRows({}).rows.map(row => [row.msg, row.in]), [['from child', 'iframe'], ['from main', undefined]]);
   request(devtools, 'sub', 'http://127.0.0.1/sub', { params: { frameId: 'child' } });
-  // An out-of-process frame document: requested on the parent session, then on its own.
   request(devtools, 'doc', 'http://localhost:9/frame', { type: 'Document', params: { frameId: 'oop' } });
   request(devtools, 'doc', 'http://localhost:9/frame', { type: 'Document', params: { frameId: 'oop' } }, 'oopif');
   respond(devtools, 'doc', 200, {}, 'oopif');

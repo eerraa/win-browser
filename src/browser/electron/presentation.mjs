@@ -2,10 +2,6 @@ import { app, BrowserWindow, nativeTheme, WebContentsView } from 'electron';
 import { addressURL, fail, freshId } from '../../shared/contract.mjs';
 import { CONTROL_STRINGS } from '../../shared/ui-strings.mjs';
 
-// Owned pages must keep producing frames while their window is covered.
-// Windows occlusion tracking stops frames for a window that is occluded before
-// its first frame, so observation could never capture it. Hosts load this
-// module before app ready, the only time the switch applies.
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 export const TOOLBAR_HEIGHT = 44;
@@ -76,8 +72,6 @@ const STRINGS = {
 const escape = value => String(value).replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
 const dataURL = html => 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
 const sameBounds = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-// Plugin chrome documents run no page script; the toolbar's controller is its
-// isolated preload world. Neither document loads any external resource.
 const head = t => `<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${APP_TITLE}</title>`;
 const icon = paths => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
@@ -162,16 +156,6 @@ body.blocked #message{padding:16px 22px;border-radius:12px;font-size:14px;text-a
 </style><body class="agent"><div id="veil"><div id="message" role="status">${escape(t.badge)}</div></div>`;
 }
 
-/**
- * One window per owned page. Its own contents are the trusted toolbar; the
- * page is a separate view below it, covered by a trusted input shield while
- * automation owns the page. Every OS pointer event lands on the shield and is
- * never forwarded, and keyboard focus stays in plugin chrome. Debugger key
- * dispatch neither focuses the page nor emits before-input-event, so a page
- * keystroke during automation can only be a person's and fails closed.
- * Native handoff removes the shield from the same live page; only the person
- * can return control, from the toolbar or the native menu.
- */
 export class PagePresentation {
   constructor(view, callbacks, { preloadPath, actions, browserSession, width = 1120, height = 820, useContentSize = false }) {
     this.view = view;
@@ -199,7 +183,6 @@ export class PagePresentation {
     this.text = STRINGS[app.getLocale().toLowerCase().startsWith('ko') ? 'ko' : 'en'];
     this.toolbarURL = dataURL(toolbarHTML(this.text));
     this.shieldURL = dataURL(shieldHTML(this.text));
-    // A private in-memory partition per window; never the page profile.
     const chrome = {
       partition: `independent-chrome-${freshId()}`, nodeIntegration: false, contextIsolation: true, sandbox: true,
       webSecurity: true, navigateOnDragDrop: false, webviewTag: false, spellcheck: false, backgroundThrottling: false,
@@ -227,19 +210,15 @@ export class PagePresentation {
         }
       });
       contents.on('render-process-gone', () => {
-        // A gone toolbar renderer can no longer receive state.
         if (contents === this.toolbar) this.toolbarReady = false;
         this.failClosed('presentation-renderer-lost');
       });
     }
     this.shield.on('destroyed', () => { if (!this.closed) this.failClosed('presentation-lost'); });
-    // The shield never keeps keyboard focus; chrome keeps it (and the Alt menu).
     this.shield.on('focus', () => this.toolbar.focus());
     this.shield.on('before-input-event', (event, input) => this.shieldKeyboard(event, input));
     this.shield.on('before-mouse-event', (event, input) => this.shieldMouse(event, input));
     this.toolbar.ipc.on(TOOLBAR_ACTION, (event, message) => this.#toolbarAction(event, message));
-    // A press begun in the page can be released over trusted chrome after
-    // focus moves. Record only observed release edges, never infer or replay.
     this.toolbar.on('before-input-event', (_event, input) => this.#nativeRelease(input));
     this.toolbar.on('before-mouse-event', (_event, input) => this.#nativeRelease(input));
     this.frame.on('page-title-updated', event => event.preventDefault());
@@ -257,7 +236,6 @@ export class PagePresentation {
     this.contents.on('before-input-event', (event, input) => this.nativeKeyboard(event, input));
     this.contents.on('before-mouse-event', (event, input) => this.nativeMouse(event, input));
     this.contents.on('focus', () => { if (this.mode !== 'native-handoff') this.toolbar.focus(); });
-    // A page closed by script or by its opener closes its window as well.
     this.contents.on('destroyed', () => { if (!this.frame.isDestroyed()) this.frame.destroy(); });
     this.contents.on('did-start-navigation', details => {
       if (details.isMainFrame && !details.isSameDocument) this.loadError = null;
@@ -295,8 +273,6 @@ export class PagePresentation {
     if (this.closed) throw new Error('Presentation closed during initialization');
     this.ready = true;
     this.refresh();
-    // Agent windows never take focus (D19): focus emulation lets the page
-    // behave as focused, and the person activates the window by clicking it.
     this.frame.showInactive();
     if (cueTaskbar) this.cueTaskbar();
     if (this.contents.isFocused()) this.toolbar.focus();
@@ -353,10 +329,6 @@ export class PagePresentation {
     return this.callbacks.elevated?.() === true;
   }
   #suppressShieldTakeover() {
-    // Only suppress accidental shield-initiated takeover while elevated mode is
-    // active, the tab is in automation, and the shield itself is healthy.
-    // Intercepted events are still preventDefault()ed so nothing leaks to the
-    // live page, and no unknownGesture / held shield controls are recorded.
     return this.#isElevated() && this.mode === 'automation' && !this.callbacks.paused() && this.shielded();
   }
   shieldKeyboard(event, input) {
@@ -407,15 +379,12 @@ export class PagePresentation {
       if (input.type === 'keyUp') this.nativeKeys.delete(key);
       return;
     }
-    // Drop a repeat or release whose press never reached this page.
     if ((input.isAutoRepeat || input.type === 'keyUp') && !this.nativeKeys.has(key)) { event.preventDefault(); return; }
     if (input.type === 'keyDown') this.nativeKeys.add(key);
     if (input.type === 'keyUp') this.nativeKeys.delete(key);
   }
   nativeMouse(event, input) {
     if (['mouseDown', 'mouseUp', 'mouseWheel'].includes(input.type)) this.inputRevision++;
-    // Debugger mouse dispatch emits this event too. While shielded, no OS
-    // pointer event can reach the page, so automation input passes untouched.
     if (this.mode !== 'native-handoff') return;
     if (!this.#allowNativeInput(event)) {
       if (input.type === 'mouseUp') this.nativeButtons.delete(input.button);
@@ -427,8 +396,6 @@ export class PagePresentation {
   }
   beginDrain(fromMenu = false) {
     if (this.mode !== 'draining') { this.mode = 'draining'; this.generation++; }
-    // A wheel has no release edge. Only an explicit trusted request can resolve
-    // that route; never infer the absence of a physical input.
     if (fromMenu) this.unknownGesture = false;
     this.releaseIfSafe();
     this.#cover();
@@ -451,9 +418,6 @@ export class PagePresentation {
       signal?.addEventListener('abort', onAbort, { once: true });
     });
   }
-  // activate: false for an agent-requested or inherited handoff. The window
-  // then only flashes and never takes focus, so keystrokes the person meant
-  // for another app cannot reach it; the person activates it by clicking (D19).
   enterNative(generation, { activate = true } = {}) {
     if (this.closed || this.mode !== 'draining' || this.generation !== generation
       || this.shieldKeys.size || this.shieldButtons.size || this.unknownGesture) fail('HANDOFF_CHANGED', 'Handoff changed or initiating controls are still held');
@@ -478,9 +442,6 @@ export class PagePresentation {
     const revision = this.inputRevision, generation = this.generation, mode = this.mode;
     const state = await probe();
     signal?.throwIfAborted();
-    // A missing release can have gone to a different app or a native menu.
-    // Only a fresh OS idle sample may reconcile the old bookkeeping. Neither
-    // focus nor a late reply proves release, and shield gestures stay fenced.
     if (state?.known === true && state.idle === true && !this.closed
       && revision === this.inputRevision && generation === this.generation && mode === this.mode) {
       this.nativeKeys.clear();
@@ -531,7 +492,6 @@ export class PagePresentation {
     for (const resolve of this.releaseWaiters) resolve();
     this.releaseWaiters.clear();
     if (!this.frame.isDestroyed()) this.frame.destroy();
-    // Views are not destroyed with their window; release both renderers.
     for (const contents of [this.shield, this.contents]) if (!contents.isDestroyed()) contents.close();
   }
   #layout() {
@@ -570,7 +530,7 @@ export class PagePresentation {
     this._lastShieldText = text;
     void this.shield.executeJavaScript(`document.body.className=${JSON.stringify(className)};`
       + `document.getElementById('message').textContent=${JSON.stringify(text)}`)
-      .catch(() => { /* A lost shield already blocks all admissions. */ });
+      .catch(() => {});
   }
   #publish() {
     if (this.closed || this.frame.isDestroyed() || this.contents.isDestroyed()) return;
@@ -627,8 +587,6 @@ export class PagePresentation {
     };
   }
   #toolbarAction(event, message) {
-    // Only this window's own toolbar document; the main process enforces every
-    // mode rule, so a toolbar message can never resume a page by itself.
     if (this.closed || event.senderFrame !== this.toolbar.mainFrame || this.toolbar.getURL() !== this.toolbarURL
       || !message || typeof message !== 'object' || typeof message.action !== 'string') return;
     const native = this.mode === 'native-handoff', history = this.contents.navigationHistory;
@@ -666,7 +624,6 @@ export class PagePresentation {
     if (url) {
       this.loadError = null;
       this.contents.focus();
-      // Failures surface through did-fail-load; never repeat a navigation.
       this.contents.loadURL(url).catch(() => {});
     }
     this.#publish();

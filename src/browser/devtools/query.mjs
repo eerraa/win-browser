@@ -45,9 +45,3 @@ export function page(rows, since, limit, cursor, position) {
   };
 }
 
-/**
- * Private windows: wall-clock spans in which recording was not allowed.
- * `update()` opens a window when `allowed()` turns false and closes it when it
- * turns true again; late events whose timestamps fall inside are dropped.
- * Bounded by merging the oldest windows, which only ever drops more.
- */

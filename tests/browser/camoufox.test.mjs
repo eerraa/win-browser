@@ -49,7 +49,6 @@ test('JugglerTransport frames NUL-delimited JSON-RPC across split chunks, routes
   const sent = JSON.parse(raw.slice(0, -1));
   assert.equal(sent.method, 'Browser.getInfo');
 
-  // Split JSON response and an event across arbitrary byte boundaries
   const payload = JSON.stringify({ method: 'Page.ready', params: { ok: true }, sessionId: 's-1' }) + '\0'
     + JSON.stringify({ id: sent.id, result: { userAgent: 'Firefox/158.0' } }) + '\0';
   fromBrowser.write(payload.slice(0, 17));
@@ -86,7 +85,6 @@ test('chunkCamouEnv and defaultCamouConfig/Prefs shape Camoufox environment clea
   assert.equal(formatPausedStatus('en-US', 'unexpected-page-input'), 'Paused: Direct input');
   assert.equal(formatPausedStatus('ko-KR', 'unknown-internal-code'), '일시정지됨');
 
-  // Verify hardenedRunner still passes CAMOU_CONFIG_1 so Camoufox skips its +3.2s fallback probe.
   let capturedEnv = null;
   const cfgDir = mkdtempSync(path.join(os.tmpdir(), 'wb-cfx-cfg-'));
   try {
@@ -140,7 +138,6 @@ test('FirefoxRdpTransport frames length-prefixed UTF-8 packets, matches replies,
   const req = transport.request('root', 'listTabs');
   assert.match(written[0], /^\d+:\{"to":"root","type":"listTabs"\}$/);
 
-  // Interleave an unsolicited resources-available-array event (with multi-byte Korean text!) before the reply
   origWrite(frame({ type: 'resources-available-array', from: 'watcher1', array: [['console-message', [{ text: '한글 로그' }]]] }));
   origWrite(frame({ from: 'root', tabs: [{ actor: 'tab1', url: 'https://example.test/' }] }));
 
@@ -150,7 +147,6 @@ test('FirefoxRdpTransport frames length-prefixed UTF-8 packets, matches replies,
   assert.equal(events[0].type, 'resources-available-array');
   transport.close();
 
-  // FirefoxRdpClient must resolve evaluationResult delivered in the exact same TCP chunk as evaluateJSAsync resultID
   const sock2 = new PassThrough();
   const origWrite2 = sock2.write.bind(sock2);
   sock2.write = chunk => {
@@ -161,7 +157,6 @@ test('FirefoxRdpTransport frames length-prefixed UTF-8 packets, matches replies,
     } else if (json.type === 'getTarget') {
       origWrite2(frame({ from: 'proc0', process: { consoleActor: 'con0' } }));
     } else if (json.type === 'evaluateJSAsync') {
-      // Deliver both resultID reply and evaluationResult in ONE single chunk!
       origWrite2(
         frame({ from: 'con0', resultID: 'fast-1' })
         + frame({ from: 'con0', type: 'evaluationResult', resultID: 'fast-1', result: 42 }),
@@ -186,7 +181,6 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
     shared,
   );
 
-  // Page main-world context vs isolated world context
   rec.recordJuggler('Runtime.executionContextCreated', { executionContextId: 'ctx-page', auxData: { frameId: 'f-root', name: '' } });
   rec.recordJuggler('Runtime.executionContextCreated', { executionContextId: 'ctx-iso', auxData: { frameId: 'f-root', name: 'wb-walker-1' } });
   rec.recordJuggler('Runtime.console', { executionContextId: 'ctx-iso', type: 'error', args: [{ value: 'hidden walker noise' }] });
@@ -202,7 +196,6 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   assert.equal(con.rows[0].in, undefined, 'main-frame console has no iframe tag');
   assert.equal(con.rows[1].in, 'worker');
 
-  // Redirect chain: hop 1 (302) → hop 2 (200) with timing + TLS + redacted headers/POST body
   rec.recordJuggler('Network.requestWillBeSent', {
     requestId: 'r1', frameId: 'f-root', method: 'POST', url: 'https://api.test/login?token=abc',
     cause: 'TYPE_FETCH',
@@ -243,7 +236,6 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   assert.equal(d2.c, 'sw');
   assert.throws(() => rec.bodyTarget(d1.id), /redirect/);
 
-  // Response body via Juggler driver
   const body = await responseBody({
     jugglerResponseBody: async reqId => {
       assert.equal(reqId, 'r2');
@@ -252,7 +244,6 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   }, rec.bodyTarget(d2.id), 4000);
   assert.ok(body.body.includes('"ok":true') && !body.body.includes('SECRET_KEY'));
 
-  // WebSocket frames + redaction
   rec.recordJuggler('Page.webSocketCreated', { wsid: 'ws1', frameId: 'f-root', requestURL: 'wss://api.test/ws?token=wssecret' });
   rec.recordJuggler('Page.webSocketOpened', { wsid: 'ws1', effectiveURL: 'wss://api.test/ws?token=wssecret', requestId: 'r2' });
   rec.recordJuggler('Page.webSocketFrameSent', { wsid: 'ws1', opcode: 1, data: '{"token":"my-ws-token","msg":"ping"}' });
@@ -267,7 +258,6 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   assert.ok(!wsFrames.frames[0].data.includes('my-ws-token'));
   assert.ok(wsFrames.frames[1].data.includes('pong'));
 
-  // RDP worker network dedup & lazy enrichment
   rec.recordRdp('available', 'network-event', { actor: 'net-dup', url: 'https://api.test/final', method: 'GET', timeStamp: Date.now() }, 'frame');
   rec.recordRdp('available', 'network-event', { actor: 'net-worker', url: 'https://api.test/worker-data', method: 'POST', cause: { type: 'fetch' }, timeStamp: Date.now() }, 'worker');
   rec.recordRdp('updated', 'network-event', { actor: 'net-worker', resourceUpdates: { status: 201, statusText: 'Created', mimeType: 'application/json', eventTimingsAvailable: true, totalTime: 18 } }, 'worker');
@@ -285,13 +275,11 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   assert.equal(wd.reqHeaders.Authorization, '[redacted]');
   assert.ok(!wd.reqBody.includes('wpw') && wd.reqBody.includes('"count":3'));
 
-  // 204 keepalive beacon receiving Network.requestFailed after 204 response must NOT appear as is:failed
   rec.recordJuggler('Network.requestWillBeSent', {
     requestId: 'r-beacon-ok', frameId: 'f-root', method: 'POST', url: 'https://api.test/telemetry', cause: 'TYPE_BEACON',
   });
   rec.recordJuggler('Network.responseReceived', { requestId: 'r-beacon-ok', status: 204, statusText: 'No Content' });
   rec.recordJuggler('Network.requestFailed', { requestId: 'r-beacon-ok', errorCode: 'NS_ERROR_DOM_NETWORK_ERR' });
-  // Genuine network-error beacon (no 2xx/3xx status) MUST still appear as is:failed
   rec.recordJuggler('Network.requestWillBeSent', {
     requestId: 'r-beacon-bad', frameId: 'f-root', method: 'POST', url: 'https://api.test/telemetry-fail', cause: 'TYPE_BEACON',
   });
@@ -308,7 +296,6 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   assert.equal(beacon.status, 200);
   assert.equal(rec.exportBodyTarget(beacon), null);
 
-  // Handoff privacy: drop all Juggler HTTP, WebSocket, and RDP events during native-handoff
   mode = 'native-handoff';
   rec.boundary();
   rec.recordJuggler('Network.requestWillBeSent', { requestId: 'r-priv', frameId: 'f-root', method: 'POST', url: 'https://bank.test/otp' });
@@ -490,13 +477,11 @@ test('CamoufoxHost with mock Juggler+RDP enforces standard vs elevated mode, one
     });
     const caller = makeCaller('u1');
 
-    // Status exposes Camoufox engine, prompt support, and elevated mode
     const st = await host.execute({ action: 'status' }, caller);
     assert.equal(st.engine, 'camoufox');
     assert.equal(st.automationMode, 'elevated');
     assert.deepEqual(st.capabilities.javascriptDialogs.supported, ['alert', 'confirm', 'prompt']);
 
-    // Open page & verify elevated fill into password succeeds
     const opened = await host.execute({ action: 'open', url: 'https://app.test/login' }, caller);
     assert.equal(opened.disposition, 'executed');
     const report = { action: 'report', op: 'export', tabId: opened.tabId };
@@ -506,18 +491,15 @@ test('CamoufoxHost with mock Juggler+RDP enforces standard vs elevated mode, one
     const fillElevated = await host.execute({ action: 'fill', tabId: opened.tabId, ref: 'e1', text: 'hunter2' }, caller);
     assert.equal(fillElevated.disposition, 'executed');
 
-    // One-way Control Bar revert to standard mode blocks subsequent sensitive fill
     host.triggerControlBarAction('revert-standard');
     assert.equal((await host.execute({ action: 'status' }, caller)).automationMode, 'standard');
     await assert.rejects(
       host.execute({ action: 'fill', tabId: opened.tabId, ref: 'e1', text: 'hunter2' }, caller),
       err => err.code === 'SENSITIVE_INPUT_REFUSED' && err.requestedInputDispatched === false,
     );
-    // Clearing sensitive field with text:"" stays allowed in standard mode
     const cleared = await host.execute({ action: 'fill', tabId: opened.tabId, ref: 'e1', text: '' }, caller);
     assert.equal(cleared.disposition, 'executed');
 
-    // Native prompt dialog via Page.dialogOpened + handle_dialog with promptText
     const tabSession = proc.sent.find(s => s.method === 'Page.navigate').sessionId;
     proc.emit('message', 'Page.dialogOpened', { dialogId: 'dlg-1', type: 'prompt', message: 'Enter code', defaultValue: '000' }, tabSession);
     const reqs = await host.execute({ action: 'requests', tabId: opened.tabId }, caller);
@@ -527,7 +509,6 @@ test('CamoufoxHost with mock Juggler+RDP enforces standard vs elevated mode, one
     const handled = proc.sent.find(s => s.method === 'Page.handleDialog');
     assert.deepEqual(handled.params, { dialogId: 'dlg-1', accept: true, promptText: '9876' });
 
-    // Temporary session lifecycle (create / list / close)
     const ses = await host.execute({ action: 'create_session', name: 'Work' }, caller);
     assert.equal(ses.temporary, true);
     assert.equal(proc.contexts.size, 1);
@@ -620,7 +601,6 @@ test('CamoufoxHost persistentProfileDir acquires atomic lock, falls back to ephe
     assert.equal((await hostA.execute({ action: 'status' }, caller)).profilePersistence, 'persistent');
     assert.equal(existsSync(lockPath), true);
 
-    // Second live host conflicts with lock -> falls back to ephemeral-busy isolated profile
     const hostB = new CamoufoxHost({
       dataDir: dataB, persistentProfileDir: persistentDir, executablePath: 'C:\\fake\\camoufox.exe',
       headless: true, enableRdp: false, onRevokeConnection: () => {},
@@ -630,7 +610,6 @@ test('CamoufoxHost persistentProfileDir acquires atomic lock, falls back to ephe
     assert.notEqual(usedB, persistentDir);
     assert.equal((await hostB.execute({ action: 'status' }, caller)).profilePersistence, 'ephemeral-busy');
 
-    // Handoff both tabs in hostA and verify resume-all returns both to automation
     await hostA.execute({ action: 'handoff', tabId: t1.tabId }, caller);
     await hostA.execute({ action: 'handoff', tabId: t2.tabId }, caller);
     assert.equal((await hostA.execute({ action: 'status' }, caller)).pausedCount, 2);
@@ -645,7 +624,6 @@ test('CamoufoxHost persistentProfileDir acquires atomic lock, falls back to ephe
     await hostA.close();
     assert.equal(existsSync(lockPath), false, 'clean close releases persistent profile lock');
 
-    // Write a stale lock owned by a non-existent PID -> next host recovers and acquires persistent dir
     writeFileSync(lockPath, JSON.stringify({ pid: 999999, connectionId: 'dead', acquiredAt: 1 }), 'utf8');
     const hostC = new CamoufoxHost({
       dataDir: dataC, persistentProfileDir: persistentDir, executablePath: 'C:\\fake\\camoufox.exe',
@@ -693,12 +671,10 @@ test('ChromeToolbarClient mounts once via chromeEval, streams state/flash over a
   assert.equal(evals.length, 2, 'only 1 failed attempt + 1 successful bootstrap chromeEval');
   assert.ok(evals[1].includes('wb-agent-nav-bar') && evals[1].includes('/events'));
 
-  // SSE /events MUST refuse missing/wrong token with 403
   const badSse = await fetch(`http://127.0.0.1:${port}/events`, { headers: { 'X-WB-Token': 'wrong-token' } });
   assert.equal(badSse.status, 403);
   assert.equal(badSse.headers.get('access-control-allow-origin'), null);
 
-  // Valid SSE stream receives initial state + live sync + flash with ZERO extra chromeEval calls
   const sseAbort = new AbortController();
   const sseRes = await fetch(`http://127.0.0.1:${port}/events`, { headers: { 'X-WB-Token': token }, signal: sseAbort.signal });
   assert.equal(sseRes.status, 200);
@@ -712,7 +688,7 @@ test('ChromeToolbarClient mounts once via chromeEval, streams state/flash over a
       if (line) events.push(JSON.parse(line.slice(5).trim()));
     }
   };
-  await readChunk(); // initial state
+  await readChunk();
   const s2 = { ...s1, tabs: [{ id: 't1', status: '직접 조작 중', primaryText: '에이전트에게 돌려주기', primaryAction: 'resume', stopEnabled: true, needsReturn: true }] };
   bar.sync(s2);
   bar.flash('t1');
@@ -725,7 +701,6 @@ test('ChromeToolbarClient mounts once via chromeEval, streams state/flash over a
   assert.equal(evals.length, 2, 'subsequent sync/flash must push over SSE with zero extra chromeEval calls');
   sseAbort.abort();
 
-  // POST /action auth & validation
   const badTok = await fetch(`http://127.0.0.1:${port}/action`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WB-Token': 'wrong-token' },
     body: JSON.stringify({ action: 'resume', tabId: 't1' }),
@@ -768,7 +743,6 @@ test('CamoufoxHost named persistent profiles isolate colliding Juggler IDs, enfo
           return { browserContextId: id };
         }
         if (method === 'Browser.newPage') {
-          // Deliberately collide Juggler sessionId & targetId across distinct processes!
           const sid = 'sess-colliding-1';
           const tid = 'tgt-colliding-1';
           queueMicrotask(() => {
@@ -830,14 +804,12 @@ test('CamoufoxHost named persistent profiles isolate colliding Juggler IDs, enfo
     });
     const caller = makeCaller('u-multi');
 
-    // list_profiles is strictly read-only: lists default/work/personal without creating dirs or locks
     const listed0 = await hostA.execute({ action: 'list_profiles' }, caller);
     assert.equal(listed0.supported, true);
     assert.deepEqual(listed0.profiles.map(p => p.profile), ['default', 'work', 'personal']);
     assert.ok(listed0.profiles.every(p => p.state === 'available' && p.existsOnDisk === false));
     assert.equal(existsSync(profilesRoot), false, 'list_profiles must not create profiles directory');
 
-    // Coalesce concurrent binds for the same profile slug into one session handle
     const [w1, w2] = await Promise.all([
       hostA.execute({ action: 'create_session', profile: 'work', name: 'Work' }, caller),
       hostA.execute({ action: 'create_session', profile: 'work', name: 'Work' }, caller),
@@ -847,7 +819,6 @@ test('CamoufoxHost named persistent profiles isolate colliding Juggler IDs, enfo
     assert.equal(w1.persistent, true);
     assert.equal(w1.temporary, false);
 
-    // Concurrently open tabs in default AND work with deliberately colliding Juggler sessionId/targetId
     const [openDefault, openWork] = await Promise.all([
       hostA.execute({ action: 'open', url: 'https://default.test/' }, caller),
       hostA.execute({ action: 'open', url: 'https://work.test/', sessionId: w1.sessionId }, caller),
@@ -860,7 +831,6 @@ test('CamoufoxHost named persistent profiles isolate colliding Juggler IDs, enfo
     assert.equal(tabs.find(t => t.tabId === openDefault.tabId).profile, 'default');
     assert.equal(tabs.find(t => t.tabId === openWork.tabId).profile, 'work');
 
-    // Second live host gets PROFILE_IN_USE for work, while personal remains available
     const hostB = new CamoufoxHost({
       dataDir: path.join(root, 'conn-b'),
       dataRoot: root,
@@ -880,7 +850,6 @@ test('CamoufoxHost named persistent profiles isolate colliding Juggler IDs, enfo
       err => err.code === 'PROFILE_IN_USE' && err.requestedInputDispatched === false,
     );
 
-    // Closing work session closes its process, releases lock after exit, preserves disk dir, and frees it for hostB
     const closedWork = await hostA.execute({ action: 'close_session', sessionId: w1.sessionId }, caller);
     assert.equal(closedWork.cleanupComplete, true);
     assert.equal(closedWork.storagePreserved, true);
@@ -896,7 +865,6 @@ test('CamoufoxHost named persistent profiles isolate colliding Juggler IDs, enfo
     await hostB.close();
     await hostA.close();
 
-    // Two simultaneous contenders recovering ONE stale dead-PID lock: exactly one wins, loser never unlinks winner
     const staleLock = path.join(profilesRoot, 'camoufox-race.lock');
     writeFileSync(staleLock, JSON.stringify({ pid: 999999, token: 'dead-token', acquiredAt: 1 }), 'utf8');
     const [r1, r2] = await Promise.all([
@@ -909,7 +877,6 @@ test('CamoufoxHost named persistent profiles isolate colliding Juggler IDs, enfo
     assert.equal(losers.length, 1);
     assert.equal(losers[0].reason, 'busy');
     assert.equal(existsSync(staleLock), true, 'winner lock must still exist');
-    // Releasing with a forged token must NOT unlink the winner's lock
     assert.equal(await releaseProfileLock({ lockPath: staleLock, token: 'wrong-token' }), false);
     assert.equal(existsSync(staleLock), true);
     assert.equal(await releaseProfileLock(winners[0]), true);
@@ -1042,14 +1009,12 @@ test('CamoufoxHost persisted #nav-bar elevation toggle, pinned-standard ceiling,
     assert.equal(st0.automationMode, 'standard');
     assert.equal(st0.capabilities.automation.canElevate, true);
 
-    // Human clicks [권한 상승] in #nav-bar → saves user-preferences.json and elevates host
     const okElev = await host.triggerControlBarAction('set-automation-mode', null, 'elevated');
     assert.equal(okElev, true);
     assert.equal((await host.execute({ action: 'status' }, caller)).automationMode, 'elevated');
     assert.equal((await loadUserPreferences(root)).automationMode, 'elevated');
 
     const opened = await host.execute({ action: 'open', url: 'https://login.test/' }, caller);
-    // Revert arriving mid-flight right before Page.insertText must refuse SENSITIVE_INPUT_REFUSED with 0 chars sent!
     let revertDone = null;
     onFocusBeforeInsert = () => { revertDone = host.triggerControlBarAction('revert-standard'); };
     await assert.rejects(
@@ -1063,14 +1028,12 @@ test('CamoufoxHost persisted #nav-bar elevation toggle, pinned-standard ceiling,
     assert.equal(await revertDone, true);
     assert.equal((await loadUserPreferences(root)).automationMode, 'standard');
 
-    // Uploading internal user-preferences.json must be refused before file disclosure
     await assert.rejects(
       host.execute({ action: 'upload', tabId: opened.tabId, ref: 'e2', files: [path.join(root, 'user-preferences.json')] }, caller),
       err => err.code === 'INVALID_UPLOAD_FILE' && err.requestedInputDispatched === false,
     );
     await host.close();
 
-    // Pinned-standard host cannot be elevated even via #nav-bar action
     const pinned = new CamoufoxHost({
       dataDir: path.join(root, 'connections', 'c2'),
       dataRoot: root,
@@ -1242,7 +1205,6 @@ test('Camoufox latency optimizations: in-view click skips resolveObject/disposeO
     sent.length = 0;
     const clicked = await host.execute({ action: 'click', tabId: opened.tabId, ref: 'e1' }, caller);
     assert.equal(clicked.disposition, 'executed');
-    // Before snapshot after click, verify the click phase itself never called resolve(1) or separate describe(1)/inView(1)
     const clickPhase = sent.slice(0, sent.findIndex(s => s.method === 'Runtime.evaluate' && String(s.params.expression).includes('snapshot(')));
     assert.equal(clickPhase.some(s => String(s.params?.expression ?? '').includes('resolve(1)')), false, 'in-view click skips resolveObject');
     assert.equal(clickPhase.some(s => String(s.params?.expression ?? '').includes('inView(1)')), false, 'in-view click uses combined inspectTarget');
@@ -1299,11 +1261,9 @@ test('createCamoufoxRunnerSandboxFactory pre-warms at most one unused spare, lea
     spareIdleMs: 120,
   });
 
-  // Zero process before first run
   assert.equal(created.length, 0);
   assert.equal(factory.hasWarmSpare(), false);
 
-  // First run cold-starts proc #1 and asynchronously replenishes unused blank spare #2
   const run1 = await factory({ onOp: async () => ({ ok: true }) });
   assert.equal(created[0].bindings.length, 1, 'leased proc gets fresh per-run binding');
   await new Promise(r => setTimeout(r, 30));
@@ -1311,17 +1271,14 @@ test('createCamoufoxRunnerSandboxFactory pre-warms at most one unused spare, lea
   assert.equal(created[1].bindings.length, 0, 'unused spare holds no binding, nonce, or caller state');
   assert.equal(factory.hasWarmSpare(), true);
 
-  // Concurrent second run takes unused spare #2 and replenishes #3; destroying run1 hard-kills ONLY #1
   const run2 = await factory({ onOp: async () => ({ ok: true }) });
   run1.destroy();
   assert.equal(created[0].forceClosed, true, 'destroyed run force-kills its own process tree');
   assert.equal(created[1].closed, false, 'concurrent run2 process stays completely untouched');
 
-  // Verify run2 never reuses proc #1 and runs on its own exclusive proc #2
   const res2 = await run2.evaluate('1+1');
   assert.equal(res2.procId, 2);
 
-  // Wait for spare #3 to warm, then verify exact bootstrap URL check rejects a spoofed data: URL even with the real nonce
   await new Promise(r => setTimeout(r, 30));
   assert.equal(created.length, 3);
   const opsAfterSpoof = [];
@@ -1329,7 +1286,6 @@ test('createCamoufoxRunnerSandboxFactory pre-warms at most one unused spare, lea
   const realNonce = created[2].evals[0]?.match(/nonce: "([^"]+)"/)?.[1];
   assert.ok(realNonce && realNonce.length >= 32);
   assert.equal((await run3.evaluate('2+2')).procId, 3);
-  // Simulate navigation away from exact CAMOUFOX_BOOTSTRAP_URL to another data:text/html URL
   created[2].emit('message', 'Page.navigationCommitted', { frameId: 'f-3', url: 'data:text/html,<h1>spoof</h1>' }, 's-3');
   created[2].emit('message', 'Page.bindingCalled', { name: '__wbRunnerOp', payload: JSON.stringify({ id: 1, nonce: realNonce, op: 'tabs' }) }, 's-3');
   await new Promise(r => setTimeout(r, 20));
@@ -1340,7 +1296,6 @@ test('createCamoufoxRunnerSandboxFactory pre-warms at most one unused spare, lea
   assert.equal(created[1].forceClosed, true);
   assert.equal(created[2].forceClosed, true);
 
-  // Unused spare #4 automatically expires after spareIdleMs
   await new Promise(r => setTimeout(r, 200));
   assert.equal(factory.hasWarmSpare(), false, 'idle unused spare shuts down automatically after TTL');
   assert.ok(created.every(p => p.closed), 'all spawned runner processes are cleanly terminated');
@@ -1367,7 +1322,6 @@ test('CamoufoxHost reclaims idle non-default persistent profiles into dormant st
       p.pid = 70000 + idx;
       p.grants = [];
       p.start = async () => {
-        // Introduce async delay to expose any cross-caller bind race
         await new Promise(r => setTimeout(r, 15));
         return p;
       };
@@ -1440,11 +1394,9 @@ test('CamoufoxHost reclaims idle non-default persistent profiles into dormant st
     const callerA = makeCaller('caller-a');
     const callerB = makeCaller('caller-b');
 
-    // 1. Default profile stays awake even when idle (0 tabs)
     const defOpen = await host.execute({ action: 'open', url: 'https://default.test/' }, callerA);
     await host.execute({ action: 'close_tab', tabId: defOpen.tabId }, callerA);
 
-    // 2. Named profile `work` stays awake while a tab is open, then retires after close_tab
     const work = await host.execute({ action: 'create_session', profile: 'work', name: 'Work' }, callerA);
     const workTab = await host.execute({ action: 'open', url: 'https://work.test/', sessionId: work.sessionId }, callerA);
     await new Promise(r => setTimeout(r, 120));
@@ -1453,7 +1405,6 @@ test('CamoufoxHost reclaims idle non-default persistent profiles into dormant st
     const defProc = spawned.find(p => p.slug === 'default');
     assert.equal(defProc.closed, false, 'default profile is excluded from idle reclamation');
 
-    // Close tab → work becomes idle and retires into dormant while retaining .lock
     await host.execute({ action: 'close_tab', tabId: workTab.tabId }, callerA);
     await new Promise(r => setTimeout(r, 150));
     assert.equal(workProc1.closed, true, 'idle zero-tab named profile process is reclaimed');
@@ -1467,14 +1418,12 @@ test('CamoufoxHost reclaims idle non-default persistent profiles into dormant st
     assert.equal(profDormant.state, 'in-use-here');
     assert.equal(profDormant.runtimeState, 'dormant');
 
-    // Same-owner create_session returns existing dormant session without spawning Firefox
     const countBeforeRebind = spawned.length;
     const rebind = await host.execute({ action: 'create_session', profile: 'work' }, callerA);
     assert.equal(rebind.sessionId, work.sessionId);
     assert.equal(rebind.runtimeState, 'dormant');
     assert.equal(spawned.length, countBeforeRebind, 're-binding dormant own profile does not spawn Firefox');
 
-    // 3. Transparent wake on open { sessionId } spawns a fresh process under the SAME sessionId + lock
     const wokenTab = await host.execute({ action: 'open', url: 'https://work.test/woken', sessionId: work.sessionId }, callerA);
     assert.equal(wokenTab.sessionId, work.sessionId);
     assert.equal(spawned.length, countBeforeRebind + 1);
@@ -1482,7 +1431,6 @@ test('CamoufoxHost reclaims idle non-default persistent profiles into dormant st
     assert.equal(workProc2.slug, 'work');
     assert.equal(workProc2.closed, false);
 
-    // Let work go dormant again, then close_session while dormant → releases lock WITHOUT starting Firefox
     await host.execute({ action: 'close_tab', tabId: wokenTab.tabId }, callerA);
     await new Promise(r => setTimeout(r, 150));
     assert.equal(workProc2.closed, true);
@@ -1493,7 +1441,6 @@ test('CamoufoxHost reclaims idle non-default persistent profiles into dormant st
     assert.equal(spawned.length, countBeforeDormantClose, 'closing dormant profile never spawns Firefox');
     assert.equal(existsSync(workLock), false, 'closing dormant profile releases its .lock');
 
-    // 4. Synchronous cross-caller race on same slug: exactly one wins, other gets PROFILE_IN_USE
     const [rA, rB] = await Promise.allSettled([
       host.execute({ action: 'create_session', profile: 'shared-race' }, callerA),
       host.execute({ action: 'create_session', profile: 'shared-race' }, callerB),
@@ -1504,13 +1451,11 @@ test('CamoufoxHost reclaims idle non-default persistent profiles into dormant st
     assert.equal(rejected.length, 1);
     assert.equal(rejected[0].reason.code, 'PROFILE_IN_USE');
 
-    // 5. Strict token verification: lock file missing `token` must NOT be unlinked by releaseProfileLock
     const noTokenLock = path.join(profilesRoot, 'camoufox-notoken.lock');
     writeFileSync(noTokenLock, JSON.stringify({ pid: process.pid }), 'utf8');
     assert.equal(await releaseProfileLock({ lockPath: noTokenLock, token: 'expected-token' }), false, 'missing token in lock file must refuse unlink');
     assert.equal(existsSync(noTokenLock), true);
 
-    // 6. Affirmative process exit required: if close() returns { exited: false }, lock is retained and close_session fails cleanly
     failExitForSlug = 'stuck-exit';
     const stuck = await host.execute({ action: 'create_session', profile: 'stuck-exit' }, callerA);
     const stuckClose = await host.execute({ action: 'close_session', sessionId: stuck.sessionId }, callerA);
@@ -1614,8 +1559,6 @@ test('Camoufox #nav-bar uses Disconnect/연결 종료 with × window-close guida
     const caller = makeCaller('caller-ac18');
     assert.equal(host.status().capabilities.delegation.engine, 'camoufox');
 
-    // Open initial tab, then simulate user clicking OS × on the last Firefox window
-    // (tab detaches, then Firefox process exits on its own).
     const first = await host.execute({ action: 'open', url: 'https://ac18.test/1' }, caller);
     assert.equal(spawned.length, 1);
     const lockPath = path.join(profilesRoot, 'camoufox-default.lock');
@@ -1628,21 +1571,18 @@ test('Camoufox #nav-bar uses Disconnect/연결 종료 with × window-close guida
     await new Promise(r => setTimeout(r, 30));
     assert.equal(existsSync(lockPath), false, 'default profile lock releases when last Firefox window exits');
 
-    // AC18: Fresh open on the same channel starts a new default Firefox process and reacquires the lock.
     const second = await host.execute({ action: 'open', url: 'https://ac18.test/2' }, caller);
     assert.equal(second.disposition, 'executed');
     assert.notEqual(second.tabId, first.tabId);
     assert.equal(spawned.length, 2, 'fresh Camoufox process launched on same channel after last-window ×');
     assert.equal(existsSync(lockPath), true, 'fresh default process reacquired persistent lock');
 
-    // Unified background visibility policy: show highlights taskbar without taking focus, and withholds private title during handoff.
     const shown = await host.execute({ action: 'show', tabId: second.tabId }, caller);
     assert.match(shown.text, /taskbar highlighted without taking focus/);
     await host.execute({ action: 'handoff', tabId: second.tabId }, caller);
     const shownPrivate = await host.execute({ action: 'show', tabId: second.tabId }, caller);
     assert.doesNotMatch(shownPrivate.text, /AC18 #2/);
 
-    // Unexpected crash while a tab is still open still pauses that tab fail-closed (presentation-lost).
     spawned[1].closed = true;
     spawned[1].exited = true;
     spawned[1].emit('close');
@@ -1680,7 +1620,6 @@ test('CamoufoxFrameDriver.dispatchSelectAllDelete settles all keydown credits wi
 
   await driver.dispatchSelectAllDelete();
   assert.ok(driver.inputCredits.every(c => Number.isFinite(c.until)), 'every credit must settle to a finite deadline');
-  // Consume the 3 granted keydown credits (Control, a, Backspace); a 4th keydown must fail closed.
   for (let i = 0; i < 3; i++) {
     driver.onMessage('Page.bindingCalled', { name: INPUT_BINDING, payload: 'keydown' });
   }
@@ -1688,7 +1627,6 @@ test('CamoufoxFrameDriver.dispatchSelectAllDelete settles all keydown credits wi
   driver.onMessage('Page.bindingCalled', { name: INPUT_BINDING, payload: 'keydown' });
   assert.deepEqual(trusted, ['keydown'], 'extra untrusted keydown after select-all-delete triggers fail-closed');
 
-  // Even on mid-sequence failure, granted credits settle to finite deadlines (never Infinity).
   driver.inputCredits.length = 0;
   trusted.length = 0;
   failOnKey = 'Backspace';
@@ -1768,7 +1706,6 @@ test('CamoufoxHost cleans up finished downloads and detached target buffers so n
     const opened = await host.execute({ action: 'open', sessionId: created.sessionId, url: 'https://cleanup.test/' }, caller);
     const workProc = spawned[0];
 
-    // Emit a completed download plus an unclaimed target attach + early message + detach.
     workProc.emit('message', 'Browser.downloadCreated', { uuid: 'dl-1', pageTargetId: 't-1', url: 'https://cleanup.test/a.txt', suggestedFileName: 'a.txt' });
     workProc.emit('message', 'Browser.downloadFinished', { uuid: 'dl-1', canceled: false });
     const dls = await host.execute({ action: 'downloads', tabId: opened.tabId }, caller);
@@ -1779,8 +1716,6 @@ test('CamoufoxHost cleans up finished downloads and detached target buffers so n
     workProc.emit('message', 'Page.frameAttached', { frameId: 'orphan-f' }, 'orphan-s');
     workProc.emit('message', 'Browser.detachedFromTarget', { sessionId: 'orphan-s', targetId: 'orphan-t' });
 
-    // Closing the tab must let the named persistent profile retire cleanly to dormant
-    // (proving neither finished downloads nor detached buffered targets leaked).
     await host.execute({ action: 'close_tab', tabId: opened.tabId }, caller);
     let dormant = false;
     for (let i = 0; i < 30; i++) {
@@ -1867,14 +1802,12 @@ test('CamoufoxHost enforces C7 role/name ref drift on read and inspect and keeps
     const ref1 = first.text.match(/\b(e\d+)\s+button\s+"Original"/)?.[1];
     assert.ok(ref1, 'initial button ref observed');
 
-    // Mutate name without re-observing: read must fail with STALE_REF.
     describedName = 'Mutated';
     await assert.rejects(
       host.execute({ action: 'read', tabId: first.tabId, ref: ref1 }, caller),
       err => err.code === 'STALE_REF' && /changed its role or name/.test(err.message),
     );
 
-    // Re-observe to get fresh ref, then mutate role: inspect must fail with STALE_REF.
     const obs2 = await host.execute({ action: 'observe', tabId: first.tabId }, caller);
     const ref2 = obs2.text.match(/\b(e\d+)\s+button\s+"Mutated"/)?.[1];
     assert.ok(ref2, 'fresh button ref observed');
@@ -1884,7 +1817,6 @@ test('CamoufoxHost enforces C7 role/name ref drift on read and inspect and keeps
       err => err.code === 'STALE_REF' && /changed its role or name/.test(err.message),
     );
 
-    // Closing tab 1 releases heavy buffers while retaining closed-tab STALE_REF diagnosis.
     const second = await host.execute({ action: 'open', url: 'https://c7.test/' }, caller);
     const obs3 = await host.execute({ action: 'observe', tabId: first.tabId }, caller);
     const ref3 = obs3.text.match(/\b(e\d+)\s+link\s+"Mutated"/)?.[1];
@@ -1945,7 +1877,6 @@ test('CamoufoxProcess detaches startup stdout/stderr listeners once ready and dr
     await proc.start();
     assert.equal(fakeChild.stdout.listenerCount('data'), 0, 'startup stdout listener detached after start');
     assert.equal(fakeChild.stderr.listenerCount('data'), 0, 'startup stderr listener detached after start');
-    // Post-startup chatter exceeding 64 KiB must drain without killing or closing the process.
     fakeChild.stdout.write('x'.repeat(80 * 1024));
     fakeChild.stderr.write('e'.repeat(80 * 1024));
     await new Promise(r => setImmediate(r));

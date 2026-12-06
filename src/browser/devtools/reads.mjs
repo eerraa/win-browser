@@ -6,8 +6,6 @@ import { remoteValue } from './protocol.mjs';
 
 const L = DEVTOOLS_LIMITS;
 
-// One object group per read: releasing it can never free an object that a
-// concurrent read (a console expression beside an inspect) still uses.
 let groupSequence = 0;
 
 const objectGroup = () => `independent-browser-devtools-${++groupSequence}`;
@@ -15,8 +13,6 @@ const objectGroup = () => `independent-browser-devtools-${++groupSequence}`;
 const command = (driver, signal) => (method, params = {}, sessionId) => driver.devtoolsCommand(method, params, sessionId, signal);
 
 export async function generatedScriptBytes(driver, entry, limit, signal) {
-  // Pinned Juggler ResponseStorage returns full content-decoded binary
-  // bytes as base64, or marks an evicted entry. It does no charset decoding.
   if (entry.identityEncoding && entry.exportBodySize > limit) return { status: 'over-limit' };
   const reply = await driver.jugglerResponseBody(entry.requestId, signal);
   if (reply.evicted || reply.truncated || typeof reply.base64body !== 'string') return { status: 'source-unavailable' };
@@ -76,10 +72,6 @@ export async function responseBody(driver, entry, limit, signal, { jsonOnly = fa
   return format({ bytes, text: reply.body, size, complete: !reply.truncated });
 }
 
-// The DevTools Console equivalent. V8's throwOnSideEffect is a best-effort
-// check, not a security boundary: page-defined functions and getters that V8
-// judges side-effect-free still run, so the result is reported by the page.
-// Objects come back as V8 previews.
 export async function pageRead(driver, { expression, frameId, limit = L.chars }, signal) {
   const world = frameId === undefined ? undefined : driver.pageContext(frameId);
   if (frameId !== undefined && !world) fail('STALE_FRAME', 'The frame has no current page world; observe for current frames');
@@ -92,14 +84,11 @@ export async function pageRead(driver, { expression, frameId, limit = L.chars },
     }, world?.sessionId, signal);
   } catch (error) {
     signal?.throwIfAborted();
-    // V8 ends an evaluation past its timeout with this protocol error, not
-    // with exceptionDetails.
     if (/Execution was terminated/.test(String(error?.message ?? ''))) {
       fail('SCRIPT_TIMEOUT', `The page-world read exceeded ${L.evaluationMs} ms and was terminated`);
     }
     throw error;
   } finally {
-    // Releasing a temporary object group is cleanup, not part of the result.
     driver.devtoolsCommand('Runtime.releaseObjectGroup', { objectGroup: group }, world?.sessionId).catch(() => {});
   }
   const { result, exceptionDetails } = reply;
@@ -132,7 +121,6 @@ export async function performanceSnapshot(driver, signal) {
   const send = command(driver, signal);
   const { metrics } = await send('Performance.getMetrics');
   const { frameTree } = await send('Page.getFrameTree');
-  // A private world: page scripts cannot replace the Performance API it reads.
   const { executionContextId } = await send('Page.createIsolatedWorld', {
     frameId: frameTree.frame.id, worldName: driver.devtoolsWorldName, grantUniveralAccess: false,
   });
@@ -152,8 +140,6 @@ export async function performanceSnapshot(driver, signal) {
   });
 }
 
-// Runs in the observation's isolated world on the ref's element: computed
-// layout and visibility only, no page globals and no DOM mutation.
 export const INSPECT_ELEMENT = `function(extra) {
   const cs = getComputedStyle(this), rect = this.getBoundingClientRect();
   const round = value => Math.round(value * 10) / 10;
@@ -185,9 +171,6 @@ export const INSPECT_ELEMENT = `function(extra) {
     margin: sides('margin-*'), border: sides('border-*-width'), padding: sides('padding-*'), style, visible, hiddenBy };
 }`;
 
-// Elements that observations omit (hidden, non-interactive) are reached by an
-// exact CSS selector in the frame's isolated world. Like refresh() during
-// checkpoints, this never observes, so the latest refs stay valid.
 export async function selectElement(driver, { selector, frameId }) {
   const frames = await driver.refresh();
   const frame = frameId === undefined ? frames.find(item => !item.parentId) : driver.frames.get(frameId);
@@ -204,8 +187,6 @@ export async function selectElement(driver, { selector, frameId }) {
   return { frame, objectId: found.objectId };
 }
 
-// Matched author/user-agent rules (highest precedence first) and listener
-// types. Runs in the per-tab lane like read; never observes or mutates.
 export async function inspectNode(driver, recorder, frame, objectId) {
   const session = frame.sessionId;
   const key = sessionKey(session);
@@ -217,7 +198,6 @@ export async function inspectNode(driver, recorder, frame, objectId) {
   await driver.send('DOM.getDocument', { depth: 0 }, session);
   const { nodeIds } = await driver.send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: [node.backendNodeId] }, session);
   const matched = await driver.send('CSS.getMatchedStylesForNode', { nodeId: nodeIds[0] }, session);
-  // Listeners belong to the page's main world, so resolve the node there.
   const group = objectGroup();
   const { object } = await driver.send('DOM.resolveNode', { backendNodeId: node.backendNodeId, objectGroup: group }, session);
   let listeners;

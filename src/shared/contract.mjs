@@ -14,7 +14,6 @@ const text = (value, max = 65536) => typeof value === 'string' && value.length >
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const filePaths = value => Array.isArray(value) && value.length > 0 && value.length <= 32
   && value.every(file => text(file, 32768));
-// Page-changing actions also choose their result: snapshot diff|full|none, screenshot.
 const R = ['screenshot', 'snapshot'];
 const fields = {
   status: [], open: ['url', 'sessionId', ...R], navigate: ['url', ...R],
@@ -29,17 +28,12 @@ const fields = {
   handoff: [], permissions: [], requests: [], respond: ['requestRef', 'response'], revoke: [],
   console: ['since', 'filter', 'limit', 'expression', 'frame'], network: ['since', 'filter', 'limit', 'id', 'body'],
   inspect: ['ref', 'target', 'values'], performance: [],
-  // Script runner (runner/): tabId is optional; the script may open tabs.
   run: ['script', 'timeoutMs'],
 };
-// Bounds of one script run (runner/run.mjs RUN_LIMITS).
 export const RUN_BOUNDS = Object.freeze({ scriptChars: 100000, minMs: 1000, defaultMs: 60000, maxMs: 100000 });
-// Refs (`e<n>`) are connection-wide and never recycled (D14); `frame`
-// arguments are iframe refs.
 export const REF = /^e[1-9]\d{0,9}$/;
 export const PROFILE_SLUG = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const ref = value => typeof value === 'string' && REF.test(value);
-// DevTools reads: compact rows, never an observation (devtools.mjs).
 export const devtoolsActions = new Set(['console', 'network', 'inspect', 'performance']);
 export const actions = Object.freeze(Object.keys(fields));
 export const inputActions = new Set(['create_session', 'close_session', 'navigate', 'click', 'fill', 'type', 'press', 'select', 'scroll', 'evaluate', 'upload', 'handle_dialog', 'respond']);
@@ -69,8 +63,6 @@ export function pageURL(value) {
   return url.href;
 }
 
-// Human address-bar text: an explicit http(s) URL, or a bare host that
-// defaults to https (http for loopback). Anything else is not navigated.
 export function addressURL(value) {
   if (typeof value !== 'string') return null;
   const input = value.trim();
@@ -139,8 +131,6 @@ export function validateArgs(args) {
   if (args.action === 'observe') {
     if (args.mode !== undefined && !['default', 'full', 'text'].includes(args.mode)) fail('INVALID_ARGUMENT', 'mode must be default, full or text');
     if (args.find !== undefined && (!text(args.find, 500) || !args.find.trim())) fail('INVALID_ARGUMENT', 'find must be a nonempty string of at most 500 characters');
-    // The matcher would compile /…/ as a regular expression in the browser
-    // host process, where a catastrophic pattern could freeze Stop; words only.
     if (args.find !== undefined && /^\/.+\/[a-z]*$/s.test(args.find.trim())) fail('INVALID_ARGUMENT', 'find takes words, not regular expressions');
     if (args.scope !== undefined && !ref(args.scope)) fail('INVALID_ARGUMENT', 'scope must be a ref');
     if (args.depth !== undefined && !(Number.isSafeInteger(args.depth) && args.depth >= 0 && args.depth <= 20)) fail('INVALID_ARGUMENT', 'depth is 0–20');
@@ -215,7 +205,6 @@ export function validateArgs(args) {
   return args;
 }
 
-// target.frameId is the CDP frame resolved from target.frame by the host.
 export function matchesTarget(element, target) {
   if (target.frameId && target.frameId !== element.frameId) return false;
   const match = (a, b) => target.exact === true ? a === b : a.toLocaleLowerCase().includes(b.toLocaleLowerCase());

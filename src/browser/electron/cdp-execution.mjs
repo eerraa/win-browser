@@ -3,14 +3,11 @@
 // Independent fork; Mixdog changes after that commit are not tracked
 // (third_party/mixdog/provenance.json).
 // Changed: TypeScript types removed; the CDP request timeout the original
-// imports from `./command` is a local constant.
+// imports from `./command` is a local constant; code comments removed.
 
-/** A cancelled reply is not proof that Chromium stopped. Fence subsequent
- * commands until the original dispatch and any termination request settle. */
 const CDP_REQUEST_TIMEOUT_MS = 15_000;
 
 const EXECUTION_METHODS = new Set(['Runtime.evaluate', 'Runtime.callFunctionOn']);
-// These release an already-blocked operation rather than start another input.
 const CLEANUP_METHODS = new Set([
   'Runtime.terminateExecution',
   'Runtime.releaseObject',
@@ -23,21 +20,10 @@ const CLEANUP_METHODS = new Set([
 ]);
 const CLEANUP_TIMEOUT_MS = 2_000;
 
-/**
- * `host.bounded(promise, timeoutMs, label, signal?, onTimeout?)` bounds a wait,
- * `host.diagnostic(guest, message)` reports, and the optional
- * `host.awaitingDialog(guest)` says the page is parked on a dialog the host has
- * yet to answer.
- */
 export function createBrowserCdpExecution(host) {
   const settling = new WeakMap();
-  /** Commands in flight per child session, settled when that session ends. */
   const inFlight = new WeakMap();
 
-  /** A child target detached: its frame was removed or replaced, so nothing
-   *  of its document can still run. Chromium never answers a command that was
-   *  in flight on it (the reply only comes once the whole page is destroyed),
-   *  which would hold the fence on this page forever; settle those here. */
   function endSession(guest, sessionId) {
     const sessions = inFlight.get(guest);
     const pending = sessions?.get(sessionId);
@@ -99,8 +85,6 @@ export function createBrowserCdpExecution(host) {
   ) {
     signal?.throwIfAborted();
     if (!CLEANUP_METHODS.has(method)) {
-      // Recheck after each wait: another concurrent observation may have been
-      // interrupted while this one was waiting for the previous generation.
       while (settling.has(guest)) await waitForIdle(guest, signal);
     }
     signal?.throwIfAborted();
@@ -111,10 +95,6 @@ export function createBrowserCdpExecution(host) {
       if (interrupted) return;
       interrupted = true;
       const previous = settling.get(guest);
-      // A script stuck behind an open dialog is waiting for handle_dialog, not
-      // running away. Termination cannot land while the dialog holds it, so V8
-      // keeps the request and kills the script the moment the answer arrives —
-      // the page never sees the value handle_dialog reported as delivered.
       const terminate =
         EXECUTION_METHODS.has(method) && !host.awaitingDialog?.(guest)
           ? Promise.resolve()
@@ -131,15 +111,11 @@ export function createBrowserCdpExecution(host) {
           : Promise.resolve();
       const barrier = Promise.allSettled([previous, dispatch, terminate]).then(() => undefined);
       settling.set(guest, barrier);
-      // A cleanup timeout does not remove the fence. The actual old dispatch
-      // must finish, be rejected by navigation/destruction, or lose its child
-      // target (endSession) before reuse.
       void barrier.then(() => {
         if (settling.get(guest) === barrier) settling.delete(guest);
       });
     };
     signal?.addEventListener('abort', interrupt, { once: true });
-    // A synchronous bridge implementation can cancel during sendCommand.
     if (signal?.aborted) interrupt();
     try {
       return await host.bounded(dispatch, timeoutMs, `CDP ${method}`, signal, () => {

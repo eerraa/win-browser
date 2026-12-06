@@ -18,7 +18,6 @@ import { DEFAULT_CAMOUFOX_PROVENANCE } from '../../src/shared/paths.mjs';
 const PIN_ID = `${DEFAULT_CAMOUFOX_PROVENANCE.version}-${DEFAULT_CAMOUFOX_PROVENANCE.build}`;
 const PIN_SHA = DEFAULT_CAMOUFOX_PROVENANCE.asset.sha256;
 
-// A release folder as `package:clean --release` lays it out, with a few files.
 async function release(parent, version, files = { 'bin/bridge.exe': `bridge ${version}`, 'browser-policy.json': `{"version":1,"mode":"delegated","release":"${version}"}` }) {
   const directory = path.join(parent, `release-v${version}`);
   const sums = [];
@@ -114,7 +113,6 @@ test('verified Camoufox engine installs under win-browser/engines/camoufox/<pin>
   assert.equal(first.sharedCamoufox, expectedEngine);
   assert.equal(await readFile(path.join(expectedEngine, 'camoufox.exe'), 'utf8'), 'cfx-bin');
 
-  // Unverified source without sha256 is refused.
   const badSrc = path.join(directory, 'camoufox-bad');
   await mkdir(badSrc, { recursive: true });
   await writeFile(path.join(badSrc, 'camoufox.exe'), 'bad');
@@ -124,7 +122,6 @@ test('verified Camoufox engine installs under win-browser/engines/camoufox/<pin>
     /does not contain verified pinned Camoufox/,
   );
 
-  // Upgrading to 1.0.1 reuses the single versioned engine without touching the verified version folder.
   const second = await install({ root, release: await release(directory, '1.0.1'), running: idle, camoufoxSource: cfxSrc });
   assert.equal(second.sharedCamoufox, expectedEngine);
   assert.equal(second.camoufoxEngine.status, 'reused');
@@ -136,10 +133,6 @@ test('migrates legacy v0.7.0 junction layout safely while live processes run, ad
   const { directory, root } = await workspace(t);
   const sharedElectron = 'electron-44.9.1-payload'.repeat(1024);
 
-  // Construct legacy v0.7.0 layout:
-  //   Apps/win-browser -> Apps/win-browser-versions/v0.7.0/win-browser
-  //   Apps/win-browser-versions/v0.6.11/win-browser (idle)
-  //   Apps/win-browser-runtime/camoufox (pinned 158.0.1-beta.41)
   const legacyV7 = path.join(root, LEGACY_VERSIONS, 'v0.7.0', 'win-browser');
   const legacyV6 = path.join(root, LEGACY_VERSIONS, 'v0.6.11', 'win-browser');
   const legacyCfx = path.join(root, LEGACY_RUNTIME, 'camoufox');
@@ -159,7 +152,6 @@ test('migrates legacy v0.7.0 junction layout safely while live processes run, ad
     'runtime/electron.exe': sharedElectron,
   });
 
-  // Live v0.7.0 Electron process is still running during migration.
   const runningV7 = () => [path.join(legacyV7, 'runtime', 'electron.exe').toLowerCase()];
   const migrated = await install({ root, release: rel8, running: runningV7 });
 
@@ -171,7 +163,6 @@ test('migrates legacy v0.7.0 junction layout safely while live processes run, ad
   assert.deepEqual(migrated.legacyInUse, ['v0.7.0']);
   assert.equal(migrated.legacyRuntimeRemoved, undefined, 'legacy win-browser-runtime stays while v0.7.0 is in use');
 
-  // Camoufox adopted via NTFS hard links (same inode) while legacy copy stays intact for live v0.7.0!
   const adoptedCfx = path.join(homeOf(root), ENGINES_DIR, 'camoufox', PIN_ID, 'camoufox.exe');
   assert.equal(migrated.camoufoxEngine.status, 'legacy-adopted');
   const stOldCfx = await stat(path.join(legacyCfx, 'camoufox.exe'), { bigint: true });
@@ -179,7 +170,6 @@ test('migrates legacy v0.7.0 junction layout safely while live processes run, ad
   assert.equal(stOldCfx.ino, stNewCfx.ino, 'adopted Camoufox shares NTFS inode with legacy copy');
   assert.equal(await readFile(path.join(legacyCfx, 'camoufox.exe'), 'utf8'), 'camoufox-158-bin');
 
-  // Once v0.7.0 exits, a follow-up install removes legacy versions & legacy runtime while keeping new engines intact.
   const cleanup = await install({ root, release: rel8, running: idle });
   assert.equal(cleanup.copied, false);
   assert.deepEqual(cleanup.legacyPruned, ['v0.7.0']);

@@ -21,7 +21,6 @@ test('user-preferences.json loads, validates strictly, persists atomically, and 
   const raw = JSON.parse(await readFile(path.join(root, PREFERENCES_FILE), 'utf8'));
   assert.deepEqual(raw, { version: 1, automationMode: 'elevated' });
 
-  // Concurrent writes serialize cleanly without leaving temp files behind
   await Promise.all([
     saveUserPreferences(root, { automationMode: 'standard' }),
     saveUserPreferences(root, { automationMode: 'elevated' }),
@@ -29,7 +28,6 @@ test('user-preferences.json loads, validates strictly, persists atomically, and 
   ]);
   assert.equal((await loadUserPreferences(root)).automationMode, 'standard');
 
-  // Unknown key / wrong version / invalid mode / malformed JSON all fail closed
   for (const bad of [
     '{',
     JSON.stringify({ version: 2, automationMode: 'elevated' }),
@@ -53,37 +51,30 @@ test('resolveAutomationMode enforces strict precedence: env > policy > user-pref
   const savedElevated = { ok: true, found: true, automationMode: 'elevated', reason: null };
   const corruptPref = { ok: false, found: true, automationMode: null, reason: 'bad json' };
 
-  // Hard ceiling: explicit env=standard beats saved elevated user preference
   assert.deepEqual(
     resolveAutomationMode({ envMode: 'standard', policy: validDefaultPolicy, prefs: savedElevated }),
     { mode: 'standard', source: 'env', pinned: true, pinnedStandard: true, preferenceReason: null },
   );
-  // Explicit env=elevated wins
   assert.deepEqual(
     resolveAutomationMode({ envMode: 'elevated', policy: pinnedStandardPolicy, prefs: corruptPref }),
     { mode: 'elevated', source: 'env', pinned: true, pinnedStandard: false, preferenceReason: 'bad json' },
   );
-  // Invalid browser-policy.json NEVER falls through to saved elevated preference
   const badPol = resolveAutomationMode({ envMode: null, policy: invalidPolicy, prefs: savedElevated });
   assert.equal(badPol.mode, 'standard');
   assert.equal(badPol.source, 'policy-invalid');
   assert.equal(badPol.pinned, true);
-  // Explicit policy=standard pins standard over saved elevated preference
   const polStd = resolveAutomationMode({ envMode: null, policy: pinnedStandardPolicy, prefs: savedElevated });
   assert.equal(polStd.mode, 'standard');
   assert.equal(polStd.source, 'policy');
   assert.equal(polStd.pinned, true);
-  // Explicit policy=elevated wins when env unset
   const polElev = resolveAutomationMode({ envMode: null, policy: pinnedElevatedPolicy, prefs: { ok: true, found: false, automationMode: null } });
   assert.equal(polElev.mode, 'elevated');
   assert.equal(polElev.source, 'policy');
   assert.equal(polElev.pinned, true);
-  // Valid policy omitting automationMode honors saved elevated user preference
   const prefElev = resolveAutomationMode({ envMode: null, policy: validDefaultPolicy, prefs: savedElevated });
   assert.equal(prefElev.mode, 'elevated');
   assert.equal(prefElev.source, 'user-preference');
   assert.equal(prefElev.pinned, false);
-  // Corrupt preference fails closed to standard with diagnostic reason
   const badPref = resolveAutomationMode({ envMode: null, policy: validDefaultPolicy, prefs: corruptPref });
   assert.equal(badPref.mode, 'standard');
   assert.equal(badPref.source, 'user-preference-invalid');
@@ -107,12 +98,10 @@ test('isProtectedInternalPath blocks profile, preference, and endpoint files whi
   assert.equal(isProtectedInternalPath(path.join(connDir, 'profiles', 'camoufox', 'cookies.sqlite'), opts), true);
   assert.equal(isProtectedInternalPath(path.join(connDir, 'electron', 'Cookies'), opts), true);
 
-  // Ordinary downloads and non-internal files remain uploadable
   assert.equal(isProtectedInternalPath(path.join(connDir, 'downloads', 'abc', 'report.txt'), opts), false);
   assert.equal(isProtectedInternalPath(path.join(root, 'packaged-attachment.txt'), opts), false);
   assert.equal(isProtectedInternalPath(path.join(os.tmpdir(), 'outside.txt'), opts), false);
 
-  // Symlinked user-preferences.json is refused by loadUserPreferences
   const outside = path.join(root, 'outside.json');
   await writeFile(outside, JSON.stringify({ version: 1, automationMode: 'elevated' }), 'utf8');
   try {
@@ -121,7 +110,6 @@ test('isProtectedInternalPath blocks profile, preference, and endpoint files whi
     assert.equal(res.ok, false);
     assert.match(res.reason, /non-symlink/i);
   } catch (err) {
-    // Windows without Developer Mode may return EPERM on file symlinks; skip symlink assertion only then.
     if (err?.code !== 'EPERM') throw err;
   }
 });

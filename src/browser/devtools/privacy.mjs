@@ -10,7 +10,6 @@ export class PrivacyWindows {
     const now = Date.now();
     const open = this.#windows.at(-1);
     if (open && open.end === undefined) {
-      // A clock step while private widens the window, never narrows it.
       open.start = Math.min(open.start, now);
       open.latest = Math.max(open.latest, now);
       if (allowed) open.end = open.latest;
