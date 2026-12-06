@@ -5,6 +5,7 @@
 // element inspection and a performance snapshot. Outputs are compact rows:
 // they never carry observations or screenshots and never invalidate refs.
 // Nothing produced while the person controls the page is recorded or exposed.
+import { createHmac, randomBytes } from 'node:crypto';
 import { fail } from '../shared/contract.mjs';
 import { ANALYSIS_LIMITS } from '../shared/analysis-contract.mjs';
 import { clip, maskCompleteJson, redactBody, redactClip, redactHeaders, redactText, redactURL } from './redact.mjs';
@@ -41,6 +42,9 @@ const mime = value => /^[a-z0-9!#$&^_.+-]{1,63}\/[a-z0-9!#$&^_.+-]{1,63}$/.test(
 const safeMime = value => mime(String(value ?? '').split(';', 1)[0].trim().toLowerCase());
 const isJson = type => type === 'application/json' || /^application\/[^/]+\+json$/.test(type);
 const HTTP_TERMINAL = new Set(['done', 'fail', 'redirected']);
+const HTTP_PROTOCOLS = ['http:', 'https:'];
+const SOURCE_URL_CHARS = 8192;
+const STACK_CHARS = 32 * 1024;
 
 function exportUrl(value, protocols) {
   try {
@@ -49,6 +53,54 @@ function exportUrl(value, protocols) {
     url.username = url.password = url.search = url.hash = '';
     return redactText(url.href).slice(0, L.storedURL);
   } catch { return null; }
+}
+
+function exportHttp(e, url, bodies, sharedRevision) {
+  return {
+    id: e.id, rev: e.rev, sharedRevision,
+    url, method: e.m, status: e.s, type: safeMime(e.mt || header(e.resHeaders, 'content-type')),
+    protocol: e.proto, wall: e.wall, elapsed: e.ms, timings: { ...(e.exportTimings ?? e.timing) },
+    bodySize: e.exportBodySize, transferSize: e.exportTransferSize ?? e.transferSize, contentSize: e.exportContentSize,
+    redirectFrom: e.exportRedirectFrom ?? e.redirectFrom, redirectTo: e.exportRedirectTo ?? e.redirectTo,
+    requestType: e.requestMime ?? safeMime(header(e.reqHeaders, 'content-type')),
+    hasRequestBody: Boolean(e.hasBody || e.body !== undefined || header(e.reqHeaders, 'content-length') > 0),
+    requestJson: bodies ? e.requestJson : undefined,
+  };
+}
+
+function evidenceHeaders(headers) {
+  return Object.fromEntries(['content-type', 'content-encoding', 'cache-control']
+    .map(name => [name, header(headers, name)]).filter(([, value]) => value !== undefined));
+}
+
+function firefoxPosition(url, line, column, digest) {
+  if (typeof url !== 'string' || url.length > SOURCE_URL_CHARS || !url
+    || !Number.isSafeInteger(line) || line < 1 || !Number.isSafeInteger(column) || column < 1) return undefined;
+  const httpUrl = !url.includes(' > ') && exportUrl(url, HTTP_PROTOCOLS);
+  const scheme = /^[a-z][a-z0-9+.-]{0,20}:/i.exec(url)?.[0];
+  return { url: httpUrl || scheme || '<anonymous>', line, column, urlKey: httpUrl ? digest(url) : undefined };
+}
+
+// SavedFrame.formatStack uses function@url:line:column, with one-based
+// UTF-16 coordinates. Juggler's separate ScriptLocation is zero-based.
+function firefoxStack(stack, digest) {
+  const prefix = String(stack ?? '').slice(0, STACK_CHARS + 1);
+  const lines = prefix.split('\n');
+  if (prefix.length > STACK_CHARS) lines.pop();
+  const frames = [];
+  for (const raw of lines) {
+    if (frames.length === 8) break;
+    const line = raw.trim();
+    const at = line.indexOf('@');
+    if (at < 0) continue;
+    const column = line.lastIndexOf(':');
+    const row = line.lastIndexOf(':', column - 1);
+    if (row <= at || column <= row || !/^\d{1,10}$/.test(line.slice(row + 1, column))
+      || !/^\d{1,10}$/.test(line.slice(column + 1))) continue;
+    const position = firefoxPosition(line.slice(at + 1, row), Number(line.slice(row + 1, column)), Number(line.slice(column + 1)), digest);
+    if (position) frames.push({ ...position, functionName: redactClip(line.slice(0, at), 100) || undefined });
+  }
+  return frames;
 }
 
 function requestJson(text, headers, type, postDataEntries) {
@@ -236,6 +288,12 @@ export class DevToolsRecorder {
   #sharedRevision = 0;
   #droppedFrames = 0;
   #attached = false;
+  #frames = new Map();
+  #nextFrame = 0;
+  #nextDocument = 0;
+  #urlSecret;
+  #consoleEvidence = new WeakMap();
+  #workers = new Map();
 
   constructor(mode, targetType, shared) {
     this.mode = mode;
@@ -311,6 +369,11 @@ export class DevToolsRecorder {
     }
     return page;
   }
+
+  sharedEvidenceGate() {
+    this.boundary();
+    return { allowed: this.#sharedAllowed, revision: this.#sharedRevision };
+  }
   #freeze(entry) {
     entry.st = 'incomplete';
     entry.rev = ++this.#rev;
@@ -349,10 +412,12 @@ export class DevToolsRecorder {
   #contextFrame(sessionId, contextId) {
     return contextId === undefined ? undefined : this.#contexts.get(`${sessionKey(sessionId)}:${contextId}`);
   }
-  #log(row) {
+  #log(row, evidence) {
     row.i = ++this.#seq;
     row.msg = redactClip(row.msg, L.message);
-    this.#console.push(compact(row));
+    const stored = compact(row);
+    if (evidence) this.#consoleEvidence.set(stored, evidence);
+    this.#console.push(stored);
     if (this.#console.length > L.console) { this.#console.shift(); this.#dropped.console++; }
   }
   // Request IDs are browser-wide: a frame document or worker script starts on
@@ -558,6 +623,9 @@ export class DevToolsRecorder {
     if (entry.st === 'run') this.#running.add(entry);
     if (this.#network.length > L.network) {
       const evicted = this.#network.shift();
+      if (evicted.investigation?.document && evicted.investigation.urlKey) {
+        evicted.investigation.document.networkEvicted = true;
+      }
       this.#ids.delete(evicted.id);
       this.#running.delete(evicted);
       if (this.#requests.get(evicted.key) === evicted) this.#requests.delete(evicted.key);
@@ -570,11 +638,69 @@ export class DevToolsRecorder {
     }
   }
 
+  #urlKey = url => {
+    this.#urlSecret ??= randomBytes(32);
+    return createHmac('sha256', this.#urlSecret).update(url).digest('hex');
+  };
+
+  #jugglerDocument(method, params) {
+    const frame = this.#frames.get(params.frameId ?? params.auxData?.frameId);
+    switch (method) {
+      case 'Page.frameAttached':
+        if (!frame) this.#frames.set(params.frameId, {
+          id: ++this.#nextFrame, scope: params.parentFrameId ? 'subframe' : 'page',
+        });
+        break;
+      case 'Page.frameDetached':
+        this.#frames.delete(params.frameId);
+        break;
+      case 'Page.navigationStarted':
+        if (frame && frame.pending?.navigationId !== params.navigationId) frame.pending = { navigationId: params.navigationId };
+        break;
+      case 'Page.navigationAborted':
+        if (frame?.pending && frame.pending.navigationId === params.navigationId) frame.pending = null;
+        break;
+      case 'Page.navigationCommitted':
+        if (frame) {
+          const document = frame.pending && frame.pending.navigationId === params.navigationId ? frame.pending : {};
+          document.id = ++this.#nextDocument;
+          frame.document = document;
+          frame.pending = null;
+          if (frame.context && !frame.context.document) frame.context.document = document;
+          if (frame.context?.document !== document) frame.context = null;
+        }
+        break;
+      case 'Runtime.executionContextCreated':
+        if (frame && !params.auxData?.name) frame.context = { id: params.executionContextId };
+        break;
+      case 'Runtime.executionContextDestroyed':
+        for (const item of this.#frames.values()) if (item.context?.id === params.executionContextId) item.context = null;
+        break;
+      case 'Runtime.executionContextsCleared':
+        for (const item of this.#frames.values()) item.context = null;
+        break;
+      case 'Page.workerCreated':
+        // Juggler also reports worker errors as frame-only uncaughtError
+        // events. An owner frame does not establish a document emitter.
+        if (frame) frame.workerObserved = true;
+        this.#workers.set(params.workerId, ++this.#nextFrame);
+        break;
+      case 'Page.workerDestroyed':
+        this.#workers.delete(params.workerId);
+        break;
+    }
+  }
+
+  #frameEvidence(frame, document) {
+    return { scope: frame?.scope ?? 'unknown', frame: frame?.id, document };
+  }
+
   /**
    * Record Camoufox/Firefox Juggler protocol events into the exact same bounded
    * console/network rings, privacy windows, and linear redaction pipeline.
    */
   recordJuggler(method, params = {}, sessionId) {
+    this.#jugglerDocument(method, params);
     if (method === 'Runtime.executionContextCreated') {
       if (!params.auxData?.name) {
         this.#contexts.set(`${sessionKey(sessionId)}:${params.executionContextId}`, params.auxData?.frameId);
@@ -598,25 +724,33 @@ export class DevToolsRecorder {
       if (params.type === 'endGroup') return;
       if (!this.#pageWorld(sessionId, params.executionContextId) || !this.#admit('console', Date.now(), sessionId)) return;
       const loc = params.location;
+      const frame = this.#frames.get(this.#contextFrame(sessionId, params.executionContextId));
+      const document = frame?.context?.id === params.executionContextId ? frame?.context?.document : undefined;
       this.#log({
         lv: CONSOLE_LEVELS[params.type] ?? 'log',
         msg: consoleText(params.args),
         at: loc?.url ? location(loc) : undefined,
         in: this.#target(sessionId, this.#contextFrame(sessionId, params.executionContextId)),
-      });
+      }, { ...this.#frameEvidence(frame, document), received: performance.now(),
+        location: loc && firefoxPosition(loc.url, loc.lineNumber + 1, loc.columnNumber + 1, this.#urlKey) });
       return;
     }
     if (method === 'Page.uncaughtError') {
       if (!this.#admit('console', Date.now(), sessionId)) return;
       const loc = params.location;
       const stackLines = String(params.stack ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const frame = this.#frames.get(params.frameId);
+      const document = frame && !frame.pending && frame.context?.document === frame.document ? frame.document : undefined;
+      const workerAmbiguous = Boolean(frame?.workerObserved);
       this.#log({
         lv: 'error', k: 'exception',
         msg: firstLine(String(params.message ?? 'Uncaught error').slice(0, L.message * 2)),
         at: loc?.url ? location(loc) : undefined,
         stack: stackLines.length ? stackLines.slice(0, L.stack).map(line => clip(redactText(line), 160)) : undefined,
         in: this.#target(sessionId, params.frameId),
-      });
+      }, { ...(workerAmbiguous ? { scope: 'unknown', frame: frame?.id, workerAmbiguous } : this.#frameEvidence(frame, document)),
+        received: performance.now(), stack: firefoxStack(params.stack, this.#urlKey),
+        location: loc && firefoxPosition(loc.url, loc.lineNumber + 1, loc.columnNumber + 1, this.#urlKey) });
       return;
     }
     if (method === 'Page.dispatchMessageFromWorker') {
@@ -632,7 +766,8 @@ export class DevToolsRecorder {
           msg: consoleText(msg.args),
           at: loc?.url ? location(loc) : undefined,
           in: 'worker',
-        });
+        }, { scope: 'worker', frame: this.#workers.get(params.workerId),
+          location: loc && firefoxPosition(loc.url, loc.lineNumber + 1, loc.columnNumber + 1, this.#urlKey) });
       }
       return;
     }
@@ -659,11 +794,23 @@ export class DevToolsRecorder {
       const postBytes = params.postData === undefined ? undefined : Buffer.from(params.postData, 'base64');
       const rawPost = postBytes?.toString('utf8');
       const requestMime = safeMime(header(headers, 'content-type'));
+      const frame = this.#frames.get(params.frameId);
+      const resource = mapJugglerCause(params.cause, params.internalCause);
+      const navigation = params.navigationId !== undefined || resource === 'document' || resource === 'iframe';
+      // Network events for a new child frame can be replayed as soon as
+      // frameAttached arrives, ahead of navigationStarted.
+      if (frame && params.navigationId !== undefined && !frame.pending && !frame.document) {
+        frame.pending = { navigationId: params.navigationId };
+      }
+      const document = navigation
+        ? (frame?.pending && frame.pending.navigationId === params.navigationId ? frame.pending : undefined)
+        : (frame && !frame.pending && !frame.workerObserved && frame.context?.document === frame.document ? frame.document : undefined);
+      const worker = /WORKER/i.test(params.internalCause ?? '');
       const entry = {
         id: `n${++this.#nextId}`, key, source: 'juggler', session: sessionId, requestId: key,
         url: clip(redactURL(params.url), L.storedURL),
         m: clip(params.method || 'GET', 20),
-        ty: mapJugglerCause(params.cause, params.internalCause),
+        ty: resource,
         st: 'run', t0: now / 1000, wall: now,
         reqHeaders: redactHeaders(headers),
         body: rawPost === undefined ? undefined : redactBody(rawPost, L.requestBody),
@@ -671,6 +818,12 @@ export class DevToolsRecorder {
         in: this.#target(sessionId, params.frameId),
         redirectFrom: redirectedFrom?.id,
         requestMime, requestJson: requestJson(postBytes?.equals(Buffer.from(rawPost)) ? rawPost : undefined, headers, requestMime),
+        investigation: {
+          ...(worker ? { scope: 'worker' } : redirectedFrom?.investigation && !frame
+            ? { scope: redirectedFrom.investigation.scope, frame: redirectedFrom.investigation.frame, document: redirectedFrom.investigation.document }
+            : this.#frameEvidence(frame, document)),
+          urlKey: typeof params.url === 'string' && params.url.length <= SOURCE_URL_CHARS ? this.#urlKey(params.url) : undefined,
+        },
       };
       if (redirectedFrom) redirectedFrom.redirectTo = entry.id;
       this.#pushNetwork(entry);
@@ -713,6 +866,7 @@ export class DevToolsRecorder {
       const entry = this.#requests.get(params.requestId);
       if (!entry || !this.boundary() || (entry.st !== 'run' && entry.st !== 'redirected')) return;
       if (entry.st !== 'redirected') entry.st = entry.redirectTo ? 'redirected' : 'done';
+      entry.completedAt = performance.now();
       entry.sz = params.encodedBodySize ?? params.transferSize ?? entry.sz;
       entry.transferSize = params.transferSize;
       entry.exportBodySize = params.encodedBodySize;
@@ -853,7 +1007,8 @@ export class DevToolsRecorder {
         msg: args.join(' '),
         at: item.filename ? location({ url: item.filename, lineNumber: Math.max(0, (item.lineNumber ?? 1) - 1), columnNumber: Math.max(0, (item.columnNumber ?? 1) - 1) }) : undefined,
         in: targetType,
-      });
+      }, { scope: targetType, shared: true, wall,
+        location: firefoxPosition(item.filename, item.lineNumber, item.columnNumber, this.#urlKey) });
       return;
     }
     if (resourceType !== 'network-event') return;
@@ -998,16 +1153,7 @@ export class DevToolsRecorder {
       const url = exportUrl(entry.url, ['http:', 'https:']);
       if (url && HTTP_TERMINAL.has(entry.st)) http.push({ entry, url });
     }
-    const entries = http.slice(-A.httpEntries).map(({ entry: e, url }) => ({
-      id: e.id, rev: e.rev, sharedRevision: this.#sharedRevision,
-      url, method: e.m, status: e.s, type: safeMime(e.mt || header(e.resHeaders, 'content-type')),
-      protocol: e.proto, wall: e.wall, elapsed: e.ms, timings: { ...(e.exportTimings ?? e.timing) },
-      bodySize: e.exportBodySize, transferSize: e.exportTransferSize ?? e.transferSize, contentSize: e.exportContentSize,
-      redirectFrom: e.exportRedirectFrom ?? e.redirectFrom, redirectTo: e.exportRedirectTo ?? e.redirectTo,
-      requestType: e.requestMime ?? safeMime(header(e.reqHeaders, 'content-type')),
-      hasRequestBody: Boolean(e.hasBody || e.body !== undefined || header(e.reqHeaders, 'content-length') > 0),
-      requestJson: bodies ? e.requestJson : undefined,
-    }));
+    const entries = http.slice(-A.httpEntries).map(({ entry, url }) => exportHttp(entry, url, bodies, this.#sharedRevision));
     const selected = sockets.slice(-A.webSocketConnections);
     const frames = selected.flatMap(({ entry, url }, index) => entry.ws.frames.slice(-A.framesPerConnection)
       .map(frame => ({ socketId: `ws${index + 1}`, url, direction: frame.dir, bytes: frame.sz,
@@ -1017,6 +1163,48 @@ export class DevToolsRecorder {
       withheld: this.#withheld.network, incomplete,
       omitted: http.length - entries.length + sockets.length - selected.length
         + selected.reduce((sum, { entry }) => sum + Math.max(0, entry.ws.frames.length - A.framesPerConnection), 0),
+    } };
+  }
+
+  investigationSnapshot({ bodies, sources, maxRows }) {
+    this.boundary();
+    const network = [];
+    const scripts = new Map();
+    const console = [];
+    const capturedAt = new Date().toISOString();
+    let incomplete = 0;
+    const scopeOf = e => e.investigation ?? { scope: e.in ?? 'unknown' };
+    for (const entry of this.#network) {
+      if (entry.ws) continue;
+      const live = entry.st === 'run' || entry.st === 'incomplete';
+      if (live) incomplete++;
+      const scope = scopeOf(entry);
+      const eligible = !this.#frozen.has(entry.key) && !this.#windows.holds(entry.wall)
+        && !(entry.shared && (!this.#sharedAllowed || this.shared.holds(entry.wall)));
+      const url = exportUrl(entry.url, HTTP_PROTOCOLS);
+      if (!url) continue;
+      const provenance = { scope: scope.scope, frame: scope.frame, document: scope.document?.id };
+      const row = { ...exportHttp(entry, url, bodies, this.#sharedRevision),
+        state: entry.st, resource: entry.ty, provenance, shared: Boolean(entry.shared), completedAt: entry.completedAt,
+        requestHeaders: evidenceHeaders(entry.reqHeaders), responseHeaders: evidenceHeaders(entry.resHeaders) };
+      if (eligible && HTTP_TERMINAL.has(entry.st)) network.push(row);
+      if (sources && scope.urlKey && scope.frame !== undefined && row.resource === 'script') {
+        const key = `${scope.frame}:${scope.urlKey}`;
+        if (!scripts.has(key)) scripts.set(key, []);
+        scripts.get(key).push({ row, eligible, document: scope.document?.id });
+      }
+    }
+    for (const row of this.#console) {
+      const evidence = this.#consoleEvidence.get(row);
+      if (!evidence || (evidence.shared && (!this.#sharedAllowed || this.shared.holds(evidence.wall)))) continue;
+      const { scope, frame, document, received, location, stack, shared, workerAmbiguous } = evidence;
+      console.push({ level: row.lv, message: row.msg, kind: row.k ?? 'message', location, stack, shared: Boolean(shared),
+        workerAmbiguous, received, provenance: { scope, frame, document: document?.id },
+        networkEvicted: Boolean(document?.networkEvicted) });
+    }
+    return { capturedAt, scripts, network: network.slice(-maxRows), console: console.slice(-maxRows), counts: {
+      incomplete, dropped: { ...this.#dropped }, withheld: { ...this.#withheld },
+      omitted: { network: Math.max(0, network.length - maxRows), console: Math.max(0, console.length - maxRows) },
     } };
   }
 
@@ -1032,6 +1220,18 @@ export class DevToolsRecorder {
 }
 
 const command = (driver, signal) => (method, params = {}, sessionId) => driver.devtoolsCommand(method, params, sessionId, signal);
+
+export async function generatedScriptBytes(driver, entry, limit, signal) {
+  // Pinned Juggler ResponseStorage returns full content-decoded binary
+  // bytes as base64, or marks an evicted entry. It does no charset decoding.
+  const reply = await driver.jugglerResponseBody(entry.requestId, signal);
+  if (reply.evicted || reply.truncated || typeof reply.base64body !== 'string') return { status: 'source-unavailable' };
+  if (reply.base64body.length > Math.ceil(limit / 3) * 4) return { status: 'over-limit' };
+  const bytes = Buffer.from(reply.base64body, 'base64');
+  if (bytes.length > limit) return { status: 'over-limit' };
+  if (!bytes.length || bytes.toString('base64') !== reply.base64body) return { status: 'source-unavailable' };
+  return { bytes };
+}
 
 export async function responseBody(driver, entry, limit, signal, { jsonOnly = false } = {}) {
   const format = ({ bytes, text, mt = entry.mt, size, complete = true }) => {

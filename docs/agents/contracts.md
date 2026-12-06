@@ -306,6 +306,11 @@ or protocol collection. The existing R23 live-tab export keeps its own contract.
   document is unknown. Console rows use their recorded frame/context identity.
   Keep page, subframe and worker scopes distinct. Use snapshot-local evidence
   and stack frame IDs in output.
+  Juggler links document requests and commits with `navigationId`. A
+  subresource arriving during that transition without a link stays unknown.
+  A frame that has reported a worker does not identify the emitter of a
+  frame-only exception or of a request without explicit worker or navigation
+  provenance.
 - Before clipping the existing console output, project structured exception
   frames from the recognized Firefox stack format. Bound parsing to eight
   frames per record and keep the timestamp clock basis. Call-site-only
