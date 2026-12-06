@@ -33,6 +33,7 @@ with Owns, Not here and Update when.
 | `docs/agents/testing.md` | suites, prerequisites, expected counts, Electron substitute, live harnesses, where to add tests, real-device check procedure, test rules | criteria and their status, build steps | verifying a change |
 | `docs/agents/build-release.md` | pins, build and package pipeline, clean package build, versioning, release, licensing upkeep | notice texts, verification | building, packaging, upgrading, releasing |
 | `docs/agents/decisions.md` | rationale, rejected alternatives, revisit triggers (D1–D46) | the rules themselves | proposing a design change; "why not X?" |
+| `docs/agents/plan.md` | planned phases after the current work: scope, order, entry conditions, the docs and tests each phase changes; contract simplification and comment cleanup | rules, rationale, procedures | choosing or scoping the next work |
 | `README.md`, `README.ko.md` | end-user overview, architecture, Quick Start, safety (English + Korean, both shipped); extended reference in `docs/usage.md` / `docs/usage.ko.md` | maintainer detail | user-visible behavior changes |
 | `THIRD_PARTY_NOTICES.md` | third-party provenance and licenses (shipped) | when to update it (`build-release.md` Licensing) | pins, derived Mixdog files or patches change |
 
@@ -40,6 +41,7 @@ Doc rules:
 - Update the owning doc in the same change as the code; the Edit table lists the docs per request.
 - Cite `path` + symbol, never line numbers. Tables and paths over prose.
 - No progress notes, work logs or histories in docs; real-device status per criterion lives in `requirements.md`.
+- Code carries no comments. Module roles, symbols and rationale belong in the data maps (`architecture.md` Module map, `change-map.md`, `decisions.md`); license notices required by R13 stay. Existing comments go through the cleanup in `plan.md`.
 - A new recurring change pattern gets an Edit table row, and `change-map.md` steps when files alone are not enough.
 
 ## Hard rules
