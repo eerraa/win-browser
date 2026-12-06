@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, readdir, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -13,6 +13,7 @@ import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
+import { incidentApp } from '../fixtures/incident-app.mjs';
 import { installOperatorMap, investigationFixture, runInvestigationWorkflow } from '../fixtures/investigation.mjs';
 
 const artifact = process.env.WB_PACKAGE_DIR;
@@ -117,11 +118,14 @@ for (const engine of ['camoufox', 'electron']) {
     assert.match(enabled.client.getInstructions(), /analyze help/);
     const help = await analyze(enabled, { action: 'help' });
     assert.deepEqual(textOf(help).split('\n').map(line => line.split(' ')[0]), engine === 'electron'
-      ? ['help', 'status', 'report'] : ['help', 'status', 'report', 'snapshot', 'list', 'get', 'compare', 'source']);
-    const meta = dataOf(await analyze(enabled, { action: 'status' }));
+      ? ['help', 'status', 'report', 'get']
+      : ['help', 'status', 'report', 'snapshot', 'list', 'get', 'compare', 'source', 'case', 'attach', 'correlate', 'reproduce']);
+    const { clock, ...meta } = dataOf(await analyze(enabled, { action: 'status' }));
+    assert.ok(clock.timeZone && Date.parse(clock.now));
     assert.deepEqual(meta, { engine, companionState: 'not-started', capabilities: { http: 'supported', jsonBodies: 'best-effort',
       webSocketFrames: engine === 'camoufox' ? 'supported' : 'unsupported',
-      investigation: engine === 'camoufox' ? 'supported' : 'unsupported' } });
+      investigation: engine === 'camoufox' ? 'supported' : 'unsupported',
+      cases: engine === 'camoufox' ? 'supported' : 'unsupported', reportVerify: 'supported' } });
     const refused = async (connection, args, code) => {
       const result = await analyze(connection, args);
       assert.equal(result.isError, true, textOf(result));
@@ -273,6 +277,68 @@ test('packaged Camoufox investigates, resolves and cites selected evidence over 
   assert.equal(dataOf(refused).code, 'PRIVATE_HANDOFF');
   await connection.client.close();
   await other.client.close();
+});
+test('packaged incident cases publish a verified report that another connection and the Electron registration read', { timeout: 90000 }, async t => {
+  const context = await connectionEnvironment(t);
+  context.env.WB_ANALYSIS = '1';
+  const site = await incidentApp(context.directory);
+  t.after(() => site.close());
+  const connection = await plainClient(t, context);
+  const call = (client, args) => client.client.callTool({ name: 'analyze', arguments: args });
+  const analyze = async (client, args) => {
+    const result = await call(client, args);
+    assert.equal(result.isError, false, textOf(result));
+    return dataOf(result);
+  };
+  const status = await analyze(connection, { action: 'status' });
+  assert.equal(status.capabilities.cases, 'supported');
+  assert.ok(status.clock.timeZone && Number.isInteger(status.clock.utcOffsetMinutes));
+  assert.equal(dataOf(await call(connection, { action: 'case', op: 'view', caseId: 'case_' + randomUUID() })).code, 'CASE_UNAVAILABLE');
+  assert.equal(status.companionState, 'not-started');
+  const tabId = tabOf(await connection.call({ action: 'open', url: site.url + '/?account=work' }));
+  assert.ok(tabId);
+  const { caseId } = await analyze(connection, { action: 'case', op: 'open', title: 'Orders fail for the work account' });
+  assert.equal(textOf(await connection.call({ action: 'click', tabId, target: { name: 'Load orders', exact: true } })).split(' ', 1)[0], 'executed');
+  await until(async () => textOf(await connection.call({ action: 'observe', tabId, mode: 'text' })).includes('Orders 500'), 'orders failure');
+  const snapshot = await analyze(connection, { action: 'snapshot', tabId, caseId, bodies: true });
+  const bad = (await analyze(connection, { action: 'list', snapshotId: snapshot.snapshotId, kind: 'network',
+    filter: { errorCode: 'orders_scope' } })).rows[0];
+  assert.ok(bad);
+  const orders = site.log().find(line => line.errorCode === 'ORDERS_SCOPE');
+  await analyze(connection, { action: 'attach', caseId, operatorLog: 'incident' });
+  await analyze(connection, { action: 'attach', caseId, report: { requestId: orders.requestId } });
+  const ledger = await analyze(connection, { action: 'correlate', caseId });
+  assert.deepEqual(ledger.ledger.browserNetwork.evidence, [bad.id]);
+  assert.equal(ledger.ledger.serverLog.status, 'matched');
+  const refused = await call(connection, { action: 'report', op: 'publish', caseId,
+    findings: [{ kind: 'inference', claim: 'Scope is missing', evidence: [ledger.id] }] });
+  assert.equal(dataOf(refused).code, 'FINDING_INVALID');
+  const published = await analyze(connection, { action: 'report', op: 'publish', caseId, findings: [
+    { kind: 'observation', claim: 'The orders API returned 500 ORDERS_SCOPE for the work account',
+      evidence: [bad.id, ...ledger.ledger.serverLog.evidence] },
+    { kind: 'gap', claim: 'Why the server refused the scope is not visible to the browser', evidence: [ledger.id],
+      missing: ['not-observable-by-browser'] }] });
+  assert.equal(published.verification, 'ok');
+  assert.equal((await analyze(connection, { action: 'report', op: 'verify', reportId: published.reportId })).status, 'ok');
+
+  const other = await plainClient(t, context);
+  assert.equal(dataOf(await call(other, { action: 'report', op: 'verify', reportId: published.reportId })).code, 'REPORT_UNAVAILABLE');
+  await cp(path.join(context.directory, published.directory), path.join(context.directory, 'analysis-library', published.reportId),
+    { recursive: true });
+  const reopened = await analyze(other, { action: 'report', op: 'open', reportId: published.reportId });
+  assert.equal(reopened.location, 'library');
+  assert.equal(reopened.verification, 'ok');
+  assert.equal((await analyze(other, { action: 'get', reportId: published.reportId, id: bad.id })).status, 500);
+
+  const electronContext = await connectionEnvironment(t);
+  Object.assign(electronContext.env, { WB_ANALYSIS: '1', WB_ENGINE: 'electron', WB_DATA_DIR: context.directory });
+  const electron = await plainClient(t, electronContext);
+  assert.equal((await analyze(electron, { action: 'report', op: 'verify', reportId: published.reportId })).status, 'ok');
+  assert.equal(dataOf(await call(electron, { action: 'case', op: 'open', title: 'x' })).code, 'UNSUPPORTED_ON_ENGINE');
+  assert.equal((await analyze(electron, { action: 'status' })).companionState, 'not-started');
+  await connection.client.close();
+  await other.client.close();
+  await electron.client.close();
 });
 async function fixture(t) {
   const state = { count: 0, started: 0, shadowPhase: '', shadowApplies: 0, userAgents: [], nativeResults: [] };

@@ -8,77 +8,134 @@ export const ANALYSIS_LIMITS = Object.freeze({
 export const INVESTIGATION_LIMITS = Object.freeze({
   rows: 200, snapshots: 4, snapshotBytes: 4 * 1024 * 1024, connectionBytes: 8 * 1024 * 1024,
   evictionNotices: 32, pairs: 8, scriptBytes: 4 * 1024 * 1024, mapBytes: 8 * 1024 * 1024,
-  contextLines: 5, excerptBytes: 2048,
+  contextLines: 5, excerptBytes: 2048, retained: 24, retainedBytes: 32 * 1024 * 1024,
+});
+
+export const CASE_LIMITS = Object.freeze({
+  cases: 4, snapshotsPerCase: 12, reports: 20, viewBytes: 4096, viewsPerCase: 20,
+  reportsPerCase: 20, operatorBytes: 4 * 1024 * 1024, operatorLines: 20000, operatorLineBytes: 4096,
+  retainedLines: 200, candidates: 20, scenarioBytes: 64 * 1024, findings: 50, claimChars: 500,
+  citations: 20, derived: 100, excerptBytes: 1024, reportReadBytes: 8 * 1024 * 1024,
 });
 
 const catalog = Object.freeze({
   help: 'List the analysis actions.',
-  status: 'Report the engine, companion state and analysis capabilities.',
-  report: 'Use op:"export" and tabId to publish a local HTTP report. Set bodies:true for eligible masked JSON.',
-  snapshot: 'Copy owned Camoufox network and console evidence. Set bodies:true for masked JSON and sources:true for local source maps.',
-  list: 'Page through network or console evidence in a snapshot. Reuse the same filter with next.',
-  get: 'Read evidence detail, or requestShape, responseShape, requestBody or responseBody for HTTP evidence.',
-  compare: 'Compare two snapshot HTTP records from the same tab and session.',
-  source: 'Read the frozen mapping status and positions for a stackFrame from console detail. Set sources:true at capture and contextLines here for a masked excerpt when available.',
+  status: 'Report the engine, companion state, capabilities and the local clock.',
+  report: 'op:"export" with tabId publishes a local HTTP report; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. op:"verify" and op:"open" read a report by reportId, including reports a person copied to analysis-library.',
+  snapshot: 'Copy owned Camoufox network and console evidence. bodies:true adds masked JSON and error bodies, sources:true resolves local source maps. caseId keeps the snapshot in a case; run marks a reproduction attempt.',
+  list: 'Page through network or console evidence in a snapshot. Network filters: path, method, status, type, correlation, errorCode. Console filters: text, level.',
+  get: 'Read evidence by id from a snapshot, a case or a report. HTTP views: detail, requestShape, responseShape, requestBody, responseBody.',
+  compare: 'Compare two HTTP records. With caseId the records may come from different tabs and sessions, and scope:"snapshots" compares two whole snapshots.',
+  source: 'Read the frozen mapping status and positions for a stackFrame from console detail. contextLines adds a masked excerpt when the map has one.',
+  case: 'op:"open" starts an incident case, op:"view" lists its evidence and gaps, op:"close" releases it.',
+  attach: 'Add evidence to a case: snapshotId, view (text of the last observed page), report (what the user said), operatorLog (analysis-inbox/<slug>.jsonl) or scenario (analysis-scenarios/<slug>.json).',
+  correlate: 'Link a case anchor to browser records and operator log lines by request ID and time, and state per layer what was found and what is missing.',
+  reproduce: 'Judge the reproduction attempts of the case scenario: baseline, fault and fixed.',
+});
+
+const electronCatalog = Object.freeze({
+  report: 'op:"export" with tabId publishes a local HTTP report. op:"verify" and op:"open" read a report by reportId.',
+  get: 'Read evidence by id from a report (reportId).',
 });
 
 export function analysisHelp(engine = 'camoufox') {
-  const actions = engine === 'camoufox' ? Object.keys(catalog) : ['help', 'status', 'report'];
-  const lines = actions.map(action => action + ' ' + catalog[action]);
-  if (engine === 'camoufox') lines[2] += ' To export selected evidence, use snapshotId and evidenceIds instead of tabId.';
-  return lines.join('\n');
+  if (engine !== 'camoufox') return ['help', 'status', 'report', 'get']
+    .map(action => action + ' ' + (electronCatalog[action] ?? catalog[action])).join('\n');
+  return Object.entries(catalog).map(([action, text]) => action + ' ' + text).join('\n');
 }
 
 const string = (maxLength, extra) => ({ type: 'string', minLength: 1, maxLength, ...extra });
 const id = string(128);
+const caseId = string(64, { pattern: '^case_[0-9a-f-]{36}$' });
+const reportId = string(64, { pattern: '^rpt_[0-9a-f-]{36}$' });
+const slug = string(64, { pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' });
 const select = (...values) => ({ type: 'string', enum: values });
 const int = (minimum, maximum) => ({ type: 'integer', minimum, maximum });
+const array = (items, minItems, maxItems) => ({ type: 'array', minItems, maxItems, uniqueItems: true, items });
 const optionalBoolean = { type: 'boolean', default: false };
 const object = (properties, required = []) => ({ type: 'object', additionalProperties: false, properties, required });
 const selector = object({ snapshotId: id, id }, ['snapshotId', 'id']);
 const filters = {
   network: object({ path: string(512), method: string(20, { pattern: '^[a-zA-Z0-9!#$%&\x27*+.^_`|~-]+$' }),
-    status: { anyOf: [int(100, 599), string(3, { pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' })] }, type: string(64) }),
+    status: { anyOf: [int(100, 599), string(3, { pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' })] }, type: string(64),
+    correlation: string(256), errorCode: string(64) }),
   console: object({ text: string(512), level: select('error', 'warn', 'warning', 'info', 'log', 'debug') }),
 };
+const run = object({ variant: select('baseline', 'fault', 'fixed'), attempt: int(1, 20),
+  procedure: string(20000), summary: string(300) }, ['variant', 'attempt']);
+const view = object({ tabId: id, snap: string(16, { pattern: '^s[0-9]{1,12}$' }), text: string(200) }, ['tabId', 'snap']);
+const userReport = object({ requestId: string(128), traceId: string(128), errorCode: string(128),
+  at: string(40, { pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$' }),
+  atPrecision: select('second', 'minute', 'hour'), url: string(2048), message: string(300) });
+const finding = object({ kind: select('observation', 'inference', 'gap'), claim: string(500), evidence: array(id, 1, 20),
+  confidence: select('high', 'medium', 'low'), missing: array(string(64), 1, 10) }, ['kind', 'claim', 'evidence']);
 const list = { snapshotId: id, cursor: string(128), limit: int(1, 100) };
-const report = { op: { const: 'export' }, bodies: optionalBoolean };
 const branch = (action, properties = {}, required = []) =>
   object({ action: { const: action }, ...properties }, ['action', ...required]);
 
 const branches = [
   branch('help'), branch('status'),
-  branch('report', { ...report, tabId: id }, ['op', 'tabId']),
-  branch('report', { ...report, snapshotId: id, evidenceIds: { type: 'array', minItems: 1,
-    maxItems: INVESTIGATION_LIMITS.rows * 2, uniqueItems: true, items: id } }, ['op', 'snapshotId', 'evidenceIds']),
-  branch('snapshot', { tabId: id, bodies: optionalBoolean, sources: optionalBoolean }, ['tabId']),
+  branch('report', { op: { const: 'export' }, bodies: optionalBoolean, tabId: id }, ['op', 'tabId']),
+  branch('report', { op: { const: 'export' }, bodies: optionalBoolean, snapshotId: id,
+    evidenceIds: array(id, 1, INVESTIGATION_LIMITS.rows * 2) }, ['op', 'snapshotId', 'evidenceIds']),
+  branch('report', { op: { const: 'publish' }, caseId, findings: array(finding, 1, CASE_LIMITS.findings),
+    bodies: optionalBoolean }, ['op', 'caseId', 'findings']),
+  branch('report', { op: { const: 'verify' }, reportId }, ['op', 'reportId']),
+  branch('report', { op: { const: 'open' }, reportId }, ['op', 'reportId']),
+  branch('snapshot', { tabId: id, bodies: optionalBoolean, sources: optionalBoolean, caseId, label: string(64), run }, ['tabId']),
   ...Object.entries(filters).map(([kind, filter]) =>
     branch('list', { ...list, kind: { const: kind }, filter }, ['snapshotId', 'kind'])),
   branch('get', { ...selector.properties, view: select('detail', 'requestShape', 'responseShape', 'requestBody', 'responseBody') },
     selector.required),
-  branch('compare', { before: selector, after: selector }, ['before', 'after']),
+  branch('get', { caseId, id }, ['caseId', 'id']),
+  branch('get', { reportId, id }, ['reportId', 'id']),
+  branch('compare', { before: selector, after: selector, caseId }, ['before', 'after']),
+  branch('compare', { caseId, scope: { const: 'snapshots' }, before: object({ snapshotId: id }, ['snapshotId']),
+    after: object({ snapshotId: id }, ['snapshotId']) }, ['caseId', 'scope', 'before', 'after']),
   branch('source', { snapshotId: id, stackFrame: id, contextLines: int(0, INVESTIGATION_LIMITS.contextLines) },
     ['snapshotId', 'stackFrame']),
+  branch('case', { op: { const: 'open' }, title: string(200) }, ['op', 'title']),
+  branch('case', { op: { const: 'view' }, caseId }, ['op', 'caseId']),
+  branch('case', { op: { const: 'close' }, caseId }, ['op', 'caseId']),
+  branch('attach', { caseId, snapshotId: id, label: string(64), run }, ['caseId', 'snapshotId']),
+  branch('attach', { caseId, view }, ['caseId', 'view']),
+  branch('attach', { caseId, report: userReport }, ['caseId', 'report']),
+  branch('attach', { caseId, operatorLog: slug }, ['caseId', 'operatorLog']),
+  branch('attach', { caseId, scenario: slug }, ['caseId', 'scenario']),
+  branch('correlate', { caseId, anchor: id, clockSkewMs: int(0, 600000) }, ['caseId']),
+  branch('reproduce', { caseId }, ['caseId']),
 ];
+
+function mergedProperties() {
+  const merged = {};
+  for (const schema of branches) {
+    for (const [key, value] of Object.entries(schema.properties)) (merged[key] ??= new Map()).set(JSON.stringify(value), value);
+  }
+  return Object.fromEntries(Object.entries(merged).map(([key, options]) =>
+    [key, options.size === 1 ? [...options.values()][0] : { anyOf: [...options.values()] }]));
+}
 
 export const analysisSchema = {
   type: 'object',
   required: ['action'],
   additionalProperties: false,
-  properties: {
-    ...Object.assign({}, ...branches.map(schema => schema.properties)),
-    action: select(...Object.keys(catalog)), kind: select('network', 'console'),
-    filter: { anyOf: Object.values(filters) },
-  },
-  oneOf: branches,
+  properties: { ...mergedProperties(), action: select(...Object.keys(catalog)) },
 };
 
 export const analysisCapabilities = engine => ({
   http: 'supported', jsonBodies: 'best-effort', webSocketFrames: engine === 'camoufox' ? 'supported' : 'unsupported',
   investigation: engine === 'camoufox' ? 'supported' : 'unsupported',
+  cases: engine === 'camoufox' ? 'supported' : 'unsupported', reportVerify: 'supported',
 });
 
-export const isInvestigation = args => !['help', 'status', 'report'].includes(args.action) || Boolean(args.snapshotId);
+export const isReportRead = args => (args.action === 'report' && (args.op === 'verify' || args.op === 'open'))
+  || (args.action === 'get' && Boolean(args.reportId));
+
+export const isInvestigation = args => {
+  if (args.action === 'report') return args.op === 'publish' || Boolean(args.snapshotId);
+  if (args.action === 'get') return !args.reportId;
+  return !['help', 'status'].includes(args.action);
+};
 
 export function assertAnalysisEngine(engine, args) {
   if (engine !== 'camoufox' && isInvestigation(args)) {
@@ -111,18 +168,22 @@ function accepts(schema, value) {
   }
 }
 
+const invalid = reason => fail('INVALID_ARGUMENT', reason, { requestedInputDispatched: false });
+
 export function validateAnalysisArgs(args) {
-  if (!branches.some(schema => accepts(schema, args))) {
-    fail('INVALID_ARGUMENT', 'Invalid arguments for the analysis action. See analyze help.',
-      { requestedInputDispatched: false });
+  if (!branches.some(schema => accepts(schema, args))) invalid('Invalid arguments for the analysis action. See analyze help.');
+  if (args.action === 'report') return args.op === 'export' || args.op === 'publish' ? { ...args, bodies: args.bodies ?? false } : args;
+  if (args.action === 'snapshot') {
+    if ((args.run || args.label) && !args.caseId) invalid('label and run need caseId');
+    return { ...args, bodies: args.bodies ?? false, sources: args.sources ?? false };
   }
-  if (args.action === 'report') return { ...args, bodies: args.bodies ?? false };
-  if (args.action === 'snapshot') return { ...args, bodies: args.bodies ?? false, sources: args.sources ?? false };
-  if (args.action === 'get') return { ...args, view: args.view ?? 'detail' };
+  if (args.action === 'attach' && args.report && !Object.keys(args.report).length) invalid('report needs at least one field');
+  if (args.action === 'get') return args.snapshotId ? { ...args, view: args.view ?? 'detail' } : args;
   if (args.action !== 'list') return args;
   const filter = args.filter ?? {};
   return { ...args, limit: args.limit ?? 30, filter: args.kind === 'network'
     ? { path: filter.path?.toLowerCase(), method: filter.method?.toUpperCase(), status: String(filter.status ?? '').toLowerCase() || undefined,
-      type: filter.type?.toLowerCase() }
+      type: filter.type?.toLowerCase(), correlation: filter.correlation?.trim().toLowerCase() || undefined,
+      errorCode: filter.errorCode?.trim().toLowerCase() || undefined }
     : { text: filter.text?.toLowerCase(), level: filter.level === 'warning' ? 'warn' : filter.level } };
 }

@@ -1,10 +1,10 @@
 # Contracts
 
 Owns: the binding behavior rules: authority and isolation, observation and input,
-DevTools reads, analysis, script runner, human DevTools, handoff state
+DevTools reads, analysis and incident cases, script runner, human DevTools, handoff state
 machine, native requests and permissions, result vocabulary. A change that
 breaks a rule is a defect even when tests pass.
-Not here: requirements C1–C12 and acceptance criteria (`requirements.md`), rationale
+Not here: requirements C1–C13 and acceptance criteria (`requirements.md`), rationale
 (`decisions.md`), code locations (`architecture.md`).
 Update when: a rule, state, error code or result field changes, in the same change as
 the code.
@@ -408,7 +408,7 @@ did. The existing R23 live-tab export keeps its own contract.
   After an explicit return or Resume, a fresh call may read an already
   completed snapshot. It contains only the evidence fixed before that
   boundary. Tab/session close, renderer loss and connection end dispose
-  affected snapshots. Recheck snapshot membership, tab ownership and the
+  affected snapshots unless a case holds them (Incident cases). Recheck snapshot membership, tab ownership and the
   current call's presentation generation after awaits and before publication.
 - Admit a snapshot in automation mode with an observable owned tab and no pause.
   Use the dialog guard for JSON and generated-script body reads.
@@ -432,6 +432,84 @@ did. The existing R23 live-tab export keeps its own contract.
   snapshot. The report includes membership and positions for selected console
   records but omits source excerpts. Its related request IDs and HAR redirect
   links refer only to selected HTTP rows. Selection reports omit WebSocket frames.
+
+## Incident cases
+
+R25 adds cases to the opt-in `analyze` tool on Camoufox. A case groups snapshots of
+several tabs and sessions with evidence the browser cannot observe, keeps derived
+results recomputable and publishes a sealed report. Analysis still sends no page
+request and evaluates no page code, so every record is something the page did or
+something a person supplied.
+
+| Call | Result |
+| --- | --- |
+| `case {op:"open", title}`, `{op:"view", caseId}`, `{op:"close", caseId}` | `caseId`; snapshot states (`live`, `detached`, `disposed`), records and summaries; release |
+| `snapshot {…, caseId, label?, run?}` | An R24 snapshot held by the case. `run {variant, attempt, procedure?, summary?}` records a reproduction attempt; the procedure is kept only as SHA-256 |
+| `attach {caseId, …}` with one of `snapshotId`, `view`, `report`, `operatorLog`, `scenario` | One record: an existing snapshot, the last observed page text, the user's report, operator log lines or a scenario |
+| `correlate {caseId, anchor?, clockSkewMs?}` | Per-layer ledger for the anchor (default: the latest user report) |
+| `compare {caseId, before, after}`, `{caseId, scope:"snapshots", before, after}` | Record or whole-snapshot comparison across tabs and sessions of the case |
+| `reproduce {caseId}` | Attempt outcomes and variant verdicts against the scenario |
+| `report {op:"publish", caseId, findings, bodies?}` | Sealed report in `connections/<channel>/analysis/rpt_<uuid>/` |
+| `report {op:"verify"}`, `{op:"open"}`, `get {reportId, id}` | Read a report of this connection or of `analysis-library`, on either engine, without starting a browser |
+
+- Retention: a case holds its snapshots outside the four-snapshot LRU (12 per case,
+  24 and 32 MiB per connection) so multi-run investigations keep their evidence.
+  Closing a tab detaches a held snapshot of the default or a named persistent session
+  instead of disposing it; closing a temporary session still disposes its evidence,
+  because a temporary session promises no trace. Detached snapshots answer without
+  page gates; snapshots of an open tab keep the R24 gates.
+- Sources: every record has `source` (`browser-recorded`, `browser-observed`,
+  `user-reported`, `operator-supplied`, `tool-derived`, `agent-authored`) and
+  `layer` (`browser`, `server`, `user`, `tool`), so a report never presents a
+  statement or a server log as something the browser saw.
+- Recording: the recorder keeps allowlisted correlation headers (request IDs, trace
+  context, `date`, cache status, `server-timing`, parsed `WWW-Authenticate`) at
+  record time in their own 512-byte budget, so a long header list cannot push out the
+  request ID. Snapshots report human-control windows (start floored and end ceiled to
+  the second, approximate withheld counts), `recordedSince` and `evictedUntil`, so an
+  investigation can state when the browser was not recording. With `bodies:true`,
+  responses with status ≥ 400 add `errorSignals`: allowlisted error-code paths
+  (integers up to 99999 or short tokens that start with a letter, so OTP-shaped values
+  stay masked), OAuth `error` parameters and a 1 KiB masked excerpt of non-JSON error
+  pages. `browse` rows are unchanged.
+- Operator files: logs (`analysis-inbox/<slug>.jsonl`, 4 MiB, 20 000 lines) and
+  scenarios (`analysis-scenarios/<slug>.json`, 64 KiB) are regular files chosen by
+  slug and read with the source-map file guards. Log lines keep allowlisted fields
+  (time with offset, IDs, method, path without query, status, error code and class,
+  message, service, build, scenario, rule, trigger, duration, level); identity fields
+  are refused and counted, and emails and IPv4 addresses in text are masked. Only lines
+  a correlation or reproduction cites become evidence (200 per case).
+- Page view: `attach view` copies the agent's last observed text of the tab (`snap`
+  must be the tab's latest snapshot ID) without evaluating the page; sensitive fields
+  stay withheld as in observation.
+- Correlation: equal identifiers give `matched`; method, path and time within the skew
+  give `candidate` or `ambiguous` and never become matches. The anchor time is placed
+  against human-control windows (`inside-window`, `outside-window`, `ambiguous`). Each
+  ledger layer is `found`, `matched`, `candidate`, `ambiguous`, `missing` with a code,
+  `not-supplied` or `not-observable-by-browser`. The server-internal cause is always
+  `not-observable-by-browser`, citing the server log when one matched.
+- Reproduction: the scenario states the trigger and the expected outcomes; the owned
+  application returns the fault itself. An attempt's request is the matching request
+  recorded after the previous case snapshot of the same tab (recorder sequence). A
+  trigger is `confirmed` only by the masked request JSON or by a server log line with
+  `trigger:true`; unconfirmed attempts never count. A fault is `reproduced` when every
+  confirmed attempt matches and the required count is reached; a fix is `recovered`
+  when confirmed attempts match the fixed expectation and none matches the fault.
+- Findings: `observation` cites browser, operator or derived evidence; `inference`
+  needs `confidence`; `gap` lists `missing` codes or cites a correlation or a
+  human-control window. Publication refuses invalid findings (`FINDING_INVALID`) and
+  evidence of temporary sessions (`ANALYSIS_TEMPORARY_SESSION`).
+- Reports: `manifest.json`, `report.json`, `har.json` (R23 field policy), `report.md`
+  and `SHA256SUMS`. Records carry the SHA-256 of their canonical JSON; derived records
+  carry their algorithm and inputs. `verify` checks files, record digests, citations
+  and labels and recomputes every derived result. It proves integrity, not authorship
+  (`authenticity:"not-signed"`). Reports share the R23 budgets and atomic publication.
+  Connection reports stay private to their connection; a person copies a report to
+  `analysis-library/<reportId>/` to let later connections read it. Report and operator
+  folders are refused by both upload paths.
+- Engines: case actions are Camoufox-only and refused on Electron before startup
+  (`UNSUPPORTED_ON_ENGINE`); report reads work on both engines and cold. `case open`
+  starts the companion; other case calls on a cold connection fail `CASE_UNAVAILABLE`.
 
 ## Script runner
 
@@ -538,4 +616,8 @@ for the trusted return check). Every transition increments `generation`.
   snapshot, and the analysis publication and lifecycle refusal codes at
   the corresponding gates. A generated position with an unresolved source
   map is an observed result with its mapping status.
+- Incident cases: `CASE_UNAVAILABLE`, `CASE_LIMIT`, `STALE_VIEW`, `OPERATOR_FILE_UNAVAILABLE`,
+  `OPERATOR_FILE_INVALID`, `SCENARIO_UNAVAILABLE`, `FINDING_INVALID` and `REPORT_UNAVAILABLE`
+  name an unknown case, a case budget, an outdated page view, a missing or invalid operator
+  file, a missing scenario, invalid findings and an unreadable report.
 - `STALE_REF`/`STALE_FRAME` errors include recovery guidance (a `note` in text, `recovery` in JSON): observe the same tab again for current element and iframe refs after handoff/return. This never authorizes replaying an executed or uncertain input.

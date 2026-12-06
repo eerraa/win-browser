@@ -6,7 +6,8 @@ import net from 'node:net';
 import { RpcPeer } from '../shared/rpc.mjs';
 import { bounded } from '../shared/async.mjs';
 import { fail, validateArgs } from '../shared/contract.mjs';
-import { analysisCapabilities, analysisHelp, assertAnalysisEngine, validateAnalysisArgs } from '../shared/analysis-contract.mjs';
+import { analysisCapabilities, analysisHelp, assertAnalysisEngine, isReportRead, validateAnalysisArgs } from '../shared/analysis-contract.mjs';
+import { openReport, readReport, reportRecord, verifyReport } from '../shared/case-report.mjs';
 import { automationMode, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
 import { BrowserPolicy, ELECTRON_LIST_PROFILES, camoufoxCapabilities, electronCapabilities } from '../shared/policy.mjs';
 import { inspectProfiles } from '../shared/profile-lock.mjs';
@@ -187,14 +188,27 @@ export async function createGateway(root, data, { analysis = false } = {}) {
       if (signal?.aborted) throw abortError(signal);
       if (args.action === 'status') {
         return { engine, companionState: ended() ? 'ended' : started ? 'running' : startFlight ? 'starting' : 'not-started',
-          capabilities: analysisCapabilities(engine) };
+          capabilities: analysisCapabilities(engine),
+          clock: { now: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            utcOffsetMinutes: -new Date().getTimezoneOffset() } };
       }
       if (ended()) throw connectionClosedError();
       if (args.action === 'help') return analysisHelp(engine);
+      if (isReportRead(args)) {
+        const report = await readReport(data, channel, args.reportId);
+        if (!report) {
+          fail('REPORT_UNAVAILABLE', 'Unknown report. Read reports of this connection or copy the report folder to WB_DATA_DIR/analysis-library',
+            { requestedInputDispatched: false });
+        }
+        if (args.action === 'get') return reportRecord(report.files, args.id);
+        return args.op === 'verify' ? verifyReport(report.files, report.location) : openReport(report.files, report.location);
+      }
       assertAnalysisEngine(engine, args);
       if (!started) {
-        if (!args.tabId) fail('SNAPSHOT_UNAVAILABLE', 'Unknown or expired investigation snapshot', { requestedInputDispatched: false });
-        fail('CLOSED_TAB', 'Unknown or closed tab', { requestedInputDispatched: false });
+        if (args.action === 'case' && args.op === 'open') await ensureStarted(signal);
+        else if (args.caseId) fail('CASE_UNAVAILABLE', 'Unknown or closed case', { requestedInputDispatched: false });
+        else if (!args.tabId) fail('SNAPSHOT_UNAVAILABLE', 'Unknown or expired investigation snapshot', { requestedInputDispatched: false });
+        else fail('CLOSED_TAB', 'Unknown or closed tab', { requestedInputDispatched: false });
       }
       const current = await livePeer();
       if (signal?.aborted) throw abortError(signal);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { analysisHelp, assertAnalysisEngine, validateAnalysisArgs } from '../../src/shared/analysis-contract.mjs';
+import { analysisHelp, assertAnalysisEngine, isInvestigation, isReportRead, validateAnalysisArgs } from '../../src/shared/analysis-contract.mjs';
 import { analysisTool } from '../../src/mcp/tool.mjs';
 import { validateArgs, pageURL, addressURL, matchesTarget } from '../../src/shared/contract.mjs';
 
@@ -22,9 +22,11 @@ test('analysis discovery and arguments preserve both baseline browse descriptors
   const descriptor = analysisTool();
   assert.equal(descriptor.name, 'analyze');
   assert.ok(descriptor.description.length < 600 && descriptor.description.includes('help'));
-  assert.deepEqual(descriptor.inputSchema.properties.action.enum, ['help', 'status', 'report', 'snapshot', 'list', 'get', 'compare', 'source']);
+  assert.deepEqual(descriptor.inputSchema.properties.action.enum, ['help', 'status', 'report', 'snapshot', 'list', 'get', 'compare', 'source',
+    'case', 'attach', 'correlate', 'reproduce']);
+  assert.ok(JSON.stringify(descriptor.inputSchema).length < 6000);
   assert.deepEqual(analysisHelp().split('\n').map(line => line.split(' ')[0]), descriptor.inputSchema.properties.action.enum);
-  assert.deepEqual(analysisHelp('electron').split('\n').map(line => line.split(' ')[0]), ['help', 'status', 'report']);
+  assert.deepEqual(analysisHelp('electron').split('\n').map(line => line.split(' ')[0]), ['help', 'status', 'report', 'get']);
   const report = { action: 'report', op: 'export', tabId: 't1' };
   assert.deepEqual(validateAnalysisArgs(report), { ...report, bodies: false });
   assert.deepEqual(validateAnalysisArgs({ ...report, bodies: true }), { ...report, bodies: true });
@@ -40,7 +42,8 @@ test('Camoufox investigation selectors stay strict and the Electron refusal is t
   const list = { action: 'list', kind: 'network', snapshotId: 's1', filter: { method: 'post', status: '4XX' } };
   const report = { action: 'report', op: 'export', snapshotId: 's1', evidenceIds: ['ev1'] };
   assert.deepEqual(validateAnalysisArgs(snapshot), { ...snapshot, bodies: false });
-  assert.deepEqual(validateAnalysisArgs(list).filter, { path: undefined, method: 'POST', status: '4xx', type: undefined });
+  assert.deepEqual(validateAnalysisArgs(list).filter, { path: undefined, method: 'POST', status: '4xx', type: undefined,
+    correlation: undefined, errorCode: undefined });
   assert.deepEqual(validateAnalysisArgs(report), { ...report, bodies: false });
   assert.throws(() => assertAnalysisEngine('electron', report), {
     code: 'UNSUPPORTED_ON_ENGINE', engine: 'electron', suggestedEngine: 'camoufox', requestedInputDispatched: false,
@@ -52,6 +55,39 @@ test('Camoufox investigation selectors stay strict and the Electron refusal is t
     { action: 'source', stackFrame: 'sf1', snapshotId: 's1', path: 'C:/operator.map' }]) {
     assert.throws(() => validateAnalysisArgs(args), { code: 'INVALID_ARGUMENT' });
   }
+});
+
+test('incident case arguments are strict and report reads stay engine independent', () => {
+  const caseId = 'case_' + '0'.repeat(8) + '-0000-4000-8000-' + '0'.repeat(12);
+  const reportId = 'rpt_' + '0'.repeat(8) + '-0000-4000-8000-' + '0'.repeat(12);
+  const finding = { kind: 'observation', claim: 'The failing request returned 503', evidence: ['ev1'] };
+  const valid = [
+    { action: 'case', op: 'open', title: 'Login failure' }, { action: 'case', op: 'view', caseId },
+    { action: 'attach', caseId, snapshotId: 's1', label: 'normal' },
+    { action: 'attach', caseId, view: { tabId: 't1', snap: 's4', text: 'error' } },
+    { action: 'attach', caseId, report: { requestId: 'abc', at: '2026-12-07T14:05:00+09:00', atPrecision: 'minute' } },
+    { action: 'attach', caseId, operatorLog: 'login-incident' }, { action: 'attach', caseId, scenario: 'signup-503' },
+    { action: 'correlate', caseId }, { action: 'reproduce', caseId },
+    { action: 'compare', caseId, scope: 'snapshots', before: { snapshotId: 's1' }, after: { snapshotId: 's2' } },
+    { action: 'snapshot', tabId: 't1', caseId, run: { variant: 'fault', attempt: 2, procedure: 'click submit' } },
+    { action: 'report', op: 'publish', caseId, findings: [finding] },
+    { action: 'report', op: 'verify', reportId }, { action: 'get', reportId, id: 'ev1' },
+    { action: 'list', kind: 'network', snapshotId: 's1', filter: { correlation: 'ABC', errorCode: 'E1' } },
+  ];
+  for (const args of valid) assert.doesNotThrow(() => validateAnalysisArgs(args), JSON.stringify(args));
+  for (const args of [
+    { action: 'snapshot', tabId: 't1', run: { variant: 'fault', attempt: 1 } },
+    { action: 'attach', caseId, operatorLog: 'x', scenario: 'y' }, { action: 'attach', caseId, report: {} },
+    { action: 'attach', caseId, operatorLog: '../secrets' }, { action: 'attach', caseId, report: { at: '14:05' } },
+    { action: 'report', op: 'publish', caseId, findings: [] },
+    { action: 'report', op: 'publish', caseId, findings: [{ ...finding, kind: 'guess' }] },
+    { action: 'report', op: 'verify', reportId: 'C:/reports/x' }, { action: 'case', op: 'open' },
+    { action: 'compare', scope: 'snapshots', before: { snapshotId: 's1' }, after: { snapshotId: 's2' } },
+  ]) assert.throws(() => validateAnalysisArgs(args), { code: 'INVALID_ARGUMENT' }, JSON.stringify(args));
+  assert.equal(isReportRead({ action: 'report', op: 'open', reportId }), true);
+  assert.equal(isInvestigation({ action: 'get', reportId, id: 'x' }), false);
+  assert.doesNotThrow(() => assertAnalysisEngine('electron', { action: 'report', op: 'verify', reportId }));
+  assert.throws(() => assertAnalysisEngine('electron', { action: 'case', op: 'open', title: 'x' }), { code: 'UNSUPPORTED_ON_ENGINE' });
 });
 
 test('strict action shapes exclude model authority and tool approval/resume aliases', () => {

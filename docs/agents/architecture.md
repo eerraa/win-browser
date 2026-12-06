@@ -50,6 +50,12 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
   `resolveOperatorMap` reads only the map named by the decoded script digest.
   Selected evidence uses `AnalysisExporter.export` with a snapshot membership
   and privacy guard. Only the completed masked projection stays in memory.
+- Case path (R25): `CamoufoxHost.analyze` sends `case`, `attach`, `correlate`,
+  `reproduce`, case `compare` and case `get` to `Cases`, which holds snapshots through
+  `Investigation.retain` and reads them through `Investigation.access`. `report` with
+  `op:"publish"` goes through `AnalysisExporter.publishCase` and `sealReport`. The
+  gateway answers `report` `verify`/`open` and `get {reportId}` itself from
+  `case-report.mjs`, so they work cold and on Electron.
 - Teardown: MCP stdin EOF → `server.close` → `gateway.close` → `shutdown` → companion exits (profiles stay). Closing the last page window never ends the companion (`window-all-closed` is handled in `src/companion/main.mjs`; Camoufox respawns on next `open` per AC18).
 - Revoke: companion `terminate` aborts the connection caller signal and exits → gateway waits up to 8 s for exit and reports `processTeardownConfirmed`.
 
@@ -108,6 +114,11 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 | `src/shared/analysis-contract.mjs` | Analyze action validation, help catalog, capabilities and limits shared by MCP and companion | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS`, `INVESTIGATION_LIMITS` |
 | `src/browser/analysis-export.mjs` | Masked HAR projection, selected evidence index, connection budget and atomic publication | `AnalysisExporter.export`, `invalidate`, `close`, `publish` |
 | `src/browser/investigation.mjs` | Connection-owned snapshots, scoped queries, comparison and evidence projection | `Investigation.capture`, `read`, `selection`, `invalidate`, `close` |
+| `src/browser/cases.mjs` | Incident cases: held snapshots, page views, user reports, operator logs and scenarios, correlation, case comparisons, reproduction judgment and report assembly | `Cases.snapshot`, `attach`, `correlate`, `compare`, `reproduce`, `publication`, `onSnapshotDisposed` |
+| `src/browser/operator-files.mjs` | Guarded read of an operator file in a fixed data-root folder (regular file, no links, stable identity, size bound) | `readOperatorFile` |
+| `src/shared/evidence-compare.mjs` | Pure record and snapshot comparisons and redirect chains shared by the browser and the report verifier | `compareRecords`, `recordCompareInput`, `compareSnapshots`, `snapshotIndex`, `redirectPath` |
+| `src/shared/case-logic.mjs` | Pure correlation ledger and reproduction judgment | `correlate`, `reproduce`, `identifiersOf`, `recordIdentifiers` |
+| `src/shared/case-report.mjs` | Case report sealing, verification, reading from the connection or `analysis-library`, and summaries | `sealReport`, `verifyReport`, `readReport`, `openReport`, `reportRecord`, `canonical` |
 | `src/browser/source-maps.mjs` | Bounded resolution of recorded source positions against matching operator build maps | `resolveOperatorMap`, `tracePositions`, `readOperatorMap` |
 | `src/browser/requests.mjs` | native request registry: requestRef/optionRef, 120 s TTL, withdraw | `BrowserRequests` |
 | `src/browser/permissions.mjs` | Chromium permission and device handlers → broker, requests, consent; policy gating | `BrowserPermissions` |
@@ -182,7 +193,9 @@ Root: `WB_DATA_DIR`, an absolute directory set by the MCP host registration (`sr
 | `connections/<channel>/downloads/<sha256(callerId)>/` | Default session's `<uuid>-<sanitized name>` | kept |
 | `connections/<channel>/downloads/<sha256(callerId + NUL + ctxId)>/` | Temporary session's downloaded files | kept; pending downloads cancelled on session close |
 | `connections/<channel>/analysis/<exportId>/` | Opt-in local files defined by `contracts.md` Analysis exports | kept after connection end |
-| Connection memory | R24 masked evidence snapshots and selected mapped positions | scoped and bounded by Camoufox investigations |
+| Connection memory | R24 masked evidence snapshots and selected mapped positions; R25 cases and the snapshots they hold | scoped and bounded by Camoufox investigations |
+| `analysis-inbox/<slug>.jsonl`, `analysis-scenarios/<slug>.json` | Operator-provided server logs and reproduction scenarios for R25 cases | operator-managed, read-only to analysis, refused by uploads |
+| `analysis-library/rpt_<uuid>/` | Case reports a person copied to share with later connections | person-managed, read-only to analysis, refused by uploads |
 | `analysis-sources/<sha256>.map` | Operator-provided R24 maps paired with recorded script digests | operator-managed, read-only to investigation |
 
 ## Package layout

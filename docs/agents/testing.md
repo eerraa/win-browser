@@ -14,10 +14,10 @@ changes.
 | `npm test` | `tests/shared/*.test.mjs` (rpc, browse contract and schema, paths/authority/env/Camoufox pin resolution, preferences), `tests/companion/*.test.mjs` (gateway PSK auth and shutdown), `tests/scripts/*.test.mjs` (SDK patch, single-root local install & legacy migration), `tests/setup/*.test.mjs` (Camoufox setup URL/ZIP entry/SHA-256 verification) | `node_modules` | no | `companion-termination-*` (local install and setup tests remove their `browser-install-*`, `wb-setup-*`) |
 | `npm run test:browser` | `tests/browser/run.mjs` → frames, host, camoufox, policy, requests, dialogs, user-agent, devtools, perception, runner, queue, permission-broker, analysis, investigation in one `node --test` (30 s cap); arguments select files | `node_modules` | no (Electron & Juggler/RDP mocked) | `independent-browser-check-*`, `independent-browser-unit-*`, `browser-startup-cancel-*`, `browser-policy-*` (analysis and investigation remove their own `wb-analysis-unit-*` and `wb-investigation-unit-*`) |
 | `npm run test:native` | `tests/native/consent.test.mjs`: availability enum, unknown input-owner query and compiled `input-state.cpp` high-bit fixture; never a prompt or injected key | `WB_INPUT_HELPER` (or `build/native-consent.exe`), MinGW-w64 `g++` | no | — (fixture removes its own `browser-input-state-*`) |
-| `npm run test:live` | `tests/live/*.test.mjs` (13 files, 17 tests: 12 real Electron + 5 real Camoufox 158) | `node_modules/electron/dist`, Camoufox 158 runtime, unlocked desktop; sessions also `WB_INPUT_HELPER` or `build/input-state/native-consent.exe` | yes | `independent-browser-live-*`, `browser-autonomous-live-*`, `browser-observation-한글-*`, `browser-review-*`, `browser-workers-live-*`, `browser-devtools-live-*`, `browser-perception-live-*`, `browser-runner-live-*`, `browser-security-live-*`, `wb-ses-*`, `wb-cfx-*` (analysis and investigation remove their own `wb-analysis-live-*` and `wb-investigation-live-*`) |
+| `npm run test:live` | `tests/live/*.test.mjs` (14 files, 18 tests: 12 real Electron + 6 real Camoufox 158) | `node_modules/electron/dist`, Camoufox 158 runtime, unlocked desktop; sessions also `WB_INPUT_HELPER` or `build/input-state/native-consent.exe` | yes | `independent-browser-live-*`, `browser-autonomous-live-*`, `browser-observation-한글-*`, `browser-review-*`, `browser-workers-live-*`, `browser-devtools-live-*`, `browser-perception-live-*`, `browser-runner-live-*`, `browser-security-live-*`, `wb-ses-*`, `wb-cfx-*` (analysis and investigation remove their own `wb-analysis-live-*` and `wb-investigation-live-*`) |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs`: packaged `bin/bridge.exe`, `bin/native-consent.exe`, MCP SDK client, default Camoufox + `WB_ENGINE=electron` fallback, connection authority, refused configurations (including `WB_AUTHORITY=hook` and `bridge.exe --hook`), real pages | `WB_PACKAGE_DIR` = absolute path of the packaged `win-browser` folder; optional `WB_CAMOUFOX_PATH` selects the installed test runtime | yes | `browser-package-한글-*` |
 
-- Expected counts: `npm test` 37, `test:browser` 259, `test:live` 17 (12 Electron + 5 Camoufox), `test:package` 28, `test:native` 3 passing. A lower count means skipped or lost tests.
+- Expected counts: `npm test` 43, `test:browser` 264, `test:live` 18 (12 Electron + 6 Camoufox), `test:package` 29, `test:native` 3 passing. A lower count means skipped or lost tests.
 - The launcher termination test in `mcp.test.mjs` is probabilistic: it terminates the launcher 48 times during child creation. The earlier suspended-create launcher left a child after about one termination in twenty (1–3 per 48–60 in local runs), so one pass is evidence, not proof; a single leftover is a defect.
 - Runners keep stdout and stderr in their temp dirs and print the path. Nothing deletes them; clean up by the prefixes above.
 - File lists: `npm test` globs live in `package.json`; `test:browser` files are listed in `tests/browser/run.mjs` (add new files there); `test:live` and `test:package` glob their folders.
@@ -138,6 +138,23 @@ absent from evidence and comparisons, and unknown in the HAR.
 
 Update suite counts and temp prefixes in Suites when adding the test files.
 Actual host tool choice is tracked as a real-device check in AC31.
+
+## Incident cases
+
+`tests/fixtures/incident-app.mjs` serves an owned application with a fault build
+(1.4.2) and a fixed build (1.4.3), writes one server log line per request to
+`analysis-inbox/incident.jsonl` and installs `analysis-scenarios/signup-503.json`. A
+sign-in waits on a long poll that the test releases during handoff, so the failing
+request happens while a person is in control.
+
+| Layer | Checks |
+| --- | --- |
+| Core units | `tests/shared/case-report.test.mjs`: identifiers, snapshot comparison, correlation ledger, reproduction verdicts, sealing and tamper detection. `tests/shared/contract.test.mjs`: case arguments, report reads on Electron, schema size |
+| Browser units | `tests/browser/cases.test.mjs`: correlation headers past the header budget, human-control windows, the three flows on the real recorder, publication, library verification, error signals |
+| Live Camoufox | `tests/live/incident.test.mjs`: withheld sign-in with a matched server log, cross-tab comparison kept after tab close, three confirmed faults and a recovered fixed build, published and library-verified reports, no request from analysis |
+| Fresh packaged MCP | `tests/package/mcp.test.mjs`: cold refusals, correlation, refused and accepted findings, verification in the same connection, in another connection through `analysis-library` and on Electron without startup |
+
+Temporary folders `wb-cases-unit-*` and `wb-incident-live-*` are removed by their tests.
 
 ## Real-device checks
 

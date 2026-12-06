@@ -212,6 +212,26 @@ Stop 또는 제어권 넘기기는 진행 중인 조사를 취소하며, 사용�
 스냅샷이 삭제됩니다. 명시적 임시 세션에서는 메모리 내 조사가 가능합니다.
 Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsupported`를 반환합니다.
 
+### 케이스로 장애 조사하기
+
+1. `analyze {action:"case",op:"open",title:"…"}`가 `caseId`를 돌려줍니다. `snapshot`에
+   `caseId`를 넣으면 케이스가 그 스냅샷을 네 개 한도와 무관하게, 탭을 닫은 뒤에도
+   보존합니다(임시 세션은 제외).
+2. 브라우저가 볼 수 없는 근거는 `attach`로 넣습니다. `report`는 사용자가 알려 준
+   요청 ID·오류 코드·시각, `view`는 마지막으로 관찰한 화면 텍스트, `operatorLog`는
+   `WB_DATA_DIR/analysis-inbox/<slug>.jsonl`(마스킹한 서버 로그, 한 줄에 JSON 하나:
+   `time`, `requestId`, `method`, `path`, `status`, `errorCode` 등), `scenario`는
+   `WB_DATA_DIR/analysis-scenarios/<slug>.json`입니다.
+3. `correlate`는 층마다 확인한 것과 빠진 것을 알려 줍니다. 예를 들어 사람이 제어하던
+   동안의 로그인 요청은 브라우저에 기록되지 않았다고 표시합니다. `caseId`를 넣은
+   `compare`는 탭과 세션이 달라도 비교하고, `scope:"snapshots"`는 스냅샷 전체를
+   비교합니다. `reproduce`는 `run`을 붙인 기준·오류·수정 시도를 시나리오로 판정합니다.
+4. `report {op:"publish",caseId,findings}`가 봉인된 보고서를 씁니다. 결론은
+   `observation`, `inference`(`confidence` 필요), `gap`이며 근거 ID를 인용합니다.
+   다른 연결에서 보려면 보고서 폴더를 `WB_DATA_DIR/analysis-library/`에 복사하세요.
+   그러면 `report {op:"verify"}`가 두 엔진 모두에서 브라우저를 띄우지 않고 검증합니다.
+   `SHA256SUMS`는 일반 도구로도 확인할 수 있습니다.
+
 ---
 
 ## 안전 모델 및 설정

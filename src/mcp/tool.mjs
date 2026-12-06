@@ -46,7 +46,7 @@ export const CONNECTION_INSTRUCTIONS = CAMOUFOX_INSTRUCTIONS;
 export function analysisTool() {
   return {
     name: 'analyze',
-    description: 'Opt-in read-only DevTools analysis. Call help for actions and status for engine capabilities. Export a local HTTP report on either engine. Camoufox can also snapshot recorded evidence, compare HTTP entries, resolve local source maps and export selected evidence.',
+    description: 'Opt-in DevTools analysis that only reads what the browser recorded. Call help for actions and status for capabilities and the local clock. Either engine exports a local HTTP report and verifies saved case reports. On Camoufox, investigate an incident in a case: snapshot tabs into it, attach the user report, the last page view, operator logs or a test scenario, then correlate, compare and reproduce, and publish a sealed report whose findings cite evidence IDs.',
     inputSchema: analysisSchema,
   };
 }

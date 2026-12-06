@@ -1,6 +1,6 @@
 # Requirements
 
-Owns: requirements C1–C12, their acceptance criteria, and per criterion the suites
+Owns: requirements C1–C13, their acceptance criteria, and per criterion the suites
 that cover it and its real-device status.
 Not here: the behavior rules (`contracts.md`), how to run suites and real-device
 checks (`testing.md`), rationale (`decisions.md`).
@@ -27,6 +27,7 @@ when tests pass.
 | C10 | Honest verification: unit, live Electron, live Camoufox, packaged MCP and real-device evidence are reported separately. |
 | C11 | Analysis export: an opted-in registration can publish a bounded, masked snapshot of eligible DevTools records from one owned tab as a local bundle. Presentation and profile privacy apply through publication, capability gaps are explicit, and another connection cannot select the artifact through MCP. See `contracts.md` Analysis exports and `testing.md` Analysis exports. |
 | C12 | Investigation: on Camoufox, an opted-in agent can follow recorded network and console evidence to a reproducible explanation, retrieve the cited records and source mapping, and export selected evidence. The tool distinguishes engine-supplied relationships, candidates and missing coverage. |
+| C13 | Incident cases: on Camoufox, an opted-in agent groups browser evidence from several tabs and sessions with user reports, operator-supplied server logs and owned test scenarios, tells observed, reported, derived and inferred facts apart, judges a declared fault and its fix, and publishes a sealed report that a later connection or another person can verify. Browser recording during human control stays private by default. See `contracts.md` Incident cases. |
 
 ## Acceptance criteria
 
@@ -71,5 +72,12 @@ Real device: the package registered at the stable MCP install path on the user's
 | AC29 | C8, C10, C12 | The failing console frame resolves to the fixture's exact original source, line and column using the map for the content-decoded script bytes. Missing maps, mismatched or ambiguous loads, malformed mappings and over-limit inputs give distinct states and preserve the generated position. The investigation performs no network request for a source map | unit `investigation`; live `investigation`; package `mcp` | — |
 | AC30 | C4, C6, C7, C8, C12 | Privacy-filtered snapshots distinguish withholding, incomplete data, eviction and limits. Re-reading after recorder eviction keeps admitted copied evidence stable. Stop, handoff, profile privacy transitions, closure and connection loss fence reads and exports, including boundaries during body or mapping work. Stale and cross-connection IDs cannot select evidence. Report publication masks first, obeys quotas and leaves no partial bundle on a handled failure | unit `analysis`, `investigation`, `camoufox`; live `investigation`; package `mcp` | — |
 | AC31 | C1, C2, C10, C12 | A fresh Camoufox package exposes the investigation catalog only when opted in and can complete the local investigation and selected-evidence export using MCP alone. Electron keeps R23 behavior and reports investigation unsupported without silently spawning Camoufox. A real registered host uses `browse` for browser interaction and `analyze` to cite investigation results | unit `contract`; live `analysis`; package `mcp` | not verified |
+
+| AC32 | C4, C13 | Allowlisted correlation headers survive a response whose other headers exceed the header budget; a response that arrives while a person is in control leaves no identifier anywhere; snapshots report human-control windows with withheld counts; `browse` rows stay unchanged | unit `cases`, `contract`; live `incident` | — |
+| AC33 | C4, C12, C13 | A sign-in error during handoff yields a ledger whose browser layer is `withheld:human-control`, whose server layer is `matched` with an operator log and `not-supplied` without one, and whose time-only anchor stays `ambiguous`; planted password, email and URL secrets appear in no result or file | unit `cases`, `case-report`; live `incident`; package `mcp` | — |
+| AC34 | C8, C11, C13 | Records and snapshots of different tabs and sessions compare inside a case, survive closing the tab and appear with the comparison in one published report; after the connection ends a copy in `analysis-library` verifies (files, digests, citations, recomputation) in another connection and on Electron, while one changed byte or a rewritten result fails | unit `cases`, `case-report`; live `incident`; package `mcp` | — |
+| AC35 | C13 | An owned application that fails under a declared trigger is judged `reproduced-and-recovered` after three confirmed faults and one confirmed fixed attempt; unconfirmed triggers stay `inconclusive`, unstable faults `partially-reproduced` and an unfixed build `reproduced-not-recovered`; analysis sends no request to the application | unit `cases`, `case-report`; live `incident` | — |
+| AC36 | C2, C4, C8, C13 | Case actions refuse Electron before startup and cold connections without a case; invalid findings, temporary-session evidence, stale page views and invalid operator files are refused; operator and report folders are refused by both upload paths; the `analyze` schema stays under 6000 bytes and the instructions within budget | unit `contract`, `cases`; package `mcp` | — |
+| AC37 | C2, C10, C13 | On a registered host, an agent given only natural-language questions completes the sign-in, comparison and reproduction investigations and produces reports another person can verify | — | not verified |
 
 C10 governs every verification report (`testing.md` Rules) and has no criterion of its own.

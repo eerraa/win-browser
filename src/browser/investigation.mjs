@@ -1,12 +1,14 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { ANALYSIS_LIMITS as A, INVESTIGATION_LIMITS as L } from '../shared/analysis-contract.mjs';
+import { ANALYSIS_LIMITS as A, CASE_LIMITS, INVESTIGATION_LIMITS as L } from '../shared/analysis-contract.mjs';
 import { bounded } from '../shared/async.mjs';
 import { BrowserHostError, fail } from '../shared/contract.mjs';
+import { compareRecords, recordCompareInput } from '../shared/evidence-compare.mjs';
 import { DEVTOOLS_LIMITS, generatedScriptBytes, responseBody } from './devtools.mjs';
 import { redactClip } from './redact.mjs';
 import { resolveOperatorMap } from './source-maps.mjs';
 
 const jsonType = type => type === 'application/json' || /^application\/[^/]+\+json$/.test(type);
+const errorTextType = type => /^(?:text\/(?:html|plain|xml)|application\/xml)$/.test(type);
 const jsType = type => /^(?:application|text)\/(?:x-)?(?:ecmascript|javascript)(?:1\.[0-5])?$/.test(type)
   || ['text/jscript', 'text/livescript'].includes(type);
 const measured = value => Number.isFinite(value) && value >= 0;
@@ -15,6 +17,7 @@ const generated = position => position && { url: position.url, line: position.li
 const knownDocument = row => row.provenance.document !== undefined && row.provenance.frame !== undefined;
 const sameDocument = (a, b) => knownDocument(a) && a.provenance.document === b.provenance.document
   && a.provenance.frame === b.provenance.frame;
+const SHAPE_BUDGET = 12000;
 
 function assertPage(page) {
   if (!page.connected || page.closed) fail('CLOSED_TAB', 'Unknown or closed tab');
@@ -36,7 +39,7 @@ async function recordedBody(page, row, signal, check, read) {
   try {
     result = await bounded(read(target), DEVTOOLS_LIMITS.commandMs, 'Investigation response body', signal);
   } catch {
-    // Buffer loss and engine read failures are missing evidence.
+    result = undefined;
   }
   check();
   return page.devtools.exportBodyTarget(row) === target ? result : undefined;
@@ -44,9 +47,18 @@ async function recordedBody(page, row, signal, check, read) {
 
 async function freezeBodies(page, rows, signal, check) {
   for (const row of rows) {
-    if (!jsonType(row.type) || row.method === 'HEAD' || [101, 204, 205, 304].includes(row.status)) continue;
-    row.responseJson = await recordedBody(page, row, signal, check,
-      entry => responseBody(page.driver, entry, A.bodyBytes, signal, { jsonOnly: true })) ?? { omitted: 'unavailable' };
+    if (row.method === 'HEAD' || [101, 204, 205, 304].includes(row.status)) continue;
+    const failed = Number.isInteger(row.status) && row.status >= 400;
+    if (jsonType(row.type)) {
+      const { codes, ...json } = await recordedBody(page, row, signal, check,
+        entry => responseBody(page.driver, entry, A.bodyBytes, signal, { jsonOnly: true, errorCodes: failed })) ?? { omitted: 'unavailable' };
+      row.responseJson = json;
+      if (codes) row.errorCodes = codes;
+    } else if (failed && errorTextType(row.type)) {
+      const body = await recordedBody(page, row, signal, check,
+        entry => responseBody(page.driver, entry, A.bodyBytes, signal, { excerpt: CASE_LIMITS.excerptBytes }));
+      if (body?.excerpt) row.errorExcerpt = body.excerpt;
+    }
   }
 }
 
@@ -91,6 +103,13 @@ async function freezeSources(dataRoot, page, evidence, enabled, signal, check) {
   }
 }
 
+function errorSignalsOf(row) {
+  const failed = Number.isInteger(row.status) && row.status >= 400;
+  if (!failed && !row.oauth) return undefined;
+  return { status: row.status ?? null, codes: row.errorCodes, oauth: row.oauth,
+    challenge: row.correlation?.response?.['www-authenticate'], excerpt: row.errorExcerpt };
+}
+
 function freezeEvidence(snapshotId, evidence) {
   const prefix = snapshotId.slice(5);
   const networkIds = new Map(evidence.network.map((row, index) => [row.id, prefix + '.n' + (index + 1)]));
@@ -100,9 +119,10 @@ function freezeEvidence(snapshotId, evidence) {
     bodySize: row.bodySize, transferSize: row.transferSize, contentSize: row.contentSize,
     requestType: row.requestType, hasRequestBody: row.hasRequestBody, requestJson: row.requestJson, responseJson: row.responseJson,
     requestHeaders: row.requestHeaders, responseHeaders: row.responseHeaders, provenance: provenance(row),
+    correlation: row.correlation, errorSignals: errorSignalsOf(row),
     redirectFrom: networkIds.get(row.redirectFrom), redirectTo: networkIds.get(row.redirectTo),
     redirectFromOmitted: Boolean(row.redirectFrom && !networkIds.has(row.redirectFrom)),
-    redirectToOmitted: Boolean(row.redirectTo && !networkIds.has(row.redirectTo)),
+    redirectToOmitted: Boolean(row.redirectTo && !networkIds.has(row.redirectTo)), seq: row.seq,
   }));
   const console = evidence.console.map((row, index) => {
     const id = prefix + '.c' + (index + 1);
@@ -115,21 +135,24 @@ function freezeEvidence(snapshotId, evidence) {
       .map(request => ({ id: networkIds.get(request.id), relationship: 'candidate',
         basis: 'same-frame-document-within-2s-companion-receipt' }));
     return { id, level: row.level, message: row.message, kind: row.kind, provenance: provenance(row),
-      location: generated(row.location), stackStatus: frames.length ? 'observed' : 'unavailable', frames, relatedRequests };
+      location: generated(row.location), stackStatus: frames.length ? 'observed' : 'unavailable', frames, relatedRequests,
+      seq: row.seq };
   });
-  return { network, console };
+  const windows = evidence.humanControlWindows.map((window, index) => ({ id: prefix + '.w' + (index + 1), ...window }));
+  return { network, console, windows };
 }
 
 function networkSummary(row) {
+  const codes = row.errorSignals?.codes?.map(code => code.value);
   return { id: row.id, url: row.url, method: row.method, status: row.status ?? null, resource: row.resource,
-    state: row.state, provenance: row.provenance };
+    state: row.state, provenance: row.provenance, ...(codes ? { errorCodes: codes } : {}) };
 }
 
 function consoleSummary(row) {
   return { id: row.id, level: row.level, kind: row.kind, message: row.message, provenance: row.provenance };
 }
 
-function consoleDetail(row) {
+export function consoleDetail(row) {
   return { ...consoleSummary(row), location: row.location, stackStatus: row.stackStatus,
     frames: row.frames.map(frame => ({ ...frame, mapping: excerptless(frame.mapping) })), relatedRequests: row.relatedRequests };
 }
@@ -140,10 +163,11 @@ function networkDetail(row) {
   if (row.redirectTo) redirects.push({ id: row.redirectTo, relationship: 'observed', basis: 'engine-redirect', direction: 'to' });
   return { ...networkSummary(row), mimeType: row.type || null, protocol: row.protocol, elapsedMs: row.elapsed,
     timings: row.timings, redirects, redirectEvidenceOmitted: row.redirectFromOmitted || row.redirectToOmitted,
-    requestHeaders: row.requestHeaders, responseHeaders: row.responseHeaders, initiator: 'engine-unavailable' };
+    requestHeaders: row.requestHeaders, responseHeaders: row.responseHeaders, initiator: 'engine-unavailable',
+    ...(row.correlation ? { correlation: row.correlation } : {}), ...(row.errorSignals ? { errorSignals: row.errorSignals } : {}) };
 }
 
-function shape(json, budget = DEVTOOLS_LIMITS.maxChars - 1024) {
+export function shape(json, budget = DEVTOOLS_LIMITS.maxChars - 1024) {
   if (!json?.body) return { status: json?.omitted ?? 'unavailable' };
   const entries = [];
   const seen = new Set();
@@ -178,71 +202,12 @@ function shape(json, budget = DEVTOOLS_LIMITS.maxChars - 1024) {
   return { status: 'available', entries, truncated };
 }
 
-function compareShapes(before, after) {
-  const shapeBudget = 12000;
-  const a = shape(before, shapeBudget), b = shape(after, shapeBudget);
-  if (a.status !== 'available' || b.status !== 'available') return { status: 'unavailable', before: a.status, after: b.status };
-  const left = new Map(a.entries.map(node => [node.path, node]));
-  const right = new Map(b.entries.map(node => [node.path, node]));
-  const describe = ({ type, length }) => ({ type, length });
-  const changes = [];
-  for (const [path, node] of left) {
-    const next = right.get(path);
-    if (!next && !b.truncated) changes.push({ path, before: describe(node), after: null });
-    else if (next && (node.type !== next.type || node.length !== next.length)) {
-      changes.push({ path, before: describe(node), after: describe(next) });
-    }
-  }
-  if (!a.truncated) for (const [path, node] of right) if (!left.has(path)) {
-    changes.push({ path, before: null, after: describe(node) });
-  }
-  return { status: 'available', changes, truncated: a.truncated || b.truncated };
-}
+export const comparableRecord = row => ({ ...row, requestShape: shape(row.requestJson, SHAPE_BUDGET),
+  responseShape: shape(row.responseJson, SHAPE_BUDGET) });
 
-function redirectPath(row, rows) {
-  const hop = ({ id, url, status }) => ({ id, path: new URL(url).pathname, status: status ?? null });
-  const hops = [hop(row)];
-  const seen = new Set([row.id]);
-  let available = 6000 - Buffer.byteLength(JSON.stringify(hops));
-  let partial = false;
-  for (const field of ['redirectFrom', 'redirectTo']) {
-    let current = row;
-    while (current[field]) {
-      const next = rows.get(current[field]);
-      if (!next || seen.has(next.id)) { partial = true; break; }
-      const projected = hop(next);
-      available -= Buffer.byteLength(JSON.stringify(projected)) + 1;
-      if (available < 0) { partial = true; break; }
-      if (field === 'redirectFrom') hops.unshift(projected);
-      else hops.push(projected);
-      seen.add(next.id);
-      current = next;
-    }
-    partial ||= current[field + 'Omitted'];
-  }
-  return { hops, partial };
-}
-
-function compare(before, after, pre, post) {
-  const a = { ...before.timings, elapsedMs: before.elapsed };
-  const b = { ...after.timings, elapsedMs: after.elapsed };
-  const timings = {};
-  for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (measured(a[name]) && measured(b[name])) timings[name] = { before: a[name], after: b[name], delta: b[name] - a[name] };
-  }
-  const beforePath = redirectPath(before, pre.networkById);
-  const afterPath = redirectPath(after, post.networkById);
-  const chain = path => path.hops.map(hop => [hop.path, hop.status]);
-  const status = { before: before.status ?? null, after: after.status ?? null };
-  const output = { before: { snapshotId: pre.id, id: before.id }, after: { snapshotId: post.id, id: after.id },
-    status: { ...status, changed: status.before === null || status.after === null ? null : status.before !== status.after },
-    timings, redirects: { before: beforePath, after: afterPath,
-      changed: beforePath.partial || afterPath.partial ? null : JSON.stringify(chain(beforePath)) !== JSON.stringify(chain(afterPath)) },
-    requestShape: compareShapes(before.requestJson, after.requestJson), responseShape: compareShapes(before.responseJson, after.responseJson) };
-  if (Buffer.byteLength(JSON.stringify(output)) > DEVTOOLS_LIMITS.maxChars) {
-    fail('ANALYSIS_LIMIT', 'Comparison exceeds the output budget. Retrieve the cited records for details.');
-  }
-  return output;
+export function compareInputs(snapshot, row) {
+  const records = new Map([...snapshot.networkById].map(([id, item]) => [id, comparableRecord(item)]));
+  return recordCompareInput(records.get(row.id), records);
 }
 
 function matchesFilter(filter, kind, row) {
@@ -251,6 +216,9 @@ function matchesFilter(filter, kind, row) {
   if (filter.method && filter.method !== row.method.toUpperCase()) return false;
   if (filter.type && filter.type !== row.resource) return false;
   if (filter.path && !new URL(row.url).pathname.toLowerCase().includes(filter.path)) return false;
+  if (filter.correlation && !Object.values({ ...row.correlation?.request, ...row.correlation?.response })
+    .some(value => typeof value === 'string' && value.toLowerCase().includes(filter.correlation))) return false;
+  if (filter.errorCode && !(row.errorSignals?.codes ?? []).some(code => String(code.value).toLowerCase() === filter.errorCode)) return false;
   if (!filter.status) return true;
   return filter.status.endsWith('xx') ? String(row.status)[0] === filter.status[0] : String(row.status) === filter.status;
 }
@@ -264,6 +232,7 @@ export class Investigation {
 
   constructor(dataRoot) {
     this.dataRoot = dataRoot;
+    this.onDisposed = () => {};
   }
 
   invalidate(page, { navigation = false, dispose = page.closed || !page.connected } = {}) {
@@ -273,7 +242,15 @@ export class Investigation {
       try { flight.check(); }
       catch (error) { flight.controller.abort(error); }
     }
-    if (dispose) for (const [id, snapshot] of this.#snapshots) if (snapshot.page === page) this.#snapshots.delete(id);
+    if (!dispose) return;
+    for (const [id, snapshot] of this.#snapshots) {
+      if (snapshot.page !== page) continue;
+      if (snapshot.retainedBy.size && !snapshot.temporary) snapshot.detached = true;
+      else {
+        this.#snapshots.delete(id);
+        this.onDisposed(id);
+      }
+    }
   }
 
   close() {
@@ -302,26 +279,60 @@ export class Investigation {
     };
   }
 
+  #missing(id, owner) {
+    if (this.#evicted.get(id) === owner) fail('SNAPSHOT_EVICTED', 'This investigation snapshot was evicted');
+    fail('SNAPSHOT_UNAVAILABLE', 'Unknown or expired investigation snapshot');
+  }
+
   #snapshot(id, owned, owner) {
     const snapshot = this.#snapshots.get(id);
-    if (snapshot?.page.owner !== owner || !snapshot) {
-      if (this.#evicted.get(id) === owner) fail('SNAPSHOT_EVICTED', 'This investigation snapshot was evicted');
-      fail('SNAPSHOT_UNAVAILABLE', 'Unknown or expired investigation snapshot');
-    }
-    const { page } = snapshot;
-    const checkPage = this.#checkPage(page, owned, () => snapshot.shared);
+    if (!snapshot || snapshot.page.owner !== owner) this.#missing(id, owner);
+    const checkPage = snapshot.detached ? () => {} : this.#checkPage(snapshot.page, owned, () => snapshot.shared);
     const check = () => {
-      if (!this.#snapshots.has(id)) {
-        if (this.#evicted.get(id) === owner) fail('SNAPSHOT_EVICTED', 'This investigation snapshot was evicted');
-        fail('SNAPSHOT_UNAVAILABLE', 'Unknown or expired investigation snapshot');
-      }
-      checkPage();
+      if (this.#snapshots.get(id) !== snapshot) this.#missing(id, owner);
+      if (!snapshot.detached) checkPage();
     };
     check();
     return { snapshot, check };
   }
 
-  async capture(args, owned, caller, requestSignal) {
+  access(id, owned, owner) {
+    return this.#snapshot(id, owned, owner);
+  }
+
+  stateOf(id) {
+    const snapshot = this.#snapshots.get(id);
+    return !snapshot ? 'disposed' : snapshot.detached ? 'detached' : 'live';
+  }
+
+  #retained() {
+    const retained = [...this.#snapshots.values()].filter(snapshot => snapshot.retainedBy.size);
+    return { count: retained.length, bytes: retained.reduce((total, snapshot) => total + snapshot.bytes, 0) };
+  }
+
+  retain(id, owned, owner, caseId) {
+    const { snapshot } = this.#snapshot(id, owned, owner);
+    if (!snapshot.retainedBy.size) {
+      const used = this.#retained();
+      if (used.count + 1 > L.retained || used.bytes + snapshot.bytes > L.retainedBytes) {
+        fail('ANALYSIS_LIMIT', 'Cases already hold the maximum number or size of snapshots');
+      }
+    }
+    snapshot.retainedBy.add(caseId);
+    return snapshot;
+  }
+
+  release(id, caseId) {
+    const snapshot = this.#snapshots.get(id);
+    if (!snapshot) return;
+    snapshot.retainedBy.delete(caseId);
+    if (!snapshot.retainedBy.size && snapshot.detached) {
+      this.#snapshots.delete(id);
+      this.onDisposed(id);
+    }
+  }
+
+  async capture(args, owned, caller, requestSignal, { retainFor } = {}) {
     const page = owned(args.tabId);
     assertPage(page);
     if (this.#flight) fail('ANALYSIS_BUSY', 'A snapshot is already being built');
@@ -347,29 +358,42 @@ export class Investigation {
       shared = [...evidence.network, ...evidence.console].some(row => row.shared);
       const coverage = { ...evidence.counts, sharedWorkerGate: page.devtools.sharedEvidenceGate().allowed ? 'open' : 'private',
         candidateClock: 'companion-receipt-monotonic', earlyWorkerTrafficMayBeMissing: true,
-        bodies: args.bodies, sources: args.sources };
+        bodies: args.bodies, sources: args.sources, recordedSince: evidence.recordedSince, evictedUntil: evidence.evictedUntil };
       if (args.bodies) await freezeBodies(page, evidence.network, signal, check);
       await freezeSources(this.dataRoot, page, evidence, args.sources, signal, check);
       check();
       const id = 'snap_' + randomUUID();
-      const { network, console } = freezeEvidence(id, evidence);
+      const { network, console, windows } = freezeEvidence(id, evidence);
+      coverage.humanControlWindows = windows;
       const counts = { network: network.length, console: console.length };
       const { capturedAt } = evidence;
       const bytes = Buffer.byteLength(JSON.stringify({ network, console, capturedAt, counts, coverage }));
       if (bytes > L.snapshotBytes) fail('ANALYSIS_LIMIT', 'Snapshot exceeds the size limit');
+      if (retainFor) {
+        const used = this.#retained();
+        if (used.count + 1 > L.retained || used.bytes + bytes > L.retainedBytes) {
+          fail('ANALYSIS_LIMIT', 'Cases already hold the maximum number or size of snapshots');
+        }
+      }
       check();
       const evicted = [];
-      let used = bytes + [...this.#snapshots.values()].reduce((total, snapshot) => total + snapshot.bytes, 0);
-      for (const [oldId, snapshot] of this.#snapshots) {
-        if (this.#snapshots.size < L.snapshots && used <= L.connectionBytes) break;
-        this.#snapshots.delete(oldId);
-        this.#evicted.set(oldId, snapshot.page.owner);
-        evicted.push(oldId);
+      const free = [...this.#snapshots.values()].filter(snapshot => !snapshot.retainedBy.size);
+      let count = free.length + (retainFor ? 0 : 1);
+      let used = free.reduce((total, snapshot) => total + snapshot.bytes, retainFor ? 0 : bytes);
+      for (const snapshot of free) {
+        if (count <= L.snapshots && used <= L.connectionBytes) break;
+        this.#snapshots.delete(snapshot.id);
+        this.#evicted.set(snapshot.id, snapshot.page.owner);
+        evicted.push(snapshot.id);
+        count--;
         used -= snapshot.bytes;
         if (this.#evicted.size > L.evictionNotices) this.#evicted.delete(this.#evicted.keys().next().value);
       }
       this.#snapshots.set(id, { id, page, shared, bytes, network, console, coverage, capturedAt,
+        capturedWall: Date.now(), capturedMono: performance.now(), sequence: evidence.sequence, tabId: page.id, sessionId: page.profile.id,
+        temporary: Boolean(page.profile.temporary), retainedBy: new Set(retainFor ? [retainFor] : []), detached: false,
         networkById: new Map(network.map(row => [row.id, row])), consoleById: new Map(console.map(row => [row.id, row])),
+        windowsById: new Map(windows.map(window => [window.id, window])),
         frames: new Map(console.flatMap(row => row.frames.map(frame => [frame.stackFrame, frame]))) });
       return { snapshotId: id, tabId: page.id, sessionId: page.profile.id, capturedAt, counts, coverage, evicted };
     } finally {
@@ -404,18 +428,27 @@ export class Investigation {
       next: index < matches.length ? this.#cursor(args, index) : null };
   }
 
-  read(args, owned, owner) {
-    if (args.action === 'compare') {
-      const a = this.#snapshot(args.before.snapshotId, owned, owner);
-      const b = this.#snapshot(args.after.snapshotId, owned, owner);
-      if (a.snapshot.page !== b.snapshot.page) fail('INVALID_ARGUMENT', 'Compare requires snapshots from the same tab and session');
-      const before = a.snapshot.networkById.get(args.before.id), after = b.snapshot.networkById.get(args.after.id);
-      if (!before || !after) fail('UNKNOWN_ENTRY', 'Unknown HTTP evidence');
-      const result = compare(before, after, a.snapshot, b.snapshot);
-      a.check();
-      b.check();
-      return result;
+  compare(args, owned, owner, { crossPage = false } = {}) {
+    const a = this.#snapshot(args.before.snapshotId, owned, owner);
+    const b = this.#snapshot(args.after.snapshotId, owned, owner);
+    if (!crossPage && a.snapshot.page !== b.snapshot.page) {
+      fail('INVALID_ARGUMENT', 'Compare requires snapshots from the same tab and session; open a case to compare across tabs and sessions');
     }
+    const before = a.snapshot.networkById.get(args.before.id), after = b.snapshot.networkById.get(args.after.id);
+    if (!before || !after) fail('UNKNOWN_ENTRY', 'Unknown HTTP evidence');
+    const inputs = { before: compareInputs(a.snapshot, before), after: compareInputs(b.snapshot, after) };
+    const output = { before: { snapshotId: a.snapshot.id, id: before.id }, after: { snapshotId: b.snapshot.id, id: after.id },
+      ...compareRecords(inputs.before, inputs.after) };
+    if (Buffer.byteLength(JSON.stringify(output)) > DEVTOOLS_LIMITS.maxChars) {
+      fail('ANALYSIS_LIMIT', 'Comparison exceeds the output budget. Retrieve the cited records for details.');
+    }
+    a.check();
+    b.check();
+    return { output, inputs, snapshots: [a.snapshot, b.snapshot] };
+  }
+
+  read(args, owned, owner) {
+    if (args.action === 'compare') return this.compare(args, owned, owner).output;
     const { snapshot, check } = this.#snapshot(args.snapshotId, owned, owner);
     let result;
     if (args.action === 'list') result = this.#list(snapshot, args);

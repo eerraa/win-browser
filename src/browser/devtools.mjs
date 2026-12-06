@@ -1,11 +1,3 @@
-// Agent DevTools over the page's own CDP session (decision D11).
-// Bounded per-page records of console calls, uncaught exceptions, browser log
-// entries and network activity, plus page-world reads with V8's best-effort
-// side-effect check,
-// element inspection and a performance snapshot. Outputs are compact rows:
-// they never carry observations or screenshots and never invalidate refs.
-// Nothing produced while the person controls the page is recorded or exposed,
-// so a person's sign-in and browsing stay private to them.
 import { createHmac, randomBytes } from 'node:crypto';
 import { fail } from '../shared/contract.mjs';
 import { ANALYSIS_LIMITS } from '../shared/analysis-contract.mjs';
@@ -73,6 +65,108 @@ function evidenceHeaders(headers) {
   return Object.fromEntries(['content-type', 'content-encoding', 'cache-control']
     .map(name => [name, header(headers, name)]).filter(([, value]) => value !== undefined)
     .map(([name, value]) => [name, redactClip(value, L.header, redactInvestigationText)]));
+}
+
+const CORRELATION_HEADERS = new Set(['x-request-id', 'x-correlation-id', 'request-id', 'x-amzn-requestid',
+  'x-amz-request-id', 'x-amz-cf-id', 'x-amzn-trace-id', 'x-ms-request-id', 'x-cloud-trace-context', 'traceparent', 'b3',
+  'x-b3-traceid', 'x-trace-id', 'cf-ray', 'server-timing', 'date', 'retry-after', 'age', 'x-cache', 'cf-cache-status',
+  'www-authenticate']);
+const CORRELATION_BYTES = 512;
+const CODE_PATHS = [['code'], ['status'], ['error'], ['error', 'code'], ['error', 'status'], ['error', 'type'],
+  ['error_code'], ['errorCode'], ['type']];
+const CODE_VALUE = /^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/;
+
+function challengeOf(raw) {
+  const text = String(raw ?? '').slice(0, 1024);
+  const scheme = /^\s*([A-Za-z][A-Za-z0-9._~+/-]{0,31})/.exec(text)?.[1];
+  const out = scheme ? { scheme } : {};
+  for (const match of text.matchAll(/(?:^|[\s,])(error|error_description|realm)\s{0,4}=\s{0,4}(?:"([^"]{0,300})"|([^\s,"]{1,300}))/gi)) {
+    out[match[1].toLowerCase()] = redactClip(match[2] ?? match[3], 200, redactInvestigationText);
+  }
+  return out;
+}
+
+export function correlationOf(headers) {
+  const out = {};
+  let budget = CORRELATION_BYTES;
+  for (const [rawName, raw] of Object.entries(headers ?? {})) {
+    const name = rawName.toLowerCase();
+    if (!CORRELATION_HEADERS.has(name) || Object.hasOwn(out, name)) continue;
+    const value = name === 'www-authenticate' ? challengeOf(raw) : redactClip(raw, 256, redactInvestigationText);
+    const size = name.length + JSON.stringify(value).length;
+    if (size > budget) continue;
+    budget -= size;
+    out[name] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function mergeCorrelation(current, side, headers) {
+  const found = correlationOf(headers);
+  return found ? { ...current, [side]: found } : current;
+}
+
+function oauthOf(...values) {
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    let parsed;
+    try { parsed = new URL(value, 'http://relative.invalid'); }
+    catch { continue; }
+    const params = new URLSearchParams(parsed.search);
+    for (const [key, item] of new URLSearchParams(parsed.hash.slice(1))) params.append(key, item);
+    if (!params.has('error')) continue;
+    const out = {};
+    for (const name of ['error', 'error_description', 'error_uri']) {
+      if (params.has(name)) out[name] = redactClip(params.get(name), 200, redactInvestigationText);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function errorCodesOf(text) {
+  let value;
+  try { value = JSON.parse(text); }
+  catch { return undefined; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const codes = [];
+  const take = (path, item) => {
+    if ((Number.isInteger(item) && item >= 0 && item <= 99999) || (typeof item === 'string' && CODE_VALUE.test(item))) {
+      codes.push({ path: '/' + path.join('/'), value: item });
+    }
+  };
+  for (const path of CODE_PATHS) {
+    let item = value;
+    for (const key of path) item = item && typeof item === 'object' && !Array.isArray(item) ? item[key] : undefined;
+    take(path, item);
+  }
+  if (Array.isArray(value.errors)) value.errors.slice(0, 5).forEach((item, index) => take(['errors', String(index), 'code'], item?.code));
+  return codes.length ? codes : undefined;
+}
+
+function textExcerpt(raw, max) {
+  const input = String(raw ?? '').slice(0, 65536);
+  const lower = input.toLowerCase();
+  let text = '';
+  let inTag = false;
+  let skip = null;
+  for (let i = 0; i < input.length && text.length < max * 4; i++) {
+    if (skip) {
+      if (lower.startsWith('</' + skip, i)) { skip = null; inTag = true; }
+      continue;
+    }
+    if (inTag) {
+      if (input[i] === '>') { inTag = false; text += ' '; }
+      continue;
+    }
+    if (input[i] === '<') {
+      inTag = true;
+      skip = lower.startsWith('<script', i) ? 'script' : lower.startsWith('<style', i) ? 'style' : null;
+      continue;
+    }
+    text += input[i];
+  }
+  return redactClip(text.replace(/\s+/g, ' ').trim(), max, redactInvestigationText);
 }
 
 function firefoxPosition(url, line, column, digest) {
@@ -316,6 +410,9 @@ export class DevToolsRecorder {
   #urlSecret;
   #consoleEvidence = new WeakMap();
   #workers = new Map();
+  #human = [];
+  #pageAllowed = true;
+  #evictedUntil = null;
 
   constructor(mode, targetType, shared) {
     this.mode = mode;
@@ -383,6 +480,7 @@ export class DevToolsRecorder {
   }
   boundary() {
     const page = this.#windows.update();
+    if (page !== this.#pageAllowed) this.#humanTransition(page);
     const sharedWasAllowed = this.#sharedAllowed;
     this.#sharedAllowed = this.shared === this.#windows ? page : this.shared.update();
     if (sharedWasAllowed !== this.#sharedAllowed) this.#sharedRevision++;
@@ -390,6 +488,36 @@ export class DevToolsRecorder {
       for (const entry of this.#running) if (!page || entry.shared) this.#freeze(entry);
     }
     return page;
+  }
+
+  #humanTransition(page) {
+    this.#pageAllowed = page;
+    const now = Date.now();
+    if (page) {
+      const open = this.#human.at(-1);
+      if (open && open.end === undefined) Object.assign(open, { end: now, withheldAtEnd: { ...this.#withheld } });
+      return;
+    }
+    this.#human.push({ start: now, withheldAtStart: { ...this.#withheld } });
+    if (this.#human.length > L.privateWindows) {
+      const [first, second] = this.#human.splice(0, 2);
+      this.#human.unshift({ start: first.start, end: second.end, withheldAtStart: first.withheldAtStart,
+        withheldAtEnd: second.withheldAtEnd, merged: true });
+    }
+  }
+
+  humanControlWindows() {
+    this.boundary();
+    return this.#human.map(window => {
+      const end = window.withheldAtEnd ?? this.#withheld;
+      return { start: Math.floor(window.start / 1000) * 1000, end: window.end === undefined ? null : Math.ceil(window.end / 1000) * 1000,
+        withheld: { network: end.network - window.withheldAtStart.network, console: end.console - window.withheldAtStart.console },
+        approximate: true, ...(window.merged ? { merged: true } : {}) };
+    });
+  }
+
+  coverageTimes() {
+    return { recordedSince: this.#network[0]?.wall ?? null, evictedUntil: this.#evictedUntil };
   }
 
   sharedEvidenceGate() {
@@ -459,6 +587,7 @@ export class DevToolsRecorder {
     Object.assign(entry, {
       s: response.status, statusText: clip(response.statusText, 100), mt: response.mimeType,
       resHeaders: redactHeaders(response.headers),
+      correlation: mergeCorrelation(entry.correlation, 'response', response.headers),
       c: response.fromDiskCache ? 'disk' : response.fromServiceWorker ? 'sw' : response.fromPrefetchCache ? 'prefetch' : entry.c,
       proto: response.protocol, ip: response.remoteIPAddress,
       exportTimings: cdpTimings(response.timing),
@@ -547,6 +676,7 @@ export class DevToolsRecorder {
         url: clip(redactURL(request.url), L.storedURL), m: clip(request.method, 20), ty: params.type?.toLowerCase(),
         st: 'run', t0: params.timestamp, wall: params.wallTime === undefined ? Date.now() : params.wallTime * 1000,
         reqHeaders: redactHeaders(request.headers),
+        correlation: mergeCorrelation(undefined, 'request', request.headers),
         body: request.postData === undefined ? undefined : redactBody(request.postData, L.requestBody),
         hasBody: request.hasPostData, init: initiator(params.initiator), in: this.#target(sessionId, params.frameId),
         shared: this.#isShared(sessionId) || undefined,
@@ -645,6 +775,7 @@ export class DevToolsRecorder {
     if (entry.st === 'run') this.#running.add(entry);
     if (this.#network.length > L.network) {
       const evicted = this.#network.shift();
+      if (Number.isFinite(evicted.wall)) this.#evictedUntil = Math.max(this.#evictedUntil ?? evicted.wall, evicted.wall);
       if (evicted.ty === 'script' && evicted.investigation?.urlKey) {
         const { document, frameRecord } = evicted.investigation;
         if (document) document.networkEvicted = true;
@@ -872,6 +1003,7 @@ export class DevToolsRecorder {
         ty: resource,
         st: 'run', t0: now / 1000, wall: now,
         reqHeaders: redactHeaders(headers),
+        correlation: mergeCorrelation(undefined, 'request', headers),
         body: rawPost === undefined ? undefined : redactBody(rawPost, L.requestBody),
         hasBody: rawPost !== undefined,
         in: this.#target(sessionId, params.frameId),
@@ -904,6 +1036,7 @@ export class DevToolsRecorder {
         statusText: clip(params.statusText, 100),
         mt: mt || entry.mt,
         resHeaders: redactHeaders(headers),
+        correlation: mergeCorrelation(entry.correlation, 'response', headers),
         c: params.fromServiceWorker ? 'sw' : params.fromCache ? 'cache' : entry.c,
         ip: params.remoteIPAddress ? (params.remotePort ? `${params.remoteIPAddress}:${params.remotePort}` : params.remoteIPAddress) : entry.ip,
         timing: timing ?? entry.timing,
@@ -1144,6 +1277,8 @@ export class DevToolsRecorder {
     if (!e || e.st === 'incomplete') return;
     if (reqHeaders && !e.reqHeaders) e.reqHeaders = redactHeaders(reqHeaders);
     if (resHeaders && !e.resHeaders) e.resHeaders = redactHeaders(resHeaders);
+    if (reqHeaders) e.correlation = mergeCorrelation(e.correlation, 'request', reqHeaders);
+    if (resHeaders) e.correlation = mergeCorrelation(e.correlation, 'response', resHeaders);
     if (reqBody !== undefined && e.body === undefined) {
       e.body = redactBody(reqBody, L.requestBody);
       e.hasBody = true;
@@ -1245,6 +1380,7 @@ export class DevToolsRecorder {
       const provenance = { scope: scope.scope, frame: scope.frame, document: scope.document?.id };
       const row = { ...exportHttp(entry, url, bodies, this.#sharedRevision), investigationRevision: entry.investigationRevision ?? 0,
         state: entry.redirectTo ? 'redirected' : entry.st, resource: entry.ty, provenance, shared, completedAt: entry.completedAt,
+        correlation: entry.correlation, oauth: oauthOf(entry.url, header(entry.resHeaders, 'location')), seq: Number(entry.id.slice(1)),
         requestHeaders: evidenceHeaders(entry.reqHeaders), responseHeaders: evidenceHeaders(entry.resHeaders) };
       if (eligible && HTTP_TERMINAL.has(entry.st)) network.push(row);
       if (sources && scope.urlKey && scope.frame !== undefined && row.resource === 'script') {
@@ -1259,11 +1395,12 @@ export class DevToolsRecorder {
       if (!evidence || (evidence.shared && (!this.#sharedAllowed || this.shared.holds(evidence.wall)))) continue;
       const { scope, frame, document, frameRecord, received, location, stack, shared, workerAmbiguous } = evidence;
       console.push({ level: row.lv, message: redactClip(row.msg, L.message, redactInvestigationText),
-        kind: row.k ?? 'message', location, stack, shared: Boolean(shared),
+        kind: row.k ?? 'message', location, stack, shared: Boolean(shared), seq: row.i,
         workerAmbiguous, received, provenance: { scope, frame, document: document?.id },
         documentUrlKey: document?.urlKey, networkEvicted: Boolean(document?.networkEvicted || frameRecord?.unknownScriptEvicted) });
     }
-    return { capturedAt, scripts, network: network.slice(-maxRows), console: console.slice(-maxRows), counts: {
+    return { capturedAt, scripts, network: network.slice(-maxRows), console: console.slice(-maxRows),
+      humanControlWindows: this.humanControlWindows(), ...this.coverageTimes(), sequence: { network: this.#nextId, console: this.#seq }, counts: {
       incomplete, dropped: { ...this.#dropped }, withheld: { ...this.#withheld },
       omitted: { network: Math.max(0, network.length - maxRows), console: Math.max(0, console.length - maxRows) },
     } };
@@ -1298,8 +1435,9 @@ export async function generatedScriptBytes(driver, entry, limit, signal) {
   return { bytes };
 }
 
-export async function responseBody(driver, entry, limit, signal, { jsonOnly = false } = {}) {
+export async function responseBody(driver, entry, limit, signal, { jsonOnly = false, errorCodes = false, excerpt = 0 } = {}) {
   const format = ({ bytes, text, mt = entry.mt, size, complete = true }) => {
+    if (excerpt) return { excerpt: textExcerpt(bytes ? bytes.toString('utf8') : text, excerpt), complete };
     if (jsonOnly) {
       signal?.throwIfAborted();
       const length = bytes?.length ?? (typeof text === 'string' ? Buffer.byteLength(text) : 0);
@@ -1309,7 +1447,8 @@ export async function responseBody(driver, entry, limit, signal, { jsonOnly = fa
         try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
         catch { return { omitted: 'invalid-json' }; }
       }
-      return maskCompleteJson(text, limit);
+      const masked = maskCompleteJson(text, limit);
+      return errorCodes ? { ...masked, codes: errorCodesOf(text) } : masked;
     }
     if (bytes && (entry.source !== 'juggler' || bytes.length) && !TEXT_MIME.test(String(mt ?? '').slice(0, 200))) {
       return compact({ id: entry.id, mt, size, binary: true });

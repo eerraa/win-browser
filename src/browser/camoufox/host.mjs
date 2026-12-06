@@ -16,6 +16,7 @@ import { BrowserPolicy, camoufoxCapabilities } from '../../shared/policy.mjs';
 import { BrowserRequests } from '../requests.mjs';
 import { DEVTOOLS_LIMITS, DevToolsRecorder, PrivacyWindows, responseBody } from '../devtools.mjs';
 import { AnalysisExporter } from '../analysis-export.mjs';
+import { Cases } from '../cases.mjs';
 import { Investigation } from '../investigation.mjs';
 import { validateAnalysisArgs } from '../../shared/analysis-contract.mjs';
 import { composeModel } from '../perception/model.mjs';
@@ -64,6 +65,7 @@ export class CamoufoxHost {
   #closed = false;
   #analysis;
   #investigation;
+  #cases;
   #revoking = false;
   #revokeFlight;
   #automationMode = 'standard';
@@ -105,6 +107,8 @@ export class CamoufoxHost {
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
     this.#analysis = new AnalysisExporter({ dataRoot: this.dataRoot, channel, engine: 'camoufox' });
     this.#investigation = new Investigation(this.dataRoot);
+    this.#cases = new Cases({ dataRoot: this.dataRoot, investigation: this.#investigation });
+    this.#investigation.onDisposed = id => this.#cases.onSnapshotDisposed(id);
     this.defaultProfileSlug = 'default';
     if (typeof profilesRoot === 'string' && path.isAbsolute(profilesRoot)) {
       this.profilesRoot = path.resolve(profilesRoot);
@@ -1585,6 +1589,7 @@ export class CamoufoxHost {
     if (this.#revokeFlight) return this.#revokeFlight;
     this.#revoking = true;
     this.#investigation.close();
+    this.#cases.close();
     this.#analysis.close();
     for (const p of this.#pages.values()) {
       if (!p.closed) this.#pause(p, 'permission-revocation');
@@ -1617,10 +1622,20 @@ export class CamoufoxHost {
       const args = validateAnalysisArgs(unchecked);
       const owned = tabId => this.#owned(tabId, caller, signal);
       if (args.action === 'report') {
+        if (args.op === 'publish') {
+          return await this.#analysis.publishCase(args, caller, signal, report => this.#cases.publication(report, owned, caller.sessionId));
+        }
         return await this.#analysis.export(args, caller, signal, owned,
           report => this.#investigation.selection(report, owned, caller.sessionId));
       }
-      if (args.action === 'snapshot') return await this.#investigation.capture(args, owned, caller, signal);
+      if (args.action === 'snapshot') return await this.#cases.snapshot(args, owned, caller, signal);
+      if (args.action === 'case') return this.#cases.caseOp(args, caller.sessionId);
+      if (args.action === 'attach') return await this.#cases.attach(args, owned, caller.sessionId);
+      if (args.action === 'correlate') return this.#cases.correlate(args, owned, caller.sessionId);
+      if (args.action === 'reproduce') return this.#cases.reproduce(args, owned, caller.sessionId);
+      if (args.caseId && (args.action === 'compare' || args.action === 'get')) {
+        return this.#cases[args.action](args, owned, caller.sessionId);
+      }
       if (args.action === 'help' || args.action === 'status') fail('INVALID_ARGUMENT', 'Discovery is handled by the MCP gateway');
       return this.#investigation.read(args, owned, caller.sessionId);
     } catch (error) {
@@ -2413,6 +2428,7 @@ export class CamoufoxHost {
     this.#closed = true;
     const analysisClosed = this.#analysis.close();
     const investigationClosed = this.#investigation.close();
+    this.#cases.close();
     this.nativeRequests.close();
     for (const coord of this.#slugCoords.values()) {
       coord.closing = true;

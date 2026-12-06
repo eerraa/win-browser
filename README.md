@@ -213,6 +213,27 @@ its snapshots. Explicitly temporary sessions allow in-memory investigation.
 Electron supports the tab-based HTTP report and reports investigation as
 `unsupported`.
 
+### Investigate an incident in a case
+
+1. `analyze {action:"case",op:"open",title:"…"}` returns a `caseId`. Add `caseId` to
+   `snapshot` calls; the case keeps those snapshots past the four-snapshot limit and
+   after their tab closes (temporary sessions excepted).
+2. Add what the browser cannot see with `attach`: `report` for what the user said
+   (request ID, error code, time), `view` for the text of the page you last observed,
+   `operatorLog` for `WB_DATA_DIR/analysis-inbox/<slug>.jsonl` (masked server log, one
+   JSON object per line with `time`, `requestId`, `method`, `path`, `status`,
+   `errorCode`, …) and `scenario` for `WB_DATA_DIR/analysis-scenarios/<slug>.json`.
+3. `correlate` states per layer what was found and what is missing, for example a
+   sign-in request the browser did not record because a person was in control.
+   `compare` with `caseId` works across tabs and sessions; `scope:"snapshots"`
+   compares two whole snapshots. `reproduce` judges baseline, fault and fixed attempts
+   (`snapshot` with `run`) against the scenario.
+4. `report {op:"publish",caseId,findings}` writes a sealed report. Findings are
+   `observation`, `inference` (with `confidence`) or `gap` and cite evidence IDs.
+   To share a report with later connections, copy its folder to
+   `WB_DATA_DIR/analysis-library/`; `report {op:"verify"}` then checks it on either
+   engine without starting a browser. `SHA256SUMS` also verifies with standard tools.
+
 ---
 
 ## Safety Model & Configuration

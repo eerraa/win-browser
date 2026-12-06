@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { ANALYSIS_LIMITS as L, INVESTIGATION_LIMITS, analysisCapabilities, assertAnalysisEngine, validateAnalysisArgs } from '../shared/analysis-contract.mjs';
 import { bounded } from '../shared/async.mjs';
+import { sealReport, verifyReport } from '../shared/case-report.mjs';
 import { BrowserHostError, fail } from '../shared/contract.mjs';
 import { connectionPaths } from '../shared/paths.mjs';
 import { DEVTOOLS_LIMITS, responseBody } from './devtools.mjs';
@@ -177,7 +178,7 @@ export class AnalysisExporter {
   }
 
   invalidate(page) {
-    if (this.#active?.page !== page) return;
+    if (!this.#active || (this.#active.page && this.#active.page !== page)) return;
     try { this.#active.check(); }
     catch (error) { this.#active.controller.abort(error); }
   }
@@ -186,6 +187,63 @@ export class AnalysisExporter {
     const active = this.#active;
     active?.controller.abort(new BrowserHostError('CONNECTION_CLOSED', 'Browser connection ended'));
     return active?.settled.promise;
+  }
+
+  async publishCase(unchecked, caller, requestSignal, selectCase) {
+    let timer;
+    let flight;
+    try {
+      const args = validateAnalysisArgs(unchecked);
+      assertAnalysisEngine(this.engine, args);
+      if (args.action !== 'report' || args.op !== 'publish') fail('INVALID_ARGUMENT', 'Case publication needs op:"publish"');
+      const deadline = performance.now() + L.timeoutMs;
+      const controller = new AbortController();
+      const checkSignals = () => {
+        if (caller?.signal?.aborted) fail('CONNECTION_CLOSED', 'Browser connection ended');
+        if (requestSignal?.aborted) fail('ABORTED', 'Analysis request cancelled');
+        controller.signal.throwIfAborted();
+        if (performance.now() >= deadline) fail('TIMEOUT', 'Case report publication timed out');
+      };
+      checkSignals();
+      if (this.#active) fail('ANALYSIS_BUSY', 'An analysis export is already in progress');
+      if (this.#completed >= L.exportsPerConnection) fail('ANALYSIS_LIMIT', 'Connection export count limit reached');
+      if (!this.directory) fail('ANALYSIS_WRITE_FAILED', 'Analysis storage is unavailable');
+      const selected = selectCase(args);
+      const check = () => {
+        checkSignals();
+        selected.check();
+      };
+      const signal = AbortSignal.any([controller.signal, caller.signal, ...(requestSignal ? [requestSignal] : [])]);
+      timer = setTimeout(() => controller.abort(new BrowserHostError('TIMEOUT', 'Case report publication timed out')), L.timeoutMs);
+      flight = this.#active = { page: null, check, controller, settled: Promise.withResolvers() };
+      const createdAt = new Date().toISOString();
+      const { har, ids } = await project({ entries: selected.harRows, counts: {}, capturedAt: createdAt }, null, args.bodies, signal, check, true);
+      check();
+      const reportId = `rpt_${randomUUID()}`;
+      const report = { ...selected.report, reportId, createdAt,
+        evidence: selected.report.evidence.map(record => record.kind === 'network' ? { ...record, harId: ids.get(record.id) } : record) };
+      const files = sealReport({ report, har });
+      if (Object.values(files).reduce((total, content) => total + Buffer.byteLength(content), 0) > L.bundleBytes) {
+        fail('ANALYSIS_LIMIT', 'Serialized case report exceeds the size limit; publish without bodies or with fewer records');
+      }
+      const directory = path.relative(this.dataRoot, path.join(this.directory, reportId)).split(path.sep).join('/');
+      await publish(this.dataRoot, this.directory, reportId, files, check);
+      this.#completed++;
+      const verification = verifyReport(files, 'connection');
+      return { disposition: 'executed', reportId, directory, files: Object.keys(files), verification: verification.status,
+        findings: report.findings.length, evidence: report.evidence.length, derived: report.derived.length };
+    } catch (error) {
+      if (error?.code === 'CLOSED_SESSION') fail('CLOSED_TAB', 'The tab browser session is closing or closed', { requestedInputDispatched: false });
+      const refusal = error instanceof BrowserHostError ? error
+        : new BrowserHostError('ANALYSIS_WRITE_FAILED', 'Could not complete the case report');
+      throw Object.assign(refusal, { requestedInputDispatched: false });
+    } finally {
+      clearTimeout(timer);
+      if (flight) {
+        this.#active = null;
+        flight.settled.resolve();
+      }
+    }
   }
 
   async export(unchecked, caller, requestSignal, owned, selectEvidence) {

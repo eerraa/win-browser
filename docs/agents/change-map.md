@@ -168,6 +168,27 @@ Order: the `package.json` dependency → the version-pinned exact patch in `sdk-
 - Document the investigation workflow in both shipped READMEs and cover
   AC28–AC31 as described in `testing.md` Camoufox investigations.
 
+## R25 Incident cases
+
+- Contract: `src/shared/analysis-contract.mjs` (`catalog`, `branches`, `CASE_LIMITS`,
+  `isInvestigation`, `isReportRead`); the advertised schema merges branch properties
+  and stays under 6000 bytes, while validation enforces each branch. Update
+  `src/mcp/tool.mjs` (`analysisTool` description) and keep the server instructions.
+- Recording: `src/browser/devtools.mjs` (`correlationOf` at the request and response
+  sites, `#humanTransition`, `humanControlWindows`, `coverageTimes`, `responseBody`
+  options `errorCodes` and `excerpt`, `investigationSnapshot` fields). Keep `browse`
+  rows unchanged.
+- Evidence: `src/browser/investigation.mjs` (`capture` with `retainFor`, `retain`,
+  `release`, `access`, `stateOf`, `compare` with `crossPage`, `invalidate` detaching
+  held snapshots) and `src/browser/cases.mjs`. Pure logic goes to
+  `src/shared/{evidence-compare,case-logic,case-report}.mjs` so the gateway and the
+  verifier recompute the same results.
+- Routing: `src/browser/camoufox/host.mjs analyze`, `src/mcp/gateway.mjs analyze`
+  (report reads, cold `case open`), `src/browser/analysis-export.mjs publishCase`.
+- Keep: `contracts.md` Incident cases, Camoufox investigations and Analysis exports.
+  Record every new evidence kind with `source` and `layer`, and every derived result
+  with `algorithm`, `inputs` and `references`, so `verifyReport` can recompute it.
+
 ## R18 Script runner (`run`)
 
 - Script API (what scripts can call): `src/browser/runner/api.mjs runnerApi` (self-contained; serialized with `toString`). A new method maps to an existing op or needs a new op below.
