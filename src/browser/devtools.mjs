@@ -290,6 +290,7 @@ export class DevToolsRecorder {
   #droppedFrames = 0;
   #attached = false;
   #frames = new Map();
+  #contextFrames = new Map();
   #nextFrame = 0;
   #nextDocument = 0;
   #urlSecret;
@@ -646,6 +647,17 @@ export class DevToolsRecorder {
     return createHmac('sha256', this.#urlSecret).update(url).digest('hex');
   };
 
+  #pendingDocument(frame, navigationId) {
+    if (!frame || navigationId === undefined) return undefined;
+    if (frame.document?.navigationId === navigationId) return frame.document;
+    frame.navigations ??= new Map();
+    if (!frame.navigations.has(navigationId)) {
+      frame.navigations.set(navigationId, { navigationId, previousId: frame.document?.id });
+      if (frame.navigations.size > 8) frame.navigations.delete(frame.navigations.keys().next().value);
+    }
+    return frame.navigations.get(navigationId);
+  }
+
   #jugglerDocument(method, params) {
     const frame = this.#frames.get(params.frameId ?? params.auxData?.frameId);
     switch (method) {
@@ -655,35 +667,50 @@ export class DevToolsRecorder {
         });
         break;
       case 'Page.frameDetached':
+        if (frame?.context) this.#contextFrames.delete(frame.context.id);
         this.#frames.delete(params.frameId);
         break;
       case 'Page.navigationStarted':
-        if (frame && frame.pending?.navigationId !== params.navigationId) {
-          frame.pending = { navigationId: params.navigationId, previousId: frame.document?.id };
+        if (frame) {
+          const pending = this.#pendingDocument(frame, params.navigationId);
+          if (!pending?.id) frame.pending = pending;
         }
         break;
       case 'Page.navigationAborted':
         if (frame?.pending && frame.pending.navigationId === params.navigationId) frame.pending = null;
+        frame?.navigations?.delete(params.navigationId);
         break;
       case 'Page.navigationCommitted':
         if (frame) {
-          const document = frame.pending && frame.pending.navigationId === params.navigationId ? frame.pending : {};
+          const document = frame.navigations?.get(params.navigationId) ?? { navigationId: params.navigationId };
           document.id = ++this.#nextDocument;
           if (typeof params.url === 'string' && params.url.length <= SOURCE_URL_CHARS) document.urlKey = this.#urlKey(params.url);
           frame.document = document;
-          frame.pending = null;
+          frame.navigations?.delete(params.navigationId);
+          if (frame.pending === document || params.navigationId === undefined) frame.pending = null;
           if (frame.context && !frame.context.document) frame.context.document = document;
-          if (frame.context?.document !== document) frame.context = null;
+          if (frame.context && frame.context.document !== document) {
+            this.#contextFrames.delete(frame.context.id);
+            frame.context = null;
+          }
         }
         break;
       case 'Runtime.executionContextCreated':
-        if (frame && !params.auxData?.name) frame.context = { id: params.executionContextId };
+        if (frame && !params.auxData?.name) {
+          if (frame.context) this.#contextFrames.delete(frame.context.id);
+          frame.context = { id: params.executionContextId };
+          this.#contextFrames.set(params.executionContextId, frame);
+        }
         break;
-      case 'Runtime.executionContextDestroyed':
-        for (const item of this.#frames.values()) if (item.context?.id === params.executionContextId) item.context = null;
+      case 'Runtime.executionContextDestroyed': {
+        const owner = this.#contextFrames.get(params.executionContextId);
+        if (owner) owner.context = null;
+        this.#contextFrames.delete(params.executionContextId);
         break;
+      }
       case 'Runtime.executionContextsCleared':
-        for (const item of this.#frames.values()) item.context = null;
+        for (const item of this.#contextFrames.values()) item.context = null;
+        this.#contextFrames.clear();
         break;
       case 'Page.workerCreated':
         // Juggler also reports worker errors as frame-only uncaughtError
@@ -803,17 +830,18 @@ export class DevToolsRecorder {
       const frame = this.#frames.get(params.frameId);
       const resource = mapJugglerCause(params.cause, params.internalCause);
       const navigation = params.navigationId !== undefined || resource === 'document' || resource === 'iframe';
-      // Network events for a new child frame can be replayed as soon as
-      // frameAttached arrives, ahead of navigationStarted.
-      if (frame && params.navigationId !== undefined && !frame.pending && !frame.document) {
-        frame.pending = { navigationId: params.navigationId };
-      }
+      // Network and navigation events can arrive in either order. Only a
+      // commit carrying this same ID can resolve the pending document.
+      const previous = redirectedFrom?.investigation;
+      const sameFrame = previous && (!frame || frame.id === previous.frame);
+      const pending = sameFrame && previous.document?.navigationId === params.navigationId
+        ? previous.document : this.#pendingDocument(frame, params.navigationId);
+      if (frame && pending && !pending.id && !frame.pending) frame.pending = pending;
       const document = navigation
-        ? (frame?.pending && frame.pending.navigationId === params.navigationId ? frame.pending : undefined)
+        ? pending
         : (frame && !frame.pending && !frame.workerObserved && frame.context?.document === frame.document ? frame.document : undefined);
       const worker = /WORKER/i.test(params.internalCause ?? '');
-      const previous = redirectedFrom?.investigation;
-      const scope = previous && (!frame || frame.id === previous.frame)
+      const scope = sameFrame
         ? { scope: previous.scope, frame: previous.frame, frameRecord: previous.frameRecord,
           document: previous.document, transition: previous.transition }
         : worker ? { scope: 'worker' } : { ...this.#frameEvidence(frame, document), transition: !document ? frame?.pending : undefined };

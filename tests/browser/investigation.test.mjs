@@ -27,8 +27,8 @@ test('Firefox evidence binds a matching navigation and holds a request’s docum
     executionContextId, auxData: { frameId, name: '' },
   });
   record('Page.frameAttached', { frameId: 'root' });
-  record('Page.navigationStarted', { frameId: 'root', navigationId: 'initial' });
   request('a', 'previous', { navigationId: 'initial', cause: 'TYPE_DOCUMENT' });
+  record('Page.navigationStarted', { frameId: 'root', navigationId: 'initial' });
   request('b', 'preload');
   context('old');
   record('Page.navigationCommitted', { frameId: 'root', navigationId: 'initial' });
@@ -38,8 +38,9 @@ test('Firefox evidence binds a matching navigation and holds a request’s docum
   record('Runtime.executionContextDestroyed', { executionContextId: 'old' });
   context('new');
   record('Page.navigationCommitted', { frameId: 'root', navigationId: 'next' });
+  request('previous-redirect', 'previous-redirect', { redirectedFrom: 'a', navigationId: 'initial', cause: 'TYPE_DOCUMENT' });
   request('e', 'bundle.js?token=CANARY');
-  for (const id of ['a', 'b', 'c', 'd', 'e']) finish(id);
+  for (const id of ['a', 'b', 'c', 'd', 'previous-redirect', 'e']) finish(id);
   record('Page.uncaughtError', { frameId: 'root', message: 'Error: fixture',
     stack: 'boom@http://fixture.test/bundle.js?token=CANARY:1:23\n@http://fixture.test/bundle.js?token=CANARY:2:7\n',
     location: { url: 'http://fixture.test/bundle.js?token=CANARY', lineNumber: 0, columnNumber: 22 } });
@@ -50,7 +51,7 @@ test('Firefox evidence binds a matching navigation and holds a request’s docum
   record('Page.navigationCommitted', { frameId: 'child' });
   record('Page.uncaughtError', { frameId: 'child', message: 'iframe' });
   const captured = recorder.investigationSnapshot({ bodies: false, sources: true, maxRows: 200 });
-  assert.deepEqual(captured.network.map(row => row.provenance.document), [1, undefined, 1, undefined, 2]);
+  assert.deepEqual(captured.network.map(row => row.provenance.document), [1, undefined, 1, undefined, 1, 2]);
   assert.deepEqual(captured.console.map(row => row.provenance), [
     { scope: 'page', frame: 1, document: 2 }, { scope: 'page', frame: 1, document: 2 },
     { scope: 'subframe', frame: 2, document: 3 },
@@ -60,7 +61,7 @@ test('Firefox evidence binds a matching navigation and holds a request’s docum
   assert.equal(error.location.column, 23);
   assert.equal(message.location.column, 34);
   assert.equal(message.stack, undefined);
-  assert.equal(captured.scripts.get('1:' + error.stack[0].urlKey)[0].row, captured.network[4]);
+  assert.equal(captured.scripts.get('1:' + error.stack[0].urlKey)[0].row, captured.network[5]);
   assert.doesNotMatch(JSON.stringify([...captured.scripts, ...captured.console]), /CANARY|navigationId/);
   const browse = recorder.consoleRows({ limit: 30 });
   assert.doesNotMatch(JSON.stringify(browse), /provenance|urlKey|received|executionContextId/);

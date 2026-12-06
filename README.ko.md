@@ -190,7 +190,8 @@ Camoufox는 WebSocket 프레임 메타데이터도 기록합니다. Electron의
    근거 ID를 찾습니다. `get`으로 기록을 다시 읽거나 마스킹된 JSON 본문과 구조를
    확인합니다. 같은 탭과 세션에서 가져온 `{snapshotId,id}` 두 개를 `compare`에
    전달하면 상태 코드, 리디렉션 경로, 측정값과 JSON 구조를 비교할 수 있습니다.
-   콘솔 상세에는 프레임, 문서, 수신 시각이 일치하는 요청 후보가 표시됩니다.
+   콘솔 상세에는 같은 프레임과 문서에서 예외보다 최대 2초 앞서 수신한 요청이
+   후보로 표시됩니다.
 3. 콘솔 상세의 `stackFrame`과 `snapshotId`로 `source`를 호출합니다. 캡처 전에
    비인덱스 Source Map v3 파일을 `WB_DATA_DIR/analysis-sources/<sha256>.map`에
    두어야 합니다. 파일명에는 전송 압축을 푼 생성 스크립트 바이트의 SHA-256을
