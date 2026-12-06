@@ -93,7 +93,7 @@ Actions `console`, `network`, `inspect`, `performance` (`src/browser/devtools.mj
 - `in` (iframe or worker) marks rows from out-of-process sessions and, for same-process iframes, rows whose execution context or `frameId` belongs to a child frame.
 - Lane: `console` and `network` (list, detail, body) and `performance` run beside the per-tab action lane and answer while an action is in flight. `inspect` runs in the lane like `read`.
 - `console` with `expression` also runs beside the lane. It runs page code, so it is refused with `AUTOMATION_PAUSED` while the tab is paused for any reason (explicit Stop included), and returns `not-executed` while a page dialog is pending.
-- Privacy, per page: only `presentation.mode === 'automation'` records. Entries produced in `draining`, `native-handoff` or `returning` are dropped at arrival and by timestamp (`PrivacyWindows`), counted only as `withheld`. Requests in flight when recording stops end as `incomplete`. A chain frozen as `incomplete` or withheld keeps every later event and redirect hop private.
+- Privacy, per page: only `presentation.mode === 'automation'` records, so what a person types, loads and signs in to while controlling the window stays private to them. Recording during human control is a separate mode: enabling it changes this rule, AC8 and the toolbar indication together. Entries produced in `draining`, `native-handoff` or `returning` are dropped at arrival and by timestamp (`PrivacyWindows`), counted only as `withheld`. Requests in flight when recording stops end as `incomplete`. A chain frozen as `incomplete` or withheld keeps every later event and redirect hop private.
 - Privacy, per profile: service and shared worker sessions serve every page of the owner's profile. Their events are dropped, and their in-flight requests freeze, while any page of the profile is not in `automation` (profile-level `PrivacyWindows`). Page, iframe and dedicated worker sessions follow their own page only.
 - MCP console/network lists with a positive `withheld` count include `withheldReason`: the count is cumulative human-control privacy exclusions, including shared-worker and late-event/redirect boundaries. Returning control never restores the excluded records. This is distinct from buffer eviction (`dropped`) and result truncation (`omitted`).
 - Window bounds: a window's end is never before its start, and a clock step while private widens it. Over 32 windows, the oldest two merge, which can only drop more.
@@ -107,15 +107,15 @@ Actions `console`, `network`, `inspect`, `performance` (`src/browser/devtools.mj
   - Text (console messages, exceptions, log entries, header values, unparsed bodies): URLs inside the text, `Bearer`/`Basic`/`Digest`/`Negotiate` credentials, JWT-shaped values and `name: value` / `name=value` pairs with a sensitive name.
   - Request and response bodies: JSON keys (parsed up to 1 MiB, with text rules on string values), form fields, multipart parts, then the text rules on the rest.
   - Not redacted: secrets under unrecognized names or without a recognizable shape, HTML and other markup content, binary bodies (size and type only), `inspect` output, and results of `console` with `expression` and `evaluate`.
-  - No cookie or storage CDP API is called.
+  - The recorder calls no cookie or storage CDP API: their values are account secrets, and every default output above is masked. Reading them is a separate feature with its own opt-in and masking rules.
 - Bounded text work: every pattern runs on page text cut to at most twice its output cap and is linear (no nested quantifiers, scans start at token boundaries). A 64 KiB adversarial input redacts in milliseconds.
-- Enabled domains must not change page behavior: `Network` (buffers below), `Log`, `Performance`, `Runtime` on workers, `CSS` lazily on first `inspect`. Never cache disabling, interception, pausing, emulation or `Debugger`. `Runtime.discardConsoleEntries` runs every 200 console events per session.
+- Recording is passive, so recorded evidence shows what the page does without the agent present. The recorder enables `Network` (buffers below), `Log`, `Performance`, `Runtime` on workers and `CSS` lazily on first `inspect`, and does not disable caches, intercept, pause, emulate or enable `Debugger`. Features that do (traffic rules, breakpoints, throttling) are separate actions: they mark the evidence they change and keep observation, Stop and handoff working on a paused page. `Runtime.discardConsoleEntries` runs every 200 console events per session.
 - Recording start:
   - Page and iframe sessions start recording before the target runs (load-time entries).
   - Worker, service worker and shared worker sessions start after their startup release; `Runtime.enable` replays their earlier console output, while their earliest requests may be missed.
   - Recording is best effort: commands are bounded, and recording never fails, fences or delays target setup.
 - `console` with `expression`: in Electron, `Runtime.evaluate` in the page main world with `throwOnSideEffect:true` and a 2 s `timeout`; on Camoufox, Firefox RDP `evaluateJSAsync` with `eager:true` and a 2 s timeout. A detected side effect fails `SIDE_EFFECT`. Neither side-effect guard is a security boundary: page-defined functions, overridden built-ins and getters accepted by the engine still run, so the result is reported by the page and may be faked.
-- Camoufox hybrid Juggler + Firefox RDP recording: HTTP/HTTPS requests, 302 redirect chains (`redirectFrom`/`redirectTo`), redacted headers & POST bodies, response bodies, timing breakdown (`dnsMs`/`tcpMs`/`tlsMs`/`ttfbMs`), TLS details, cache/Service Worker flags & bodies, and WebSockets (HTTP 101 upgrade handshake headers/timing/TLS merged onto the `websocket` entry plus bounded redacted sent/received frame transcript via `body:true`, while the upgrade HTTP entry is tagged `ws-handshake`) are recorded over Juggler and lazily enriched over a narrow local read-only Firefox RDP loopback server (`--start-debugger-server`). Firefox keepalive/analytics beacons that already received a 2xx–3xx HTTP status (e.g. `204`) before Juggler emits `Network.requestFailed` (`NS_ERROR_DOM_NETWORK_ERR`) are recorded as `done` rather than false-positive `is:failed`. Firefox RDP watches only `targetType: 'frame'` (never `worker`, so dedicated workers never pause at startup) and `network-event`/`console-message`/`stylesheet` resources, recording Dedicated Worker and Service Worker `network-event` rows (`innerWindowId === null`) without duplicating main/iframe Juggler rows. `inspect` resolves elements via Firefox RDP `walker.querySelector` (and Shadow DOM `walker.children`) for matched CSS rules (`pageStyle.getApplied` + `stylesheet` resource map) and native DOM event listeners (`getEventListenerInfo`); `evaluate` `world:'page'` routes through Firefox RDP `pageEvaluate` (true page main world, sync + Promise + `longString`) without weakening Juggler's anti-detection isolation. All Juggler and RDP records honor the exact same `PrivacyWindows`, redaction rules, and non-pausing domain exclusions (never cookie/storage/Debugger pause APIs).
+- Camoufox hybrid Juggler + Firefox RDP recording: HTTP/HTTPS requests, 302 redirect chains (`redirectFrom`/`redirectTo`), redacted headers & POST bodies, response bodies, timing breakdown (`dnsMs`/`tcpMs`/`tlsMs`/`ttfbMs`), TLS details, cache/Service Worker flags & bodies, and WebSockets (HTTP 101 upgrade handshake headers/timing/TLS merged onto the `websocket` entry plus bounded redacted sent/received frame transcript via `body:true`, while the upgrade HTTP entry is tagged `ws-handshake`) are recorded over Juggler and lazily enriched over a narrow local read-only Firefox RDP loopback server (`--start-debugger-server`). Firefox keepalive/analytics beacons that already received a 2xx–3xx HTTP status (e.g. `204`) before Juggler emits `Network.requestFailed` (`NS_ERROR_DOM_NETWORK_ERR`) are recorded as `done` rather than false-positive `is:failed`. Firefox RDP watches only `targetType: 'frame'` (never `worker`, so dedicated workers never pause at startup) and `network-event`/`console-message`/`stylesheet` resources, recording Dedicated Worker and Service Worker `network-event` rows (`innerWindowId === null`) without duplicating main/iframe Juggler rows. `inspect` resolves elements via Firefox RDP `walker.querySelector` (and Shadow DOM `walker.children`) for matched CSS rules (`pageStyle.getApplied` + `stylesheet` resource map) and native DOM event listeners (`getEventListenerInfo`); `evaluate` `world:'page'` routes through Firefox RDP `pageEvaluate` (true page main world, sync + Promise + `longString`) without weakening Juggler's anti-detection isolation. All Juggler and RDP records follow the same `PrivacyWindows`, redaction rules and passive-recording rule (no cookie or storage reads, no `Debugger` pause) as above.
 - `inspect` takes a live ref (validated like `read`) or `target.selector` (+`target.frame`, an iframe ref) resolved in the frame's isolated world; it never observes.
 - Bounds (`DEVTOOLS_LIMITS`):
   - Rings: console 500, network 1000.
@@ -130,10 +130,11 @@ Actions `console`, `network`, `inspect`, `performance` (`src/browser/devtools.mj
 R23 and D36–D38 define the opt-in MCP tool `analyze`. Its sole browser data source
 is the selected tab's existing `DevToolsRecorder`. Export reads that recorder
 and may retrieve a recorded response body through the existing bounded DevTools
-body path. It never starts a capture, sends or repeats a page request, runs page
-code, or enables another protocol domain. Cookie and storage extraction, source
-inventory, instrumentation, debugger control and browser identification are
-outside this contract.
+body path. It does not start a capture, send or repeat a page request, run page
+code, or enable another protocol domain, because each would add traffic or
+behavior that the bundle would then report as observed. Cookie and storage extraction, source
+inventory, instrumentation, debugger control and browser identification belong
+to separate features with their own contracts.
 
 - Registration: only the host-supplied `WB_ANALYSIS=1` enables `analyze`. Unset,
   empty, and `0` leave it disabled. Other values fail startup. The setting is fixed
@@ -222,7 +223,8 @@ empty file. Frame payloads are outside v1 on both engines.
   and MCP output use only the export projection, never the raw body or
   headers. `_bodyOmitted` on the HAR request or response, where applicable,
   uses `disabled`, `unsupported-type`, `too-large`, `unavailable` or
-  `invalid-json`. Never retry or fetch the URL to fill a missing body.
+  `invalid-json`. A missing body stays missing: fetching the URL again would
+  record a different response from the one the page received.
 
 | File | Contents |
 | --- | --- |
@@ -266,7 +268,8 @@ R24 extends the opt-in `analyze` tool with read-only investigation of recorded
 application behavior. It uses the existing authenticated companion, tab owner
 and `DevToolsRecorder`. The recorder remains the sole source of browser
 evidence. Analysis performs no page evaluation, new navigation, network request
-or protocol collection. The existing R23 live-tab export keeps its own contract.
+or protocol collection, so every snapshot record is something the page itself
+did. The existing R23 live-tab export keeps its own contract.
 
 - Discovery: `status.capabilities.investigation` is `supported` on Camoufox and
   `unsupported` on Electron. `help` lists applicable operations for the
@@ -296,7 +299,8 @@ or protocol collection. The existing R23 live-tab export keeps its own contract.
   and snapshot limits. Unknown counts or fields stay unknown. A body is copied
   only if admitted, complete, masked and within the R23 per-body cap. Browser
   awaits recheck request identity and presentation. Missing records or bodies
-  never trigger a fetch or retry. A completed snapshot is independent of later
+  never trigger a fetch or retry, for the reason given in Analysis exports.
+  A completed snapshot is independent of later
   recorder eviction and mutation.
 - Record a frame identity and an internal document generation per committed
   frame, separate from the walker's document ID. Bind a request's known

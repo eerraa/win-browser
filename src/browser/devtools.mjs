@@ -1,10 +1,11 @@
-// Agent DevTools over the page's own CDP session (decisions D11, D12).
+// Agent DevTools over the page's own CDP session (decision D11).
 // Bounded per-page records of console calls, uncaught exceptions, browser log
 // entries and network activity, plus page-world reads with V8's best-effort
 // side-effect check,
 // element inspection and a performance snapshot. Outputs are compact rows:
 // they never carry observations or screenshots and never invalidate refs.
-// Nothing produced while the person controls the page is recorded or exposed.
+// Nothing produced while the person controls the page is recorded or exposed,
+// so a person's sign-in and browsing stay private to them.
 import { createHmac, randomBytes } from 'node:crypto';
 import { fail } from '../shared/contract.mjs';
 import { ANALYSIS_LIMITS } from '../shared/analysis-contract.mjs';
