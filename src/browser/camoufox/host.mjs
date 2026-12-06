@@ -10,20 +10,23 @@
 // and hardened Camoufox `run` sandboxes.
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { FenceQueue } from '../queue.mjs';
+import { FenceQueue } from '../common/queue.mjs';
 import { bounded, pause } from '../../shared/async.mjs';
 import { BrowserPolicy, camoufoxCapabilities } from '../../shared/policy.mjs';
-import { BrowserRequests } from '../requests.mjs';
-import { DEVTOOLS_LIMITS, DevToolsRecorder, PrivacyWindows, responseBody } from '../devtools.mjs';
-import { AnalysisExporter } from '../analysis-export.mjs';
-import { Cases } from '../cases.mjs';
-import { Investigation } from '../investigation.mjs';
-import { validateAnalysisArgs } from '../../shared/analysis-contract.mjs';
+import { BrowserRequests } from '../common/requests.mjs';
+import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
+import { DevToolsRecorder } from '../devtools/recorder.mjs';
+import { PrivacyWindows } from '../devtools/privacy.mjs';
+import { responseBody } from '../devtools/reads.mjs';
+import { AnalysisExporter } from '../analysis/export.mjs';
+import { Cases } from '../analysis/cases.mjs';
+import { Investigation } from '../analysis/investigation.mjs';
+import { validateAnalysisArgs } from '../../shared/analysis/contract.mjs';
 import { composeModel } from '../perception/model.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { quote } from '../perception/render.mjs';
-import { armNavigation, settle } from '../settle.mjs';
-import { CONTROL_SIGNALS, SignalQueue } from '../signals.mjs';
+import { armNavigation, settle } from '../common/settle.mjs';
+import { CONTROL_SIGNALS, SignalQueue } from '../common/signals.mjs';
 import { runScript } from '../runner/run.mjs';
 import {
   BrowserHostError, devtoolsActions, fail, freshId, inputActions, keys, matchesTarget, pageURL, RUN_BOUNDS, validateArgs,
@@ -36,7 +39,7 @@ import {
   MAX_TEMPORARY_SESSIONS, MIN_POINT_OPACITY, NATIVE_REQUEST_ACK_GRACE_MS, ownerPages, presentModel, releaseClosedPage,
   resolveFrameRef, retirePerceivedRefs, RETURN_TIMEOUT_MS, SHORT_PROBE_ACTIONS, SHORT_SETTLE, tagNotDispatchedError,
   TILE, validateUploadFiles, waitForCondition,
-} from '../host-common.mjs';
+} from '../common/host-common.mjs';
 import { CamoufoxProcess } from './juggler.mjs';
 import { FirefoxRdpClient } from './rdp.mjs';
 import { CamoufoxFrameDriver } from './driver.mjs';

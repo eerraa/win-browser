@@ -1,5 +1,5 @@
 import { actions, keys } from '../shared/contract.mjs';
-import { analysisSchema } from '../shared/analysis-contract.mjs';
+import { analysisSchema } from '../shared/analysis/contract.mjs';
 
 // These results stay compact JSON; every other action returns text (D13).
 export const JSON_ACTIONS = new Set(['status', 'list_tabs', 'create_session', 'list_sessions', 'close_session', 'list_profiles', 'requests', 'respond', 'permissions', 'downloads', 'revoke',

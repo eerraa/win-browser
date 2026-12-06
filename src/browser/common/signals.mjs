@@ -2,7 +2,7 @@
 // Queued per caller session; a result drains the session's queue, current tab
 // first. Signals report; they never authorize or replay anything.
 
-import { displayURL, quote } from './perception/render.mjs';
+import { displayURL, quote } from '../perception/render.mjs';
 
 const MAX_QUEUED = 50;
 // Kinds that carry no page content; everything else is private outside automation.

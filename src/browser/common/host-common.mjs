@@ -4,11 +4,11 @@
 // aligned on public envelopes, error codes, and bounds.
 import { createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
-import { pause } from '../shared/async.mjs';
-import { BrowserHostError, fail, inputActions } from '../shared/contract.mjs';
-import { isProtectedInternalPath } from '../shared/preferences.mjs';
-import { rankBrowserSemanticMatch } from './perception/match.mjs';
-import { quote, renderDiff, renderFind, renderHeader, renderSnapshot, renderText } from './perception/render.mjs';
+import { pause } from '../../shared/async.mjs';
+import { BrowserHostError, fail, inputActions } from '../../shared/contract.mjs';
+import { isProtectedInternalPath } from '../../shared/preferences.mjs';
+import { rankBrowserSemanticMatch } from '../perception/match.mjs';
+import { quote, renderDiff, renderFind, renderHeader, renderSnapshot, renderText } from '../perception/render.mjs';
 import { formatSignals } from './signals.mjs';
 
 // Shared contract bounds (contracts.md Observation and input / Browser sessions).

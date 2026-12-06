@@ -16,12 +16,12 @@
     {
       "original": "apps/desktop/src/main/browser/actionability.ts",
       "originalBlob": "bab0cd57b489a879afe9caf642a26eb3f9cf64bf",
-      "files": ["src/browser/actionability.mjs"]
+      "files": ["src/browser/common/actionability.mjs"]
     },
     {
       "original": "apps/desktop/src/main/browser/cdp-execution.ts",
       "originalBlob": "495deffe329e3f62502696cd67fb3a040178e5d3",
-      "files": ["src/browser/cdp-execution.mjs"]
+      "files": ["src/browser/electron/cdp-execution.mjs"]
     },
     {
       "original": "apps/desktop/src/main/browser/semantic-query.ts",

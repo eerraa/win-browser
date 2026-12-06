@@ -1,8 +1,8 @@
 import { app, BrowserWindow, Menu } from 'electron';
 import { showManualMessageBox } from './dialogs.mjs';
 import { spawn } from 'node:child_process';
-import { bounded } from '../shared/async.mjs';
-import { controlStrings } from '../shared/ui-strings.mjs';
+import { bounded } from '../../shared/async.mjs';
+import { controlStrings } from '../../shared/ui-strings.mjs';
 
 // Trusted native surface: deliberately has no page ID, debugger, preload or IPC.
 // Web input and a native-dialog click are NOT approval evidence. Windows-owned

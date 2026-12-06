@@ -9,7 +9,7 @@ registerHooks({
   },
 });
 const { dialog } = await import('./electron-fixture.mjs');
-const { BrowserDialogs, showManualMessageBox } = await import('../../src/browser/dialogs.mjs');
+const { BrowserDialogs, showManualMessageBox } = await import('../../src/browser/electron/dialogs.mjs');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture() {
   const original = dialog.showMessageBox;

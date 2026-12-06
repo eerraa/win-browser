@@ -3,14 +3,15 @@
 // layer (walker, semantics, model, refs, render, settle, signals) and
 // DevToolsRecorder work identically on Camoufox without falling back to the
 // page main world.
-import { BrowserActionabilityError, waitForBrowserActionable } from '../actionability.mjs';
+import { BrowserActionabilityError, waitForBrowserActionable } from '../common/actionability.mjs';
 import { ELEMENT_SEMANTICS } from '../perception/semantics.mjs';
 import { browserRefPointExpression } from '../perception/target-point.mjs';
 import { bounded, pause } from '../../shared/async.mjs';
 import { fail, freshId } from '../../shared/contract.mjs';
-import { DEVTOOLS_LIMITS, INSPECT_ELEMENT } from '../devtools.mjs';
-import { OWNER_STABLE, paintHoldingExpression } from '../host-common.mjs';
-import { clip, redactURL } from '../redact.mjs';
+import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
+import { INSPECT_ELEMENT } from '../devtools/reads.mjs';
+import { OWNER_STABLE, paintHoldingExpression } from '../common/host-common.mjs';
+import { clip, redactURL } from '../common/redact.mjs';
 import { quote as quoteText } from '../perception/render.mjs';
 import {
   actionTargetExpression, armGuardExpression, coveringExpression, describeExpression, disarmGuardExpression, hitExpression,

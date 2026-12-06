@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { configureBrowserIdentity } from '../../src/browser/user-agent.mjs';
+import { configureBrowserIdentity } from '../../src/browser/electron/user-agent.mjs';
 
 test('companion identity removes only its desktop products and is idempotent', () => {
   const original = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) IndependentWindowsBrowser/44.9.1 Chrome/152.0.7977.167 Electron/44.9.1 Safari/537.36';

@@ -16,9 +16,9 @@ registerHooks({
   },
 });
 const { deliverFocus, FixtureContents, ownedViews, ownedWindows, profiles, dialog } = await import('./electron-fixture.mjs');
-const { BrowserHost } = await import('../../src/browser/host.mjs');
+const { BrowserHost } = await import('../../src/browser/electron/host.mjs');
 const { BrowserHostError } = await import('../../src/shared/contract.mjs');
-const { FrameDriver, INPUT_BINDING, INPUT_CREDIT_MS } = await import('../../src/browser/frames.mjs');
+const { FrameDriver, INPUT_BINDING, INPUT_CREDIT_MS } = await import('../../src/browser/electron/frames.mjs');
 const { BrowserPolicy } = await import('../../src/shared/policy.mjs');
 const { loadUserPreferences } = await import('../../src/shared/preferences.mjs');
 
@@ -123,7 +123,7 @@ function nativeDialog(tab, type = 'confirm', message = '') {
   const response = dialog.showMessageBox(tab.frame, { signal: controller.signal });
   return { response, controller, close: () => driver.onMessage('Page.javascriptDialogClosed', {}) };
 }
-const toolbarPreloadPath = fileURLToPath(new URL('../../src/browser/toolbar-preload.cjs', import.meta.url));
+const toolbarPreloadPath = fileURLToPath(new URL('../../src/browser/electron/toolbar-preload.cjs', import.meta.url));
 const TOOLBAR_ACTION = 'independent-browser:toolbar', TOOLBAR_STATE = 'independent-browser:state';
 // One owned page: its view, the window hosting it and the input shield above it.
 function tabFor(contents) {

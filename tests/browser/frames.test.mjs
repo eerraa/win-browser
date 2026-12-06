@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import vm from 'node:vm';
-import { FrameDriver, INPUT_BINDING } from '../../src/browser/frames.mjs';
-import { DEVTOOLS_LIMITS, DevToolsRecorder } from '../../src/browser/devtools.mjs';
+import { FrameDriver, INPUT_BINDING } from '../../src/browser/electron/frames.mjs';
+import { DEVTOOLS_LIMITS } from '../../src/browser/devtools/limits.mjs';
+import { DevToolsRecorder } from '../../src/browser/devtools/recorder.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 import { BROWSER_STABLE_RECT } from '../../src/browser/perception/target-point.mjs';
 

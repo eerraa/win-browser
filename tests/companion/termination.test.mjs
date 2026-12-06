@@ -14,7 +14,7 @@ const fixture = new URL('./fixture.mjs', import.meta.url).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if ((context.parentURL === companion.href || context.parentURL === companionServer.href)
-      && ['electron', 'node:net', '../browser/host.mjs', '../shared/rpc.mjs'].includes(specifier)) {
+      && ['electron', 'node:net', '../browser/electron/host.mjs', '../shared/rpc.mjs'].includes(specifier)) {
       return { url: fixture, shortCircuit: true };
     }
     return nextResolve(specifier, context);

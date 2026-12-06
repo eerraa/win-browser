@@ -1,37 +1,38 @@
 import { session, WebContentsView } from 'electron';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { FenceQueue } from './queue.mjs';
-import { bounded } from '../shared/async.mjs';
+import { FenceQueue } from '../common/queue.mjs';
+import { bounded } from '../../shared/async.mjs';
 import { FrameDriver } from './frames.mjs';
 import { BrowserPermissions } from './permissions.mjs';
-import { BrowserPolicy, ELECTRON_LIST_PROFILES, electronCapabilities } from '../shared/policy.mjs';
-import { BrowserRequests } from './requests.mjs';
+import { BrowserPolicy, ELECTRON_LIST_PROFILES, electronCapabilities } from '../../shared/policy.mjs';
+import { BrowserRequests } from '../common/requests.mjs';
 import { BrowserDialogs } from './dialogs.mjs';
-import { AnalysisExporter } from './analysis-export.mjs';
+import { AnalysisExporter } from '../analysis/export.mjs';
 import { confirmDisconnectDialog, installPageMenu } from './consent.mjs';
 import { PagePresentation, TOOLBAR_HEIGHT } from './presentation.mjs';
-import {
-  DEVTOOLS_LIMITS, DevToolsRecorder, INSPECT_ELEMENT, PrivacyWindows, inspectNode, pageRead, performanceSnapshot, responseBody, selectElement,
-} from './devtools.mjs';
-import { composeModel } from './perception/model.mjs';
-import { RefRegistry } from './perception/refs.mjs';
-import { displayURL, quote } from './perception/render.mjs';
-import { armNavigation, settle } from './settle.mjs';
-import { CONTROL_SIGNALS, SignalQueue } from './signals.mjs';
-import { runScript } from './runner/run.mjs';
-import { createRunnerSandbox } from './runner/sandbox.mjs';
+import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
+import { DevToolsRecorder } from '../devtools/recorder.mjs';
+import { PrivacyWindows } from '../devtools/privacy.mjs';
+import { INSPECT_ELEMENT, inspectNode, pageRead, performanceSnapshot, responseBody, selectElement } from '../devtools/reads.mjs';
+import { composeModel } from '../perception/model.mjs';
+import { RefRegistry } from '../perception/refs.mjs';
+import { displayURL, quote } from '../perception/render.mjs';
+import { armNavigation, settle } from '../common/settle.mjs';
+import { CONTROL_SIGNALS, SignalQueue } from '../common/signals.mjs';
+import { runScript } from '../runner/run.mjs';
+import { createRunnerSandbox } from './runner-sandbox.mjs';
 import {
   BrowserHostError, devtoolsActions, fail, freshId, inputActions, keys, matchesTarget, pageURL, RUN_BOUNDS, validateArgs,
-} from '../shared/contract.mjs';
-import { saveUserPreferences } from '../shared/preferences.mjs';
+} from '../../shared/contract.mjs';
+import { saveUserPreferences } from '../../shared/preferences.mjs';
 import {
   assertDescribedRef, assertLiveCaller, buildDialogFirst, buildPendingUncertain, buildUnobserved, canElevate,
   classifyRunError, clipText, drainPageSignals, failStaleRef, hash, hostOf, lookupLiveRef, MAX_SESSION_TABS,
   MAX_TEMPORARY_SESSIONS, MIN_POINT_OPACITY, NATIVE_REQUEST_ACK_GRACE_MS, ownerPages, presentModel, releaseClosedPage,
   resolveFrameRef, retirePerceivedRefs, RETURN_TIMEOUT_MS, SHORT_PROBE_ACTIONS, SHORT_SETTLE, tagNotDispatchedError,
   TILE, validateUploadFiles, waitForCondition,
-} from './host-common.mjs';
+} from '../common/host-common.mjs';
 
 /**
  * Electron-main only. Construct AFTER app.ready, one host per MCP companion

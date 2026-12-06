@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
-import { INVESTIGATION_LIMITS as L } from '../shared/analysis-contract.mjs';
+import { INVESTIGATION_LIMITS as L } from '../../shared/analysis/contract.mjs';
 import { readOperatorFile } from './operator-files.mjs';
-import { redactClip, redactInvestigationText } from './redact.mjs';
+import { redactClip, redactInvestigationText } from '../common/redact.mjs';
 
 const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const digitValues = new Map([...digits].map((digit, value) => [digit, value]));

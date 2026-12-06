@@ -5,7 +5,7 @@ import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { CamoufoxHost } from '../../src/browser/camoufox/host.mjs';
-import { readReport, verifyReport } from '../../src/shared/case-report.mjs';
+import { readReport, verifyReport } from '../../src/shared/analysis/case-report.mjs';
 import { camoufoxExecutable, connectionPaths } from '../../src/shared/paths.mjs';
 import { waitForAnalysis } from '../fixtures/analysis.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';

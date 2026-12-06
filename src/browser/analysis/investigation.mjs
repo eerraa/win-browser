@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { ANALYSIS_LIMITS as A, CASE_LIMITS, INVESTIGATION_LIMITS as L } from '../shared/analysis-contract.mjs';
-import { bounded } from '../shared/async.mjs';
-import { BrowserHostError, fail } from '../shared/contract.mjs';
-import { compareRecords, recordCompareInput } from '../shared/evidence-compare.mjs';
-import { DEVTOOLS_LIMITS, generatedScriptBytes, responseBody } from './devtools.mjs';
-import { redactClip } from './redact.mjs';
+import { ANALYSIS_LIMITS as A, CASE_LIMITS, INVESTIGATION_LIMITS as L } from '../../shared/analysis/contract.mjs';
+import { bounded } from '../../shared/async.mjs';
+import { BrowserHostError, fail } from '../../shared/contract.mjs';
+import { compareRecords, recordCompareInput } from '../../shared/analysis/compare.mjs';
+import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
+import { generatedScriptBytes, responseBody } from '../devtools/reads.mjs';
+import { redactClip } from '../common/redact.mjs';
 import { resolveOperatorMap } from './source-maps.mjs';
 
 const jsonType = type => type === 'application/json' || /^application\/[^/]+\+json$/.test(type);

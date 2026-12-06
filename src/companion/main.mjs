@@ -1,8 +1,8 @@
 import { app } from 'electron';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
-import { BrowserHost } from '../browser/host.mjs';
-import { configureBrowserIdentity } from '../browser/user-agent.mjs';
+import { BrowserHost } from '../browser/electron/host.mjs';
+import { configureBrowserIdentity } from '../browser/electron/user-agent.mjs';
 import { resolveAutomationMode } from '../shared/preferences.mjs';
 import { automationMode, connectionPaths, pluginData, validChannel } from '../shared/paths.mjs';
 import { createCompanionServer } from './server.mjs';

@@ -23,7 +23,7 @@ export function pixelAt(screenshot, x, y) {
 // Test-only structural probes of the single-window presentation. A page is a
 // WebContentsView inside its frame window: children are [page view, shield view]
 // and the frame's own webContents is the trusted toolbar document.
-export const toolbarPreloadPath = fileURLToPath(new URL('../../src/browser/toolbar-preload.cjs', import.meta.url));
+export const toolbarPreloadPath = fileURLToPath(new URL('../../src/browser/electron/toolbar-preload.cjs', import.meta.url));
 
 export function frameOf(contents) {
   return BrowserWindow.getAllWindows().find(window => !window.isDestroyed()

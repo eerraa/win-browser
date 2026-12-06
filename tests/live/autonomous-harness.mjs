@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { BrowserHost } from '../../src/browser/host.mjs';
+import { BrowserHost } from '../../src/browser/electron/host.mjs';
 import { BrowserPolicy } from '../../src/shared/policy.mjs';
 import { pause } from '../../src/shared/async.mjs';
 import { assertNative, assertShielded, pageContents, presentationOf, rendered, toolbarPreloadPath } from './presentation.mjs';

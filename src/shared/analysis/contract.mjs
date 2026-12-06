@@ -1,4 +1,4 @@
-import { fail } from './contract.mjs';
+import { fail } from '../contract.mjs';
 
 export const ANALYSIS_LIMITS = Object.freeze({
   httpEntries: 100, webSocketConnections: 10, framesPerConnection: 10, bodyBytes: 16 * 1024,

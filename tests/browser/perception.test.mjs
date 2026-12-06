@@ -8,8 +8,8 @@ import { composeModel } from '../../src/browser/perception/model.mjs';
 import { RefRegistry, REF_PATTERN } from '../../src/browser/perception/refs.mjs';
 import { estimateTokens, renderDiff, renderFind, renderHeader, renderSnapshot, renderText } from '../../src/browser/perception/render.mjs';
 import { statusLine } from '../../src/mcp/tool.mjs';
-import { armNavigation, settle } from '../../src/browser/settle.mjs';
-import { formatSignals, SignalQueue } from '../../src/browser/signals.mjs';
+import { armNavigation, settle } from '../../src/browser/common/settle.mjs';
+import { formatSignals, SignalQueue } from '../../src/browser/common/signals.mjs';
 
 // Minimal walker output builders.
 const checkpoint = (documentId, w = 1000, h = 700) => ({ documentId, revision: 1, w, h, x: 0, y: 0, dpr: 1 });

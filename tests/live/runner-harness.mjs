@@ -5,13 +5,13 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrowserHost } from '../../src/browser/host.mjs';
+import { BrowserHost } from '../../src/browser/electron/host.mjs';
 import { runScript } from '../../src/browser/runner/run.mjs';
-import { BOOTSTRAP_URL, createRunnerSandbox, routeOp, RUNNER_PARTITION } from '../../src/browser/runner/sandbox.mjs';
+import { BOOTSTRAP_URL, createRunnerSandbox, routeOp, RUNNER_PARTITION } from '../../src/browser/electron/runner-sandbox.mjs';
 import { pageContents, presentationOf, toolbarPreloadPath } from './presentation.mjs';
 
 const directory = process.argv[2];
-const runnerPreloadPath = fileURLToPath(new URL('../../src/browser/runner/preload.cjs', import.meta.url));
+const runnerPreloadPath = fileURLToPath(new URL('../../src/browser/electron/runner-preload.cjs', import.meta.url));
 app.setPath('userData', path.join(directory, 'electron'));
 app.on('window-all-closed', () => {});
 const menus = new WeakMap();

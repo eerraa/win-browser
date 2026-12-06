@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { CASE_LIMITS as C } from '../shared/analysis-contract.mjs';
-import { CORRELATE_ALGORITHM, PRECISION_MS, REPRODUCE_ALGORITHM, correlate, identifiersOf, recordIdentifiers, reproduce } from '../shared/case-logic.mjs';
-import { summarize } from '../shared/case-report.mjs';
-import { BrowserHostError, fail } from '../shared/contract.mjs';
-import { COMPARE_ALGORITHM, compareSnapshots, snapshotIndex } from '../shared/evidence-compare.mjs';
+import { CASE_LIMITS as C } from '../../shared/analysis/contract.mjs';
+import { CORRELATE_ALGORITHM, PRECISION_MS, REPRODUCE_ALGORITHM, correlate, identifiersOf, recordIdentifiers, reproduce } from '../../shared/analysis/case-logic.mjs';
+import { summarize } from '../../shared/analysis/case-report.mjs';
+import { BrowserHostError, fail } from '../../shared/contract.mjs';
+import { COMPARE_ALGORITHM, compareSnapshots, snapshotIndex } from '../../shared/analysis/compare.mjs';
 import { comparableRecord, consoleDetail, shape } from './investigation.mjs';
 import { readOperatorFile } from './operator-files.mjs';
-import { redactClip, redactInvestigationText, redactText } from './redact.mjs';
+import { redactClip, redactInvestigationText, redactText } from '../common/redact.mjs';
 
 const RFC3339 = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$/;
 const IDENTITY_FIELD = /user|e-?mail|\bip\b|address|cookie|authorization|passw|token|secret|session|phone/i;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { analysisHelp, assertAnalysisEngine, isInvestigation, isReportRead, validateAnalysisArgs } from '../../src/shared/analysis-contract.mjs';
+import { analysisHelp, assertAnalysisEngine, isInvestigation, isReportRead, validateAnalysisArgs } from '../../src/shared/analysis/contract.mjs';
 import { analysisTool } from '../../src/mcp/tool.mjs';
 import { validateArgs, pageURL, addressURL, matchesTarget } from '../../src/shared/contract.mjs';
 

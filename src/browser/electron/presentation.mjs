@@ -1,6 +1,6 @@
 import { app, BrowserWindow, nativeTheme, WebContentsView } from 'electron';
-import { addressURL, fail, freshId } from '../shared/contract.mjs';
-import { CONTROL_STRINGS } from '../shared/ui-strings.mjs';
+import { addressURL, fail, freshId } from '../../shared/contract.mjs';
+import { CONTROL_STRINGS } from '../../shared/ui-strings.mjs';
 
 // Owned pages must keep producing frames while their window is covered.
 // Windows occlusion tracking stops frames for a window that is occluded before

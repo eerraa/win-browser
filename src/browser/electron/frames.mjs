@@ -1,18 +1,18 @@
-import { BrowserActionabilityError, waitForBrowserActionable } from './actionability.mjs';
+import { BrowserActionabilityError, waitForBrowserActionable } from '../common/actionability.mjs';
 import { createBrowserCdpExecution } from './cdp-execution.mjs';
-import { ELEMENT_SEMANTICS } from './perception/semantics.mjs';
-import { browserRefPointExpression, BROWSER_STABLE_RECT } from './perception/target-point.mjs';
-import { bounded, pause } from '../shared/async.mjs';
-import { fail, freshId } from '../shared/contract.mjs';
-import { DEVTOOLS_LIMITS } from './devtools.mjs';
-import { OWNER_STABLE, paintHoldingExpression } from './host-common.mjs';
-import { quote as quoteText } from './perception/render.mjs';
+import { ELEMENT_SEMANTICS } from '../perception/semantics.mjs';
+import { browserRefPointExpression, BROWSER_STABLE_RECT } from '../perception/target-point.mjs';
+import { bounded, pause } from '../../shared/async.mjs';
+import { fail, freshId } from '../../shared/contract.mjs';
+import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
+import { OWNER_STABLE, paintHoldingExpression } from '../common/host-common.mjs';
+import { quote as quoteText } from '../perception/render.mjs';
 import {
   actionTargetExpression, armGuardExpression, coveringExpression, describeExpression, disarmGuardExpression, hitExpression,
   inViewExpression, inspectTargetExpression, privatizeExpression,
   quietExpression, resolveExpression, sensitivePresentExpression, snapshotExpression, targetPointExpression,
   textIncludesExpression, viewportExpression, walkerInstallSource,
-} from './perception/walker.mjs';
+} from '../perception/walker.mjs';
 
 const TARGET_TYPES = ['iframe', 'worker', 'shared_worker', 'service_worker'];
 // Frames normally arrive within milliseconds; this bounds a stopped compositor.

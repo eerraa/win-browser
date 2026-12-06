@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BrowserRequests } from '../../src/browser/requests.mjs';
+import { BrowserRequests } from '../../src/browser/common/requests.mjs';
 
 const actor = sessionId => {
   const controller = new AbortController();

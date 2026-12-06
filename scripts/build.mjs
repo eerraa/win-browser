@@ -39,6 +39,6 @@ for (const [entry, name] of [
 }
 await writeFile(resolve(root, 'build/bundle-inputs.json'), JSON.stringify([...bundleInputs].sort(), null, 2));
 // The sandboxed toolbar and script-runner preloads are standalone scripts.
-await copyFile(resolve(root, 'src/browser/toolbar-preload.cjs'), resolve(root, 'build/app/toolbar-preload.cjs'));
-await copyFile(resolve(root, 'src/browser/runner/preload.cjs'), resolve(root, 'build/app/runner-preload.cjs'));
+await copyFile(resolve(root, 'src/browser/electron/toolbar-preload.cjs'), resolve(root, 'build/app/toolbar-preload.cjs'));
+await copyFile(resolve(root, 'src/browser/electron/runner-preload.cjs'), resolve(root, 'build/app/runner-preload.cjs'));
 console.log('Built independent MCP and companion entry points and the toolbar and runner preloads.');

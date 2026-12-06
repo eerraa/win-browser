@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { correlate, identifiersOf, recordIdentifiers, reproduce } from '../../src/shared/case-logic.mjs';
-import { canonical, digestOf, sealReport, verifyReport } from '../../src/shared/case-report.mjs';
-import { compareRecords, compareSnapshots, normalizePath, recordCompareInput } from '../../src/shared/evidence-compare.mjs';
+import { correlate, identifiersOf, recordIdentifiers, reproduce } from '../../src/shared/analysis/case-logic.mjs';
+import { canonical, digestOf, sealReport, verifyReport } from '../../src/shared/analysis/case-report.mjs';
+import { compareRecords, compareSnapshots, normalizePath, recordCompareInput } from '../../src/shared/analysis/compare.mjs';
 
 const network = (id, status, extra = {}) => ({ id, kind: 'network', source: 'browser-recorded', layer: 'browser', snapshotId: 'snap_a',
   url: 'https://app.test/api/orders/42', method: 'GET', status, state: status >= 400 ? 'done' : 'done', timings: { ttfbMs: 20 }, elapsed: 30,

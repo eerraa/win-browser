@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { CASE_LIMITS } from './analysis-contract.mjs';
+import { CASE_LIMITS } from './contract.mjs';
 import { correlate, reproduce } from './case-logic.mjs';
-import { fail } from './contract.mjs';
-import { compareRecords, compareSnapshots, recordCompareInput } from './evidence-compare.mjs';
-import { connectionPaths } from './paths.mjs';
+import { fail } from '../contract.mjs';
+import { compareRecords, compareSnapshots, recordCompareInput } from './compare.mjs';
+import { connectionPaths } from '../paths.mjs';
 
 export const REPORT_FORMAT = 2;
 export const REPORT_FILES = Object.freeze(['manifest.json', 'report.json', 'har.json', 'report.md']);

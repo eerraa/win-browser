@@ -1,7 +1,7 @@
 // Minimal zero-dependency 8-bit RGB/RGBA non-interlaced PNG decoder and tile
 // comparator used by Camoufox screenshot coordinate grounding (D18 parity).
 import { inflateSync } from 'node:zlib';
-import { TILE } from '../host-common.mjs';
+import { TILE } from '../common/host-common.mjs';
 
 export function decodePngPixels(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 33 || buf.readUInt32BE(0) !== 0x89504e47) return null;

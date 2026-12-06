@@ -17,7 +17,9 @@ import { deflateSync } from 'node:zlib';
 import { acquireProfileLock, releaseProfileLock } from '../../src/shared/profile-lock.mjs';
 import { loadUserPreferences } from '../../src/shared/preferences.mjs';
 import { connectionPaths } from '../../src/shared/paths.mjs';
-import { DevToolsRecorder, PrivacyWindows, responseBody } from '../../src/browser/devtools.mjs';
+import { DevToolsRecorder } from '../../src/browser/devtools/recorder.mjs';
+import { PrivacyWindows } from '../../src/browser/devtools/privacy.mjs';
+import { responseBody } from '../../src/browser/devtools/reads.mjs';
 
 function makeCaller(sessionId = 'caller-1') {
   const controller = new AbortController();

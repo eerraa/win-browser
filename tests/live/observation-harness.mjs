@@ -1,8 +1,8 @@
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { BrowserHost } from '../../src/browser/host.mjs';
-import { FrameDriver } from '../../src/browser/frames.mjs';
+import { BrowserHost } from '../../src/browser/electron/host.mjs';
+import { FrameDriver } from '../../src/browser/electron/frames.mjs';
 import { fileURLToPath } from 'node:url';
 import { pixelAt, presentationOf, rendered, toolbarPreloadPath } from './presentation.mjs';
 

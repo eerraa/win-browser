@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  DEVTOOLS_LIMITS, DevToolsRecorder, PrivacyWindows, pageRead, responseBody,
-} from '../../src/browser/devtools.mjs';
-import { redactBody, redactHeaders, redactURL } from '../../src/browser/redact.mjs';
+import { DEVTOOLS_LIMITS } from '../../src/browser/devtools/limits.mjs';
+import { DevToolsRecorder } from '../../src/browser/devtools/recorder.mjs';
+import { PrivacyWindows } from '../../src/browser/devtools/privacy.mjs';
+import { pageRead, responseBody } from '../../src/browser/devtools/reads.mjs';
+import { redactBody, redactHeaders, redactURL } from '../../src/browser/common/redact.mjs';
 
 function recorder(types = {}) {
   const state = { mode: 'automation' };

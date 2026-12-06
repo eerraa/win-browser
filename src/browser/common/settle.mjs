@@ -4,7 +4,7 @@
 // window in the root and target frames. Settle never sends input; its outcome
 // only shapes the result observation.
 
-import { pause } from '../shared/async.mjs';
+import { pause } from '../../shared/async.mjs';
 
 export const SETTLE_BOUNDS = Object.freeze({
   probeMs: 150, navigationMs: 3000, quietMs: 100, capMs: 1000, shortCapMs: 500, requestPollMs: 25,

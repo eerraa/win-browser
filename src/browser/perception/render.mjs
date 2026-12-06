@@ -2,7 +2,7 @@
 // diff, find and text; the MCP layer adds the status line (src/mcp/tool.mjs).
 // Grammar: docs/agents/contracts.md.
 import { subtree } from './model.mjs';
-import { redactURL } from '../redact.mjs';
+import { redactURL } from '../common/redact.mjs';
 
 export const BUDGETS = Object.freeze({ default: 6000, full: 30000, scope: 12000, text: 12000 });
 const TEXT_CHARS = { default: { root: 1500, frame: 200, line: 100 }, full: { root: 12000, frame: 2000, line: 200 } };

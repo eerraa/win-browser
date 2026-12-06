@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrowserHost } from '../../src/browser/host.mjs';
-import { FrameDriver } from '../../src/browser/frames.mjs';
+import { BrowserHost } from '../../src/browser/electron/host.mjs';
+import { FrameDriver } from '../../src/browser/electron/frames.mjs';
 import { assertShielded, pageContents, refOf, rendered, toolbarPreloadPath } from './presentation.mjs';
 
 const directory = process.argv[2];
