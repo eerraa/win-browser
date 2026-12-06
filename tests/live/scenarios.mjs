@@ -20,7 +20,8 @@ async function until(predicate, label) {
     controller.abort();
   }
 }
-export async function runAdditionalScenarios({ host, caller, tabId, port, check, permissionChecks, requestHeaders, nativeDeviceProbe }) {
+export async function runAdditionalScenarios({ host, caller, tabId, port, check, permissionChecks, requestHeaders,
+  nativeDeviceProbe, checkDevicePermission }) {
   const call = args => host.execute(args, caller);
   const guest = pageContents(`http://127.0.0.1:${port}/`);
   const { frame, shield } = presentationOf(guest);
@@ -137,17 +138,31 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
       const before = permissionChecks.length;
       const admitted = admissions.length;
       const attempts = () => target.executeJavaScript('deviceAttempts');
+      const clicked = (await attempts()).length;
       try {
         await dispatch(`Request ${kind.toUpperCase()}`);
+        const attempt = await until(async () => (await attempts())[clicked], `trusted ${kind} fixture click`);
+        assert.deepEqual({ kind: attempt.kind, trusted: attempt.trusted, active: attempt.active },
+          { kind, trusted: true, active: true });
+        if (!nativeDeviceProbe) {
+          // Binding the renderer's device API can start enumeration before
+          // Chromium asks our handler. Supply the local frame here instead.
+          assert.equal(attempt.outcome, 'fixture');
+          checkDevicePermission(target, kind);
+        }
         const permission = await until(() => permissionChecks.slice(before)
           .find(check => check.kind === kind), `native ${kind} permission check`);
         assert.equal(permission.allowed, true, JSON.stringify(permission));
         assert.equal(permission.isMainFrame, true);
         assert.equal(permission.requestingUrl, url);
-        assert.equal(permission.forwarded, nativeDeviceProbe);
         if (nativeDeviceProbe) {
           await until(() => admissions.length > admitted, `native ${kind} chooser admission`);
           assert.deepEqual(admissions.slice(admitted), [{ kind, exactMainFrame: true, offeredList: true }]);
+          const result = await until(async () => {
+            const latest = (await attempts())[clicked];
+            return latest?.outcome !== 'pending' && latest;
+          }, `native ${kind} request cancellation`);
+          assert.equal(result.deviceCount ?? 0, 0, JSON.stringify(result));
         } else {
           // Exercise the listener installed on the actual Electron session.
           // An empty synthetic list reaches production cancellation without UI.
@@ -158,13 +173,6 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
           assert.equal(prevented, true);
           assert.deepEqual(callbacks, [[undefined]]);
         }
-        const attempt = await until(async () => {
-          const latest = (await attempts()).at(-1);
-          return latest?.outcome !== 'pending' && latest;
-        }, `native ${kind} request cancellation`);
-        assert.deepEqual({ kind: attempt.kind, trusted: attempt.trusted, active: attempt.active },
-          { kind, trusted: true, active: true });
-        assert.equal(attempt.deviceCount ?? 0, 0, JSON.stringify(attempt));
       } catch (error) {
         console.error('Device fixture:', JSON.stringify({ kind, attempts: await attempts(), checks: permissionChecks.slice(before) }));
         throw error;

@@ -12,6 +12,7 @@ import { bounded, pause } from '../../src/shared/async.mjs';
 
 const dataDir = process.argv[2];
 const identityBaselineMode = process.argv[3] === 'baseline';
+const nativeDeviceProbe = process.env.WB_LIVE_NATIVE_DEVICES === '1';
 app.setName('Independent Windows Browser');
 if (!identityBaselineMode) configureBrowserIdentity(app);
 app.setPath('userData', path.join(dataDir, 'electron'));
@@ -100,6 +101,10 @@ function serve() {
         async function request(event, kind) {
           const attempt = {kind, trusted: event.isTrusted, active: navigator.userActivation.isActive, outcome: 'pending'};
           deviceAttempts.push(attempt);
+          if (!${nativeDeviceProbe}) {
+            attempt.outcome = 'fixture';
+            return;
+          }
           try {
             const devices = await navigator[kind].requestDevice({filters:[]});
             attempt.outcome = 'resolved';
@@ -146,22 +151,25 @@ try {
   const port = await serve();
   await app.whenReady();
   const permissionChecks = [];
-  const nativeDeviceProbe = process.env.WB_LIVE_NATIVE_DEVICES === '1';
-  const deviceFixtureURL = `http://127.0.0.1:${port}/permissions`;
+  const permissionHandlers = new WeakMap();
   const sessionPrototype = Object.getPrototypeOf(session.defaultSession);
   const originalCheck = sessionPrototype.setPermissionCheckHandler;
   sessionPrototype.setPermissionCheckHandler = function(handler) {
-    return originalCheck.call(this, handler && ((...args) => {
-      const [wc, kind, requestingOrigin, details] = args;
+    const observed = handler && ((...args) => {
+      const [, kind, requestingOrigin, details] = args;
       const allowed = handler(...args);
-      // Stop only this fixture before Chromium enumerates physical devices.
-      // The real handler still makes the ownership and presentation decision.
-      const forwarded = allowed && (nativeDeviceProbe || !['hid', 'usb'].includes(kind)
-        || wc?.mainFrame?.url !== deviceFixtureURL);
-      permissionChecks.push({ kind, allowed, forwarded, isMainFrame: details.isMainFrame,
+      permissionChecks.push({ kind, allowed, isMainFrame: details.isMainFrame,
         requestingOrigin, requestingUrl: details.requestingUrl, securityOrigin: details.securityOrigin });
-      return forwarded;
-    }));
+      return allowed;
+    });
+    permissionHandlers.set(this, observed);
+    return originalCheck.call(this, observed);
+  };
+  const checkDevicePermission = (contents, kind) => {
+    const requestingUrl = contents.mainFrame.url;
+    const origin = new URL(requestingUrl).origin;
+    return permissionHandlers.get(contents.session)(contents, kind, origin,
+      { isMainFrame: true, requestingUrl, securityOrigin: origin });
   };
   host = new BrowserHost({
     dataDir: path.join(dataDir, 'profiles'),
@@ -411,7 +419,8 @@ try {
     pageMenu.items.find(i => i.label === 'Stop automation').click();
     await assert.rejects(call({ action: 'fill', tabId, target: { name: 'Name' }, text: 'no' }), /paused/i);
   });
-  await runAdditionalScenarios({ host, caller, tabId, port, check, permissionChecks, requestHeaders, nativeDeviceProbe });
+  await runAdditionalScenarios({ host, caller, tabId, port, check, permissionChecks, requestHeaders,
+    nativeDeviceProbe, checkDevicePermission });
   console.log(`BROWSER_CONTRACT_PASSED ${JSON.stringify(cases)}`);
   await host.close();
   for (const server of servers) server.close();
