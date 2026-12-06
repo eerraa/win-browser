@@ -321,8 +321,9 @@ or protocol collection. The existing R23 live-tab export keeps its own contract.
 - The recorder's redirect links are observed. Console-to-request relationships
   are candidates unless the engine supplies an explicit common identity. A
   candidate requires a known common document and frame and a completed request
-  within two seconds before the console event. Compare timestamps only within
-  a common clock basis. A resource cause is insufficient to establish an initiator.
+  within two seconds before the console event on the companion's monotonic
+  receipt clock. The receipt order does not establish browser execution
+  order. A resource cause is insufficient to establish an initiator.
   Return `observed` or `candidate` with the linked ID and basis of the
   relationship. Leave ambiguity visible and do not assign a cause. Shared
   worker evidence may be shown under its profile privacy rules with its own
@@ -340,6 +341,11 @@ or protocol collection. The existing R23 live-tab export keeps its own contract.
   `INVALID_ARGUMENT`.
   Use the recorder's 100-row maximum per page and report when more rows remain.
   Keep detailed data behind its evidence ID.
+  Network filters use `{path?,method?,status?,type?}` and console filters use
+  `{text?,level?}`. Text matching is literal and case-insensitive. Status
+  accepts an HTTP code or a class such as `"4xx"`. Shapes use JSON Pointer
+  paths, including the empty root path. Mark truncated shape and redirect
+  comparisons as partial. Omit timing deltas where either measurement is missing.
 
 ### Source mapping
 
@@ -364,8 +370,11 @@ or protocol collection. The existing R23 live-tab export keeps its own contract.
   strings. The operator file is the only accepted map source.
 - Start with non-indexed Source Map v3. Decode positions using the standard
   generated line and UTF-16 column rules, check bounds, and report one-based
-  lines and columns. Establish Firefox's generated coordinate conversion
-  with a live fixture. Limit eligible decoded script responses to 4 MiB and
+  lines and columns. Firefox SavedFrame stack lines are one-based. The
+  Juggler exception and console call-site locations use zero-based coordinates
+  for the normal runtime events. The live fixture uses a non-BMP character
+  before the throw and a gzip response to verify column conversion and the
+  decoded-byte digest. Limit eligible decoded script responses to 4 MiB and
   map files to 8 MiB, at most eight distinct pairs per snapshot, and check the
   capture deadline during parsing. Store only the relevant mapped
   positions, a digest reference and masked local context. An excerpt comes
@@ -414,7 +423,8 @@ or protocol collection. The existing R23 live-tab export keeps its own contract.
   index relates its row IDs back to the snapshot. JSON body text goes to disk
   only when the call explicitly requests it and it already exists in the
   snapshot. The report includes membership and positions for selected console
-  records but omits source excerpts.
+  records but omits source excerpts. Its related request IDs and HAR redirect
+  links refer only to selected HTTP rows. Selection reports omit WebSocket frames.
 
 ## Script runner
 

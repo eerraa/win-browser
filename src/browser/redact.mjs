@@ -109,6 +109,18 @@ export function redactText(value) {
     .replace(SECRET_VALUE, (_match, scheme) => scheme ? `${scheme} ${REDACTED}` : REDACTED));
 }
 
+// Investigation displays URLs as R23 evidence locations. Other text keeps
+// the same name- and shape-based masking as ordinary DevTools reads.
+export function redactInvestigationText(value) {
+  return redactText(String(value ?? '').replace(TEXT_URL, raw => {
+    try {
+      const url = new URL(raw);
+      url.username = url.password = url.search = url.hash = '';
+      return url.href;
+    } catch { return raw; }
+  }));
+}
+
 export function redactHeaders(headers = {}) {
   const out = {};
   let budget = REDACT_LIMITS.headerBytes, omitted = 0;

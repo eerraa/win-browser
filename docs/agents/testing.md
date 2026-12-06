@@ -12,12 +12,12 @@ changes.
 | Command | Scope | Needs | Real windows | `%TEMP%` dirs left |
 | --- | --- | --- | --- | --- |
 | `npm test` | `tests/shared/*.test.mjs` (rpc, browse contract and schema, paths/authority/env/Camoufox pin resolution, preferences), `tests/companion/*.test.mjs` (gateway PSK auth and shutdown), `tests/scripts/*.test.mjs` (SDK patch, single-root local install & legacy migration), `tests/setup/*.test.mjs` (Camoufox setup URL/ZIP entry/SHA-256 verification) | `node_modules` | no | `companion-termination-*` (local install and setup tests remove their `browser-install-*`, `wb-setup-*`) |
-| `npm run test:browser` | `tests/browser/run.mjs` → frames, host, camoufox, policy, requests, dialogs, user-agent, devtools, perception, runner, queue, permission-broker, analysis in one `node --test` (30 s cap); arguments select files | `node_modules` | no (Electron & Juggler/RDP mocked) | `independent-browser-check-*`, `independent-browser-unit-*`, `browser-startup-cancel-*`, `browser-policy-*` (the analysis tests remove their own `wb-analysis-unit-*`) |
+| `npm run test:browser` | `tests/browser/run.mjs` → frames, host, camoufox, policy, requests, dialogs, user-agent, devtools, perception, runner, queue, permission-broker, analysis, investigation in one `node --test` (30 s cap); arguments select files | `node_modules` | no (Electron & Juggler/RDP mocked) | `independent-browser-check-*`, `independent-browser-unit-*`, `browser-startup-cancel-*`, `browser-policy-*` (analysis and investigation remove their own `wb-analysis-unit-*` and `wb-investigation-unit-*`) |
 | `npm run test:native` | `tests/native/consent.test.mjs`: availability enum, unknown input-owner query and compiled `input-state.cpp` high-bit fixture; never a prompt or injected key | `WB_INPUT_HELPER` (or `build/native-consent.exe`), MinGW-w64 `g++` | no | — (fixture removes its own `browser-input-state-*`) |
-| `npm run test:live` | `tests/live/*.test.mjs` (12 files, 16 tests: 12 real Electron + 4 real Camoufox 158) | `node_modules/electron/dist`, Camoufox 158 runtime, unlocked desktop; sessions also `WB_INPUT_HELPER` or `build/input-state/native-consent.exe` | yes | `independent-browser-live-*`, `browser-autonomous-live-*`, `browser-observation-한글-*`, `browser-review-*`, `browser-workers-live-*`, `browser-devtools-live-*`, `browser-perception-live-*`, `browser-runner-live-*`, `browser-security-live-*`, `wb-ses-*`, `wb-cfx-*` (analysis removes its own `wb-analysis-live-*`) |
+| `npm run test:live` | `tests/live/*.test.mjs` (13 files, 17 tests: 12 real Electron + 5 real Camoufox 158) | `node_modules/electron/dist`, Camoufox 158 runtime, unlocked desktop; sessions also `WB_INPUT_HELPER` or `build/input-state/native-consent.exe` | yes | `independent-browser-live-*`, `browser-autonomous-live-*`, `browser-observation-한글-*`, `browser-review-*`, `browser-workers-live-*`, `browser-devtools-live-*`, `browser-perception-live-*`, `browser-runner-live-*`, `browser-security-live-*`, `wb-ses-*`, `wb-cfx-*` (analysis and investigation remove their own `wb-analysis-live-*` and `wb-investigation-live-*`) |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs`: packaged `bin/bridge.exe`, `bin/native-consent.exe`, MCP SDK client, default Camoufox + `WB_ENGINE=electron` fallback, connection authority, refused configurations (including `WB_AUTHORITY=hook` and `bridge.exe --hook`), real pages | `WB_PACKAGE_DIR` = absolute path of the packaged `win-browser` folder; optional `WB_CAMOUFOX_PATH` selects the installed test runtime | yes | `browser-package-한글-*` |
 
-- Expected counts: `npm test` 36, `test:browser` 250, `test:live` 16 (12 Electron + 4 Camoufox), `test:package` 27, `test:native` 3 passing. A lower count means skipped or lost tests.
+- Expected counts: `npm test` 37, `test:browser` 258, `test:live` 17 (12 Electron + 5 Camoufox), `test:package` 28, `test:native` 3 passing. A lower count means skipped or lost tests.
 - The launcher termination test in `mcp.test.mjs` is probabilistic: it terminates the launcher 48 times during child creation. The earlier suspended-create launcher left a child after about one termination in twenty (1–3 per 48–60 in local runs), so one pass is evidence, not proof; a single leftover is a defect.
 - Runners keep stdout and stderr in their temp dirs and print the path. Nothing deletes them; clean up by the prefixes above.
 - File lists: `npm test` globs live in `package.json`; `test:browser` files are listed in `tests/browser/run.mjs` (add new files there); `test:live` and `test:package` glob their folders.
@@ -118,20 +118,21 @@ Real host tool selection remains a separate real-device check (AC21 and AC24).
 
 ## Camoufox investigations
 
-Use a local application fixture with a normal form submission and a failing
-submission. The failure has a JSON response, an uncaught exception in a
-minified script and a known original source location. Include an unrelated
-iframe that reports an error in the same time window. The successful MCP
-client workflow cites a request and a console frame, retrieves them again,
-and exports only its selected evidence.
+`tests/fixtures/investigation.mjs` serves a normal form submission with a
+redirect and a failing submission with a JSON response and an uncaught
+exception in a gzipped minified bundle. An iframe uses the same script URL
+and reports its own exception in the same time window. The fixture exercises
+the UTF-16 stack column, decoded-byte SHA-256 and operator map. The MCP client
+compares the submissions, cites and re-reads the failure evidence, and exports
+that selection.
 
 | Layer | Checks |
 | --- | --- |
 | Core units | `tests/shared/contract.test.mjs` covers action shapes, capability refusals, instruction budget and R23 registrations |
-| Browser units | Register `tests/browser/investigation.test.mjs` in `tests/browser/run.mjs`. Cover stable pagination, eviction notices, masked comparisons, Firefox stack normalization, frame navigation and late-event attribution. Exercise invalid maps and junctions, cancellation after an engine or file read, snapshot-export commit guards and refusal of disk export from a temporary session. Extend `camoufox.test.mjs` to prove the existing `browse` projections retain their shape and reuse the R23 export units |
-| Live Camoufox | `tests/live/investigation.test.mjs` runs the form, iframe and source mapping scenarios with a minified bundle, operator map, and local server. Assert exact original coordinates, zero network source-map requests and distinction between missing and ambiguous sources. Test Stop and handoff with in-progress and completed snapshots, re-reading only the already admitted evidence after return |
+| Browser units | `tests/browser/investigation.test.mjs` covers normalized cursors, immutable evidence after recorder eviction, byte budgets, masked comparisons, Firefox stack normalization, late-event attribution, unchanged `browse` rows, map bounds and linked-path refusals. It cancels body and file work and blocks snapshot publication during privacy, navigation and eviction boundaries or for temporary sessions. The runner includes the Camoufox and R23 regression units |
+| Live Camoufox | `tests/live/investigation.test.mjs` checks exact original coordinates, zero source-map network requests and distinct missing and ambiguous sources. It interrupts snapshot creation with toolbar Stop and `browse` handoff, then uses toolbar Resume to re-read the previously completed evidence |
 | Live Electron regression | `tests/live/analysis.test.mjs` covers the existing HTTP bundle and capability behavior |
-| Fresh packaged MCP | Extend `tests/package/mcp.test.mjs` to exercise packaged Camoufox end to end and Electron capability refusal and R23 export. Verify opted-out shape, two connections, evidence retrieval, report contents and Stop/handoff boundaries |
+| Fresh packaged MCP | `tests/package/mcp.test.mjs` uses the packaged stdio client for browser interaction, compare, source resolution, evidence retrieval and selected publication. It verifies opted-out discovery, a second connection, handoff refusals and the Electron capability refusal alongside R23 export |
 
 Update suite counts and temp prefixes in Suites when adding the test files.
 Actual host tool choice is tracked as a real-device check in AC31.

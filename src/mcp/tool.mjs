@@ -37,7 +37,8 @@ Sign-in, passwords, CAPTCHA, 2FA: check status.automationMode. In standard mode,
 export function connectionInstructions(engine = 'camoufox', analysis = false) {
   const instructions = engine === 'electron' ? ELECTRON_INSTRUCTIONS : CAMOUFOX_INSTRUCTIONS;
   return analysis ? instructions.replace('DevTools withheld counts are cumulative privacy exclusions.',
-    'DevTools withheld counts are cumulative. See analyze help for exports.') : instructions;
+    engine === 'electron' ? 'DevTools withheld counts are cumulative. See analyze help for HTTP exports.'
+      : 'See analyze help for snapshots and reports.') : instructions;
 }
 
 export const CONNECTION_INSTRUCTIONS = CAMOUFOX_INSTRUCTIONS;
@@ -45,7 +46,7 @@ export const CONNECTION_INSTRUCTIONS = CAMOUFOX_INSTRUCTIONS;
 export function analysisTool() {
   return {
     name: 'analyze',
-    description: 'Opt-in read-only DevTools analysis. Call help for the action catalog. Export a bounded recorder snapshot from one owned tab to a local HAR bundle, with optional masked JSON bodies. Check status for engine capabilities.',
+    description: 'Opt-in read-only DevTools analysis. Call help for actions and status for engine capabilities. Export a local HTTP report on either engine. Camoufox can also snapshot recorded evidence, compare HTTP entries, resolve local source maps and export selected evidence.',
     inputSchema: analysisSchema,
   };
 }
@@ -185,6 +186,9 @@ export function errorResult(error, args = {}) {
         disposition: notExecuted ? 'not-executed' : 'failed-or-unknown', code, reason: error?.message, replaySafe: false,
         ...(notExecuted ? { tabId: error.tabId, preparation: error.preparation, requestedInputDispatched: false } : {}),
         ...(error?.candidates ? { candidates: error.candidates } : {}),
+        ...(code === 'UNSUPPORTED_ON_ENGINE' && error?.suggestedEngine ? {
+          engine: error.engine, suggestedEngine: error.suggestedEngine,
+        } : {}),
         ...(recovery ? { recovery } : {}),
       }) }],
     };

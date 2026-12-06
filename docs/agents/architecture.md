@@ -38,11 +38,18 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 
 - Analysis export path (R23): `src/mcp/main.mjs` fixes `analysisEnabled` at
   startup. `gateway.analyze` serves discovery and cold metadata, and forwards
-  `call{tool:"analyze",args}` on the authenticated companion pipe for reports.
+  `call{tool:"analyze",args}` on the authenticated companion pipe.
   `BrowserHost.analyze` and `CamoufoxHost.analyze` supply tab ownership checks
   to `AnalysisExporter.export` outside the lane. The exporter consumes
   `DevToolsRecorder.exportSnapshot` and uses `exportBodyTarget` around bounded
   body reads. Host invalidation, dialog and shutdown events fence publication.
+- Investigation path (R24): the gateway refuses cold or unsupported calls.
+  `CamoufoxHost.analyze` invokes `Investigation.capture`, `read` or `selection`.
+  The driver relays the current navigation boundary and normal Juggler events.
+  `DevToolsRecorder.investigationSnapshot` projects admitted records, and
+  `resolveOperatorMap` reads only the map named by the decoded script digest.
+  Selected evidence uses `AnalysisExporter.export` with a snapshot membership
+  and privacy guard. Only the completed masked projection stays in memory.
 - Teardown: MCP stdin EOF → `server.close` → `gateway.close` → `shutdown` → companion exits (profiles stay). Closing the last page window never ends the companion (`window-all-closed` is handled in `src/companion/main.mjs`; Camoufox respawns on next `open` per AC18).
 - Revoke: companion `terminate` aborts the connection caller signal and exits → gateway waits up to 8 s for exit and reports `processTeardownConfirmed`.
 
@@ -98,10 +105,10 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 | `src/browser/cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the actual dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
 | `src/browser/actionability.mjs` | retries read-only preflight failures until a deadline (derived, R13) | `waitForBrowserActionable`, `BrowserActionabilityError` |
 | `src/browser/devtools.mjs` | agent DevTools: per-page bounded console/exception/log/network records with page and profile privacy windows (using pure `redact.mjs`); page-world best-effort side-effect-free reads; element inspection; performance snapshot | `DevToolsRecorder` (`attach`, `detach`, `boundary`, `record`), `PrivacyWindows`, `DEVTOOLS_LIMITS`, `pageRead`, `responseBody`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
-| `src/shared/analysis-contract.mjs` | R23 action validation, help catalog, capabilities and limits shared by MCP and companion | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS` |
-| `src/browser/analysis-export.mjs` | R23 masked projection, connection budget and atomic publication | `AnalysisExporter.export`, `invalidate`, `close`, `publish` |
-| `src/browser/investigation.mjs` | R24 connection-owned investigation snapshots, scoped queries, comparison and evidence projection | `contracts.md` Camoufox investigations |
-| `src/browser/source-maps.mjs` | R24 bounded resolution of recorded source positions against matching operator build maps | `contracts.md` Source mapping |
+| `src/shared/analysis-contract.mjs` | Analyze action validation, help catalog, capabilities and limits shared by MCP and companion | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS`, `INVESTIGATION_LIMITS` |
+| `src/browser/analysis-export.mjs` | Masked HAR projection, selected evidence index, connection budget and atomic publication | `AnalysisExporter.export`, `invalidate`, `close`, `publish` |
+| `src/browser/investigation.mjs` | Connection-owned snapshots, scoped queries, comparison and evidence projection | `Investigation.capture`, `read`, `selection`, `invalidate`, `close` |
+| `src/browser/source-maps.mjs` | Bounded resolution of recorded source positions against matching operator build maps | `resolveOperatorMap`, `tracePositions`, `readOperatorMap` |
 | `src/browser/requests.mjs` | native request registry: requestRef/optionRef, 120 s TTL, withdraw | `BrowserRequests` |
 | `src/browser/permissions.mjs` | Chromium permission and device handlers → broker, requests, consent; policy gating | `BrowserPermissions` |
 | `src/browser/dialogs.mjs` | JS dialog adapter: wraps `dialog.showMessageBox`, pairs CDP events | `BrowserDialogs`, `showManualMessageBox` |

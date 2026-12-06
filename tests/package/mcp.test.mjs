@@ -12,6 +12,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
+import { installOperatorMap, investigationFixture, runInvestigationWorkflow } from '../fixtures/investigation.mjs';
 
 const artifact = process.env.WB_PACKAGE_DIR;
 assert.ok(artifact && path.isAbsolute(artifact), 'Set WB_PACKAGE_DIR to the exact packaged win-browser folder');
@@ -114,20 +115,32 @@ for (const engine of ['camoufox', 'electron']) {
     assert.ok(descriptors[1].description.length < 600);
     assert.match(enabled.client.getInstructions(), /analyze help/);
     const help = await analyze(enabled, { action: 'help' });
-    assert.deepEqual(textOf(help).split('\n').map(line => line.split(' ')[0]), ['help', 'status', 'report']);
+    assert.deepEqual(textOf(help).split('\n').map(line => line.split(' ')[0]), engine === 'electron'
+      ? ['help', 'status', 'report'] : ['help', 'status', 'report', 'snapshot', 'list', 'get', 'compare', 'source']);
     const meta = dataOf(await analyze(enabled, { action: 'status' }));
     assert.deepEqual(meta, { engine, companionState: 'not-started', capabilities: { http: 'supported', jsonBodies: 'best-effort',
-      webSocketFrames: engine === 'camoufox' ? 'supported' : 'unsupported' } });
+      webSocketFrames: engine === 'camoufox' ? 'supported' : 'unsupported',
+      investigation: engine === 'camoufox' ? 'supported' : 'unsupported' } });
     const refused = async (connection, args, code) => {
       const result = await analyze(connection, args);
       assert.equal(result.isError, true, textOf(result));
       const data = dataOf(result);
       assert.equal(data.disposition, 'not-executed');
       assert.equal(data.code, code);
+      return data;
     };
     await refused(enabled, { action: 'status', _lease: 'forged' }, 'INVALID_ARGUMENT');
     await refused(enabled, { action: 'help', tabId: 't1' }, 'INVALID_ARGUMENT');
     await refused(enabled, report, 'CLOSED_TAB');
+    if (engine === 'electron') {
+      const unavailable = await refused(enabled, { action: 'snapshot', tabId: 't1' }, 'UNSUPPORTED_ON_ENGINE');
+      assert.equal(unavailable.engine, 'electron');
+      assert.equal(unavailable.suggestedEngine, 'camoufox');
+      await refused(enabled, { action: 'report', op: 'export', snapshotId: 'unknown', evidenceIds: ['unknown'] }, 'UNSUPPORTED_ON_ENGINE');
+    } else {
+      await refused(enabled, { action: 'snapshot', tabId: 't1' }, 'CLOSED_TAB');
+      await refused(enabled, { action: 'list', snapshotId: 'unknown', kind: 'network' }, 'SNAPSHOT_UNAVAILABLE');
+    }
     assert.equal((await enabled.status()).companionState, 'not-started');
     await assert.rejects(stat(path.join(context.directory, 'connections')), { code: 'ENOENT' });
 
@@ -176,6 +189,48 @@ for (const engine of ['camoufox', 'electron']) {
     await readBundle(context.directory, otherResult, engine);
   });
 }
+
+test('packaged Camoufox investigates, resolves and cites selected evidence over MCP', { timeout: 60000 }, async t => {
+  const context = await connectionEnvironment(t);
+  context.env.WB_ANALYSIS = '1';
+  const connection = await plainClient(t, context);
+  const site = await investigationFixture();
+  t.after(() => site.close());
+  const map = await installOperatorMap(context.directory);
+  const call = (client, args) => client.client.callTool({ name: 'analyze', arguments: args });
+  const analyze = async args => {
+    const result = await call(connection, args);
+    assert.equal(result.isError, false, textOf(result));
+    return dataOf(result);
+  };
+  const browse = async args => {
+    const result = await connection.call(args);
+    assert.equal(result.isError, false, textOf(result));
+    if (['console', 'network'].includes(args.action)) return dataOf(result);
+    const text = textOf(result);
+    return { tabId: tabOf(result), disposition: text.split(' ', 1)[0], text };
+  };
+  const workflow = await runInvestigationWorkflow({ browse, analyze, root: context.directory, url: site.url });
+  assert.equal(site.submissions, 2);
+  assert.equal(site.mapRequests, 0);
+  const upload = { action: 'upload', tabId: workflow.tabId, target: { selector: 'input[type=file]' }, files: [map] };
+  assert.match(textOf(await connection.call(upload)), /INVALID_UPLOAD_FILE/);
+
+  const other = await plainClient(t, context);
+  const otherPage = await other.call({ action: 'open', url: site.url });
+  assert.ok(tabOf(otherPage), textOf(otherPage));
+  const foreign = await call(other, { ...workflow.sourceArgs, _channel: connection.channel });
+  assert.equal(dataOf(foreign).code, 'SNAPSHOT_UNAVAILABLE');
+
+  await browse({ action: 'handoff', tabId: workflow.tabId });
+  const blocked = await call(connection, workflow.sourceArgs);
+  assert.equal(dataOf(blocked).code, 'PRIVATE_HANDOFF');
+  const refused = await call(connection, { action: 'report', op: 'export', snapshotId: workflow.snapshotId,
+    evidenceIds: [workflow.network.id] });
+  assert.equal(dataOf(refused).code, 'PRIVATE_HANDOFF');
+  await connection.client.close();
+  await other.client.close();
+});
 async function fixture(t) {
   const state = { count: 0, started: 0, shadowPhase: '', shadowApplies: 0, userAgents: [], nativeResults: [] };
   const server = http.createServer((req, res) => {

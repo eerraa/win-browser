@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { analysisHelp, validateAnalysisArgs } from '../../src/shared/analysis-contract.mjs';
+import { analysisHelp, assertAnalysisEngine, validateAnalysisArgs } from '../../src/shared/analysis-contract.mjs';
 import { analysisTool } from '../../src/mcp/tool.mjs';
 import { validateArgs, pageURL, addressURL, matchesTarget } from '../../src/shared/contract.mjs';
 
@@ -22,14 +22,34 @@ test('analysis discovery and arguments preserve both baseline browse descriptors
   const descriptor = analysisTool();
   assert.equal(descriptor.name, 'analyze');
   assert.ok(descriptor.description.length < 600 && descriptor.description.includes('help'));
-  assert.deepEqual(descriptor.inputSchema.properties.action.enum, ['help', 'status', 'report']);
-  assert.deepEqual(analysisHelp().split('\n').map(line => line.split(' ')[0]), ['help', 'status', 'report']);
+  assert.deepEqual(descriptor.inputSchema.properties.action.enum, ['help', 'status', 'report', 'snapshot', 'list', 'get', 'compare', 'source']);
+  assert.deepEqual(analysisHelp().split('\n').map(line => line.split(' ')[0]), descriptor.inputSchema.properties.action.enum);
+  assert.deepEqual(analysisHelp('electron').split('\n').map(line => line.split(' ')[0]), ['help', 'status', 'report']);
   const report = { action: 'report', op: 'export', tabId: 't1' };
   assert.deepEqual(validateAnalysisArgs(report), { ...report, bodies: false });
   assert.deepEqual(validateAnalysisArgs({ ...report, bodies: true }), { ...report, bodies: true });
   for (const args of [null, [], { action: 'help', tabId: 't1' }, { action: 'status', bodies: false },
     { action: 'report', tabId: 't1' }, { ...report, op: 'read' }, { ...report, bodies: 1 },
     { ...report, path: 'C:/output' }, { ...report, _lease: '' }]) {
+    assert.throws(() => validateAnalysisArgs(args), { code: 'INVALID_ARGUMENT' });
+  }
+});
+
+test('Camoufox investigation selectors stay strict and the Electron refusal is typed', () => {
+  const snapshot = { action: 'snapshot', tabId: 't1', sources: true };
+  const list = { action: 'list', kind: 'network', snapshotId: 's1', filter: { method: 'post', status: '4XX' } };
+  const report = { action: 'report', op: 'export', snapshotId: 's1', evidenceIds: ['ev1'] };
+  assert.deepEqual(validateAnalysisArgs(snapshot), { ...snapshot, bodies: false });
+  assert.deepEqual(validateAnalysisArgs(list).filter, { path: undefined, method: 'POST', status: '4xx', type: undefined });
+  assert.deepEqual(validateAnalysisArgs(report), { ...report, bodies: false });
+  assert.throws(() => assertAnalysisEngine('electron', report), {
+    code: 'UNSUPPORTED_ON_ENGINE', engine: 'electron', suggestedEngine: 'camoufox', requestedInputDispatched: false,
+  });
+  for (const args of [{ ...snapshot, snapshotId: 's1' }, { ...list, limit: 101 }, { ...list, kind: 'console' },
+    { ...report, tabId: 't1' }, { ...report, evidenceIds: [] }, { ...report, evidenceIds: ['ev1', 'ev1'] },
+    { action: 'compare', before: { id: 'ev1', snapshotId: 's1', tabId: 't1' }, after: { id: 'ev2', snapshotId: 's2' } },
+    { action: 'source', stackFrame: 'sf1', snapshotId: 's1', contextLines: 6 },
+    { action: 'source', stackFrame: 'sf1', snapshotId: 's1', path: 'C:/operator.map' }]) {
     assert.throws(() => validateAnalysisArgs(args), { code: 'INVALID_ARGUMENT' });
   }
 });

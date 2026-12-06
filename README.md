@@ -160,7 +160,7 @@ The `browse` MCP tool has 33 actions.
 | Sandboxed multi-step script | `run` |
 
 
-## Opt-in analysis exports
+## Opt-in DevTools analysis
 
 Add `WB_ANALYSIS=1` to the MCP registration's environment and start a new
 connection. The default registration exposes `browse`. With analysis enabled,
@@ -178,6 +178,36 @@ up to 16 KiB per body, with best-effort masking. A connection can publish up to
 20 bundles of 4 MiB each. Stop, handoff or a tab closing during export cancels
 publication. Explicitly temporary sessions are ineligible. Completed bundles
 stay on disk after disconnect, and browser uploads refuse them.
+
+### Investigate recorded behavior on Camoufox
+
+1. Perform the workflow through `browse` and call
+   `analyze {action:"snapshot",tabId:"t1",bodies:true,sources:true}` at each point
+   you want to compare. Both switches are optional. A snapshot holds up to 200
+   terminal HTTP records and 200 console records from the tab.
+2. Use `list` with `snapshotId` and `kind:"network"` or `kind:"console"`.
+   Take an evidence ID from the result. Use `get` to read the record again
+   or request its masked JSON body or shape. Use `compare` with two
+   `{snapshotId,id}` selectors from the same tab and session. Console detail
+   shows request candidates by frame, document and timing.
+3. Call `source` with `snapshotId` and a `stackFrame` from console detail.
+   Before capture, place the matching non-indexed Source Map v3 in
+   `WB_DATA_DIR/analysis-sources/<sha256>.map`. Use the SHA-256 of the generated
+   script's content-decoded bytes. Analysis reads this local asset and reports
+   the generated position, map status and original position when available.
+   HTTP correlation identifies observed response bytes. The stack location
+   is reported by the page. Request `contextLines` for masked embedded source.
+4. To publish the cited records, call
+   `analyze {action:"report",op:"export",snapshotId,evidenceIds}`. The report
+   includes HAR and an evidence index. Set `bodies:true` to include eligible
+   JSON already saved in the snapshot.
+
+The connection holds up to four snapshots. They survive navigation in the same
+tab and become readable again after a person resumes or returns control. Stop
+and handoff interrupt work in progress. Closing the tab or connection discards
+its snapshots. Explicitly temporary sessions allow in-memory investigation.
+Electron supports the tab-based HTTP report and reports investigation as
+`unsupported`.
 
 ---
 

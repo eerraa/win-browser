@@ -160,24 +160,53 @@ MCP 도구 `browse`가 33개 action을 제공합니다.
 | 격리 멀티스텝 스크립트 | `run` |
 
 
-## Opt-in analysis exports
+## DevTools 분석 켜기
 
-Add `WB_ANALYSIS=1` to the MCP registration's environment and start a new
-connection. The default registration exposes `browse`. With analysis enabled,
-use `analyze {action:"help"}` for the action catalog and `analyze {action:"status"}`
-for engine capabilities. Both work before a browser starts.
+MCP 등록 환경에 `WB_ANALYSIS=1`을 추가하고 새 연결을 시작합니다. 기본 등록에는
+`browse`가 표시됩니다. 분석을 켜면 `analyze {action:"help"}`에서 작업 목록을,
+`analyze {action:"status"}`에서 엔진별 지원 범위를 확인할 수 있습니다.
+두 호출 모두 브라우저가 시작되기 전에 사용할 수 있습니다.
 
-Open a page with `browse`, then call
-`analyze {action:"report",op:"export",tabId:"t1"}` with its actual tab ID. The
-tool returns a directory relative to `WB_DATA_DIR`. It contains HAR 1.2 and a
-manifest. Camoufox also writes WebSocket frame metadata. Electron reports
-`webSocketFrames:"unsupported"`.
+`browse`로 페이지를 연 뒤 실제 탭 ID로
+`analyze {action:"report",op:"export",tabId:"t1"}`을 호출합니다. 반환된 경로는
+`WB_DATA_DIR` 기준이며, 해당 폴더에는 HAR 1.2와 매니페스트가 들어 있습니다.
+Camoufox는 WebSocket 프레임 메타데이터도 기록합니다. Electron의
+`webSocketFrames` 값은 `unsupported`입니다.
 
-The default export omits bodies. `bodies:true` includes eligible complete JSON
-up to 16 KiB per body, with best-effort masking. A connection can publish up to
-20 bundles of 4 MiB each. Stop, handoff or a tab closing during export cancels
-publication. Explicitly temporary sessions are ineligible. Completed bundles
-stay on disk after disconnect, and browser uploads refuse them.
+기본 보고서에는 본문이 빠집니다. `bodies:true`를 지정하면 조건을 충족하는
+완전한 JSON 본문을 각각 최대 16 KiB까지 마스킹해 포함합니다. 연결당 최대 20개,
+번들당 최대 4 MiB입니다. 게시 중 Stop, 제어권 넘기기 또는 탭 닫기가 발생하면
+작업이 취소됩니다. 명시적으로 만든 임시 세션은 디스크에 보고서를 게시할 수
+없습니다. 게시가 끝난 번들은 연결 종료 후에도 디스크에 남으며, 브라우저
+업로드에는 사용할 수 없습니다.
+
+### Camoufox에서 관측 근거 조사하기
+
+1. `browse`에서 동작을 수행하고 비교할 시점마다
+   `analyze {action:"snapshot",tabId:"t1",bodies:true,sources:true}`를 호출합니다.
+   두 옵션은 필요할 때만 지정합니다. 스냅샷에는 종료된 HTTP 요청과 콘솔 기록을
+   각각 최대 200건 담습니다.
+2. `list`에 `snapshotId`와 `kind:"network"` 또는 `kind:"console"`을 넣어
+   근거 ID를 찾습니다. `get`으로 기록을 다시 읽거나 마스킹된 JSON 본문과 구조를
+   확인합니다. 같은 탭과 세션에서 가져온 `{snapshotId,id}` 두 개를 `compare`에
+   전달하면 상태 코드, 리디렉션 경로, 측정값과 JSON 구조를 비교할 수 있습니다.
+   콘솔 상세에는 프레임, 문서, 수신 시각이 일치하는 요청 후보가 표시됩니다.
+3. 콘솔 상세의 `stackFrame`과 `snapshotId`로 `source`를 호출합니다. 캡처 전에
+   비인덱스 Source Map v3 파일을 `WB_DATA_DIR/analysis-sources/<sha256>.map`에
+   두어야 합니다. 파일명에는 전송 압축을 푼 생성 스크립트 바이트의 SHA-256을
+   사용합니다. 스택은 페이지가 보고한 위치이며, HTTP 상관관계는 관측된 응답
+   바이트를 가리킵니다. 매핑이 성공하면 원본 위치를 반환하고, `contextLines`를
+   지정하면 맵에 내장된 원본의 해당 범위를 마스킹해 보여줍니다.
+4. 인용한 기록을 게시하려면
+   `analyze {action:"report",op:"export",snapshotId,evidenceIds}`를 호출합니다.
+   보고서에는 HAR와 근거 색인이 들어갑니다. `bodies:true`를 지정하면 스냅샷에
+   이미 담긴 적격 JSON 본문도 포함됩니다.
+
+연결당 스냅샷은 최대 4개입니다. 같은 탭에서 페이지를 이동해도 유지됩니다.
+Stop 또는 제어권 넘기기는 진행 중인 조사를 취소하며, 사용자가 제어권을 돌려주거나
+재개하면 완료된 스냅샷을 다시 읽을 수 있습니다. 탭이나 연결을 닫으면 해당
+스냅샷이 삭제됩니다. 명시적 임시 세션에서는 메모리 내 조사가 가능합니다.
+Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsupported`를 반환합니다.
 
 ---
 

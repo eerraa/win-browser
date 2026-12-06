@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { lstatSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import path from 'node:path';
-import { ANALYSIS_LIMITS as L, analysisCapabilities, validateAnalysisArgs } from '../shared/analysis-contract.mjs';
+import { ANALYSIS_LIMITS as L, INVESTIGATION_LIMITS, analysisCapabilities, assertAnalysisEngine, validateAnalysisArgs } from '../shared/analysis-contract.mjs';
 import { bounded } from '../shared/async.mjs';
 import { BrowserHostError, fail } from '../shared/contract.mjs';
 import { connectionPaths } from '../shared/paths.mjs';
@@ -36,7 +36,7 @@ function bodySelection(enabled, mime, json) {
   return json ?? { omitted: 'unavailable' };
 }
 
-async function project(snapshot, page, enabled, signal, check) {
+async function project(snapshot, page, enabled, signal, check, frozen) {
   const bodyOmissions = Object.fromEntries(OMISSION_CODES.map(code => [code, 0]));
   const ids = new Map(snapshot.entries.map((row, index) => [row.id, `r${index + 1}`]));
   const urls = new Map(snapshot.entries.map(row => [row.id, row.url]));
@@ -66,8 +66,8 @@ async function project(snapshot, page, enabled, signal, check) {
       }
     }
     if (method !== 'HEAD' && ![101, 204, 205, 304].includes(status)) {
-      let json = bodySelection(enabled, row.type);
-      if (enabled && jsonType(row.type)) {
+      let json = bodySelection(enabled, row.type, frozen ? row.responseJson : undefined);
+      if (!frozen && enabled && jsonType(row.type)) {
         const target = page.devtools.exportBodyTarget(row);
         if (target) {
           try {
@@ -92,7 +92,7 @@ async function project(snapshot, page, enabled, signal, check) {
   }
   const counts = { ...snapshot.counts, bodyOmissions, missingTimings,
     ...(snapshot.counts.withheld ? { withheldReason: 'human-control' } : {}) };
-  return { har: { log: { version: '1.2', creator: { name: 'win-browser', version: '1' }, entries } }, counts };
+  return { har: { log: { version: '1.2', creator: { name: 'win-browser', version: '1' }, entries } }, counts, ids };
 }
 
 function statIfPresent(filename) {
@@ -188,11 +188,12 @@ export class AnalysisExporter {
     return active?.settled.promise;
   }
 
-  async export(unchecked, caller, requestSignal, owned) {
+  async export(unchecked, caller, requestSignal, owned, selectEvidence) {
     let timer;
     let flight;
     try {
       const args = validateAnalysisArgs(unchecked);
+      assertAnalysisEngine(this.engine, args);
       if (args.action !== 'report') fail('INVALID_ARGUMENT', 'The browser host accepts only analysis reports');
       const deadline = performance.now() + L.timeoutMs;
       const controller = new AbortController();
@@ -203,11 +204,16 @@ export class AnalysisExporter {
         if (performance.now() >= deadline) fail('TIMEOUT', 'Analysis export timed out');
       };
       checkSignals();
-      const page = owned(args.tabId);
+      const selected = args.snapshotId ? selectEvidence(args) : undefined;
+      const page = selected?.page ?? owned(args.tabId);
       const generation = page.presentation.generation;
       const check = () => {
         checkSignals();
-        owned(args.tabId);
+        if (selected) {
+          selected.check();
+          return;
+        }
+        owned(page.id);
         page.presentation.assertObservable();
         if (page.paused) fail('AUTOMATION_PAUSED', 'Automation is paused on this tab');
         if (page.presentation.generation !== generation) fail('PRESENTATION_CHANGED', 'Presentation changed during the export');
@@ -223,20 +229,24 @@ export class AnalysisExporter {
       timer = setTimeout(() => controller.abort(new BrowserHostError('TIMEOUT', 'Analysis export timed out')), L.timeoutMs);
       flight = this.#active = { page, check, controller, settled: Promise.withResolvers() };
       const capabilities = analysisCapabilities(this.engine);
-      const webSocketFrames = capabilities.webSocketFrames === 'supported';
-      const snapshot = page.devtools.exportSnapshot({ bodies: args.bodies, webSocketFrames });
-      const { har, counts } = await project(snapshot, page, args.bodies, signal, check);
+      const webSocketFrames = !selected && capabilities.webSocketFrames === 'supported';
+      const snapshot = selected ?? page.devtools.exportSnapshot({ bodies: args.bodies, webSocketFrames });
+      const { har, counts, ids } = await project(snapshot, page, args.bodies, signal, check, Boolean(selected));
       check();
       const exportId = `exp_${randomUUID()}`;
       const manifest = { formatVersion: 1, exportId, engine: this.engine, tabId: page.id, sessionId: page.profile.id,
-        capturedAt: snapshot.capturedAt, files: webSocketFrames ? ['har.json', 'ws.ndjson'] : ['har.json'],
+        capturedAt: snapshot.capturedAt, files: selected ? ['har.json', 'evidence.json'] : webSocketFrames ? ['har.json', 'ws.ndjson'] : ['har.json'],
         capabilities, redaction: 'best-effort', counts, limits: {
-          httpEntries: L.httpEntries, webSocketConnections: L.webSocketConnections, framesPerConnection: L.framesPerConnection,
+          httpEntries: selected ? INVESTIGATION_LIMITS.rows : L.httpEntries,
+          webSocketConnections: selected ? 0 : L.webSocketConnections, framesPerConnection: selected ? 0 : L.framesPerConnection,
           bodyBytes: L.bodyBytes, bundleBytes: L.bundleBytes, recorderUrlChars: DEVTOOLS_LIMITS.storedURL,
           recorderRequestBodyChars: DEVTOOLS_LIMITS.requestBody, earlyWorkerTrafficMayBeMissing: true,
         } };
       const files = { 'manifest.json': `${JSON.stringify(manifest)}\n`, 'har.json': `${JSON.stringify(har)}\n` };
       if (webSocketFrames) files['ws.ndjson'] = snapshot.frames.map(frame => `${JSON.stringify(frame)}\n`).join('');
+      if (selected) files['evidence.json'] = `${JSON.stringify({ ...selected.index,
+        network: selected.entries.map(row => ({ id: row.id, harId: ids.get(row.id), provenance: row.provenance })),
+      })}\n`;
       if (Object.values(files).reduce((total, text) => total + Buffer.byteLength(text), 0) > L.bundleBytes) {
         fail('ANALYSIS_LIMIT', 'Serialized analysis bundle exceeds the size limit');
       }

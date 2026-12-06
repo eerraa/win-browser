@@ -16,6 +16,8 @@ import { BrowserPolicy, camoufoxCapabilities } from '../../shared/policy.mjs';
 import { BrowserRequests } from '../requests.mjs';
 import { DEVTOOLS_LIMITS, DevToolsRecorder, PrivacyWindows, responseBody } from '../devtools.mjs';
 import { AnalysisExporter } from '../analysis-export.mjs';
+import { Investigation } from '../investigation.mjs';
+import { validateAnalysisArgs } from '../../shared/analysis-contract.mjs';
 import { composeModel } from '../perception/model.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { quote } from '../perception/render.mjs';
@@ -61,6 +63,7 @@ export class CamoufoxHost {
   #queue = new FenceQueue();
   #closed = false;
   #analysis;
+  #investigation;
   #revoking = false;
   #revokeFlight;
   #automationMode = 'standard';
@@ -101,6 +104,7 @@ export class CamoufoxHost {
     this.dataDir = path.resolve(dataDir);
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
     this.#analysis = new AnalysisExporter({ dataRoot: this.dataRoot, channel, engine: 'camoufox' });
+    this.#investigation = new Investigation(this.dataRoot);
     this.defaultProfileSlug = 'default';
     if (typeof profilesRoot === 'string' && path.isAbsolute(profilesRoot)) {
       this.profilesRoot = path.resolve(profilesRoot);
@@ -720,7 +724,11 @@ export class CamoufoxHost {
   #devtoolsMode(p) {
     p.profile.devtoolsPrivacy.update();
     for (const q of this.#pages.values()) {
-      if (!q.closed && q.profile === p.profile) q.devtools?.boundary();
+      if (!q.closed && q.profile === p.profile) {
+        q.devtools?.boundary();
+        this.#investigation.invalidate(q);
+        this.#analysis.invalidate(q);
+      }
     }
     const allow = p.presentation.mode === 'automation';
     if (p.runtime?.rdp?.connected) p.runtime.rdp.setWatching(p.id, allow).catch(() => {});
@@ -1076,6 +1084,10 @@ export class CamoufoxHost {
       page: p, process: runtime.proc, sessionId, rdp: runtime.rdp,
       invalidate: reason => this.#invalidate(p, reason),
     });
+    p.onInvestigationNavigation = () => {
+      this.#investigation.invalidate(p, { navigation: true });
+      this.#analysis.invalidate(p);
+    };
     p.onNavigated = url => {
       if (!p.closed && p.presentation.mode === 'automation') {
         this.#signal(p, { kind: 'navigated', url, title: p.currentTitle });
@@ -1091,6 +1103,7 @@ export class CamoufoxHost {
     p.onDialogOpened = evt => {
       if (p.closed) return;
       p.dialog = { ...evt, attempted: false };
+      this.#investigation.invalidate(p);
       this.#analysis.invalidate(p);
       if (p.presentation.mode !== 'automation') return;
       const req = this.#nativeDialog(p, p.dialog);
@@ -1227,6 +1240,8 @@ export class CamoufoxHost {
     if (!p.closedByAgent) this.#signal(p, { kind: 'closed', closedTabId: p.id });
     p.closed = true;
     p.connected = false;
+    this.#investigation.invalidate(p);
+    this.#analysis.invalidate(p);
     p.runtime?.rdp?.detachTab(p.id);
     this.nativeRequests.withdrawPage(p);
     this.#refs.retireTab(p.id);
@@ -1569,6 +1584,7 @@ export class CamoufoxHost {
   async #revoke() {
     if (this.#revokeFlight) return this.#revokeFlight;
     this.#revoking = true;
+    this.#investigation.close();
     this.#analysis.close();
     for (const p of this.#pages.values()) {
       if (!p.closed) this.#pause(p, 'permission-revocation');
@@ -1595,8 +1611,22 @@ export class CamoufoxHost {
     }
   }
 
-  analyze(args, caller, signal) {
-    return this.#analysis.export(args, caller, signal, tabId => this.#owned(tabId, caller, signal));
+  async analyze(unchecked, caller, signal) {
+    try {
+      this.#assertCaller(caller, signal);
+      const args = validateAnalysisArgs(unchecked);
+      const owned = tabId => this.#owned(tabId, caller, signal);
+      if (args.action === 'report') {
+        return await this.#analysis.export(args, caller, signal, owned,
+          report => this.#investigation.selection(report, owned, caller.sessionId));
+      }
+      if (args.action === 'snapshot') return await this.#investigation.capture(args, owned, caller, signal);
+      if (args.action === 'help' || args.action === 'status') fail('INVALID_ARGUMENT', 'Discovery is handled by the MCP gateway');
+      return this.#investigation.read(args, owned, caller.sessionId);
+    } catch (error) {
+      if (error instanceof BrowserHostError) error.requestedInputDispatched = false;
+      throw error;
+    }
   }
 
   async #closeProfileSession(caller, profile) {
@@ -2382,6 +2412,7 @@ export class CamoufoxHost {
     if (this.#closed) return;
     this.#closed = true;
     const analysisClosed = this.#analysis.close();
+    const investigationClosed = this.#investigation.close();
     this.nativeRequests.close();
     for (const coord of this.#slugCoords.values()) {
       coord.closing = true;
@@ -2400,6 +2431,7 @@ export class CamoufoxHost {
       ...this.#runtimes.values().map(runtime => this.#disposeRuntime(runtime)),
       this.#defaultReleaseFlight,
       analysisClosed,
+      investigationClosed,
       Promise.resolve(this.createRunnerSandbox?.close?.()),
     ]);
     // Release any locks still held by dormant named persistent profiles.

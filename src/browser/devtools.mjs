@@ -8,7 +8,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { fail } from '../shared/contract.mjs';
 import { ANALYSIS_LIMITS } from '../shared/analysis-contract.mjs';
-import { clip, maskCompleteJson, redactBody, redactClip, redactHeaders, redactText, redactURL } from './redact.mjs';
+import { clip, maskCompleteJson, redactBody, redactClip, redactHeaders, redactInvestigationText, redactText, redactURL } from './redact.mjs';
 
 export const DEVTOOLS_LIMITS = Object.freeze({
   console: 500, network: 1000, rows: 30, maxRows: 100, chars: 8192, maxChars: 65536,
@@ -70,7 +70,8 @@ function exportHttp(e, url, bodies, sharedRevision) {
 
 function evidenceHeaders(headers) {
   return Object.fromEntries(['content-type', 'content-encoding', 'cache-control']
-    .map(name => [name, header(headers, name)]).filter(([, value]) => value !== undefined));
+    .map(name => [name, header(headers, name)]).filter(([, value]) => value !== undefined)
+    .map(([name, value]) => [name, redactClip(value, L.header, redactInvestigationText)]));
 }
 
 function firefoxPosition(url, line, column, digest) {
@@ -98,7 +99,7 @@ function firefoxStack(stack, digest) {
     if (row <= at || column <= row || !/^\d{1,10}$/.test(line.slice(row + 1, column))
       || !/^\d{1,10}$/.test(line.slice(column + 1))) continue;
     const position = firefoxPosition(line.slice(at + 1, row), Number(line.slice(row + 1, column)), Number(line.slice(column + 1)), digest);
-    if (position) frames.push({ ...position, functionName: redactClip(line.slice(0, at), 100) || undefined });
+    if (position) frames.push({ ...position, functionName: redactClip(line.slice(0, at), 100, redactInvestigationText) || undefined });
   }
   return frames;
 }
@@ -623,8 +624,10 @@ export class DevToolsRecorder {
     if (entry.st === 'run') this.#running.add(entry);
     if (this.#network.length > L.network) {
       const evicted = this.#network.shift();
-      if (evicted.investigation?.document && evicted.investigation.urlKey) {
-        evicted.investigation.document.networkEvicted = true;
+      if (evicted.ty === 'script' && evicted.investigation?.urlKey) {
+        const { document, frameRecord } = evicted.investigation;
+        if (document) document.networkEvicted = true;
+        else if (frameRecord) frameRecord.unknownScriptEvicted = true;
       }
       this.#ids.delete(evicted.id);
       this.#running.delete(evicted);
@@ -655,7 +658,9 @@ export class DevToolsRecorder {
         this.#frames.delete(params.frameId);
         break;
       case 'Page.navigationStarted':
-        if (frame && frame.pending?.navigationId !== params.navigationId) frame.pending = { navigationId: params.navigationId };
+        if (frame && frame.pending?.navigationId !== params.navigationId) {
+          frame.pending = { navigationId: params.navigationId, previousId: frame.document?.id };
+        }
         break;
       case 'Page.navigationAborted':
         if (frame?.pending && frame.pending.navigationId === params.navigationId) frame.pending = null;
@@ -664,6 +669,7 @@ export class DevToolsRecorder {
         if (frame) {
           const document = frame.pending && frame.pending.navigationId === params.navigationId ? frame.pending : {};
           document.id = ++this.#nextDocument;
+          if (typeof params.url === 'string' && params.url.length <= SOURCE_URL_CHARS) document.urlKey = this.#urlKey(params.url);
           frame.document = document;
           frame.pending = null;
           if (frame.context && !frame.context.document) frame.context.document = document;
@@ -692,7 +698,7 @@ export class DevToolsRecorder {
   }
 
   #frameEvidence(frame, document) {
-    return { scope: frame?.scope ?? 'unknown', frame: frame?.id, document };
+    return { scope: frame?.scope ?? 'unknown', frame: frame?.id, frameRecord: frame, document };
   }
 
   /**
@@ -806,6 +812,11 @@ export class DevToolsRecorder {
         ? (frame?.pending && frame.pending.navigationId === params.navigationId ? frame.pending : undefined)
         : (frame && !frame.pending && !frame.workerObserved && frame.context?.document === frame.document ? frame.document : undefined);
       const worker = /WORKER/i.test(params.internalCause ?? '');
+      const previous = redirectedFrom?.investigation;
+      const scope = previous && (!frame || frame.id === previous.frame)
+        ? { scope: previous.scope, frame: previous.frame, frameRecord: previous.frameRecord,
+          document: previous.document, transition: previous.transition }
+        : worker ? { scope: 'worker' } : { ...this.#frameEvidence(frame, document), transition: !document ? frame?.pending : undefined };
       const entry = {
         id: `n${++this.#nextId}`, key, source: 'juggler', session: sessionId, requestId: key,
         url: clip(redactURL(params.url), L.storedURL),
@@ -819,9 +830,7 @@ export class DevToolsRecorder {
         redirectFrom: redirectedFrom?.id,
         requestMime, requestJson: requestJson(postBytes?.equals(Buffer.from(rawPost)) ? rawPost : undefined, headers, requestMime),
         investigation: {
-          ...(worker ? { scope: 'worker' } : redirectedFrom?.investigation && !frame
-            ? { scope: redirectedFrom.investigation.scope, frame: redirectedFrom.investigation.frame, document: redirectedFrom.investigation.document }
-            : this.#frameEvidence(frame, document)),
+          ...scope,
           urlKey: typeof params.url === 'string' && params.url.length <= SOURCE_URL_CHARS ? this.#urlKey(params.url) : undefined,
         },
       };
@@ -858,6 +867,7 @@ export class DevToolsRecorder {
         tls: tls && Object.keys(tls).length ? tls : entry.tls,
         jugglerStartUs: t?.startTime,
         exportResponseStartUs: t?.responseStart,
+        identityEncoding: !header(headers, 'content-encoding') || header(headers, 'content-encoding').trim().toLowerCase() === 'identity',
       });
       entry.rev = ++this.#rev;
       return;
@@ -1023,6 +1033,11 @@ export class DevToolsRecorder {
       if (resId !== undefined && this.#requests.has(String(resId))) {
         const existing = this.#requests.get(String(resId));
         if (existing && !existing.rdpActor) existing.rdpActor = actor;
+        if (existing.investigation && (existing.investigation.scope !== (isShared ? targetType : 'worker'))) {
+          existing.investigation = { scope: isShared ? targetType : 'worker' };
+          existing.investigationShared ||= isShared;
+          existing.investigationRevision = (existing.investigationRevision ?? 0) + 1;
+        }
         return;
       }
       const redactedUrl = clip(redactURL(item.url), L.storedURL);
@@ -1179,28 +1194,31 @@ export class DevToolsRecorder {
       const live = entry.st === 'run' || entry.st === 'incomplete';
       if (live) incomplete++;
       const scope = scopeOf(entry);
+      const shared = Boolean(entry.shared || entry.investigationShared);
       const eligible = !this.#frozen.has(entry.key) && !this.#windows.holds(entry.wall)
-        && !(entry.shared && (!this.#sharedAllowed || this.shared.holds(entry.wall)));
+        && !(shared && (!this.#sharedAllowed || this.shared.holds(entry.wall)));
       const url = exportUrl(entry.url, HTTP_PROTOCOLS);
       if (!url) continue;
       const provenance = { scope: scope.scope, frame: scope.frame, document: scope.document?.id };
-      const row = { ...exportHttp(entry, url, bodies, this.#sharedRevision),
-        state: entry.st, resource: entry.ty, provenance, shared: Boolean(entry.shared), completedAt: entry.completedAt,
+      const row = { ...exportHttp(entry, url, bodies, this.#sharedRevision), investigationRevision: entry.investigationRevision ?? 0,
+        state: entry.redirectTo ? 'redirected' : entry.st, resource: entry.ty, provenance, shared, completedAt: entry.completedAt,
         requestHeaders: evidenceHeaders(entry.reqHeaders), responseHeaders: evidenceHeaders(entry.resHeaders) };
       if (eligible && HTTP_TERMINAL.has(entry.st)) network.push(row);
       if (sources && scope.urlKey && scope.frame !== undefined && row.resource === 'script') {
         const key = `${scope.frame}:${scope.urlKey}`;
         if (!scripts.has(key)) scripts.set(key, []);
-        scripts.get(key).push({ row, eligible, document: scope.document?.id });
+        scripts.get(key).push({ row, eligible, document: scope.document?.id,
+          possibleDocuments: scope.transition?.id === undefined ? undefined : [scope.transition.previousId, scope.transition.id] });
       }
     }
     for (const row of this.#console) {
       const evidence = this.#consoleEvidence.get(row);
       if (!evidence || (evidence.shared && (!this.#sharedAllowed || this.shared.holds(evidence.wall)))) continue;
-      const { scope, frame, document, received, location, stack, shared, workerAmbiguous } = evidence;
-      console.push({ level: row.lv, message: row.msg, kind: row.k ?? 'message', location, stack, shared: Boolean(shared),
+      const { scope, frame, document, frameRecord, received, location, stack, shared, workerAmbiguous } = evidence;
+      console.push({ level: row.lv, message: redactClip(row.msg, L.message, redactInvestigationText),
+        kind: row.k ?? 'message', location, stack, shared: Boolean(shared),
         workerAmbiguous, received, provenance: { scope, frame, document: document?.id },
-        networkEvicted: Boolean(document?.networkEvicted) });
+        documentUrlKey: document?.urlKey, networkEvicted: Boolean(document?.networkEvicted || frameRecord?.unknownScriptEvicted) });
     }
     return { capturedAt, scripts, network: network.slice(-maxRows), console: console.slice(-maxRows), counts: {
       incomplete, dropped: { ...this.#dropped }, withheld: { ...this.#withheld },
@@ -1213,6 +1231,9 @@ export class DevToolsRecorder {
     const entry = this.#ids.get(snapshot.id);
     if (!entry || entry.rev !== snapshot.rev || entry.exportResponseFailed || !this.#windows.allowed()
       || (entry.shared && (!this.#sharedAllowed || snapshot.sharedRevision !== this.#sharedRevision))) return null;
+    if (snapshot.investigationRevision !== undefined && (
+      snapshot.investigationRevision !== (entry.investigationRevision ?? 0)
+      || (entry.investigationShared && (!this.#sharedAllowed || snapshot.sharedRevision !== this.#sharedRevision)))) return null;
     if (!entry.source && entry.attachmentId !== this.#attachmentIds.get(sessionKey(entry.session))) return null;
     try { return this.bodyTarget(snapshot.id); }
     catch { return null; }
@@ -1224,6 +1245,7 @@ const command = (driver, signal) => (method, params = {}, sessionId) => driver.d
 export async function generatedScriptBytes(driver, entry, limit, signal) {
   // Pinned Juggler ResponseStorage returns full content-decoded binary
   // bytes as base64, or marks an evicted entry. It does no charset decoding.
+  if (entry.identityEncoding && entry.exportBodySize > limit) return { status: 'over-limit' };
   const reply = await driver.jugglerResponseBody(entry.requestId, signal);
   if (reply.evicted || reply.truncated || typeof reply.base64body !== 'string') return { status: 'source-unavailable' };
   if (reply.base64body.length > Math.ceil(limit / 3) * 4) return { status: 'over-limit' };

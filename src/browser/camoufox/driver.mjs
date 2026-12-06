@@ -293,6 +293,9 @@ export class CamoufoxFrameDriver {
     // DevToolsRecorder tags main-frame events with `in: undefined` and child
     // frames with `in: 'iframe'` via `#childFrames` (mirroring Electron CDP).
     this.page.devtools?.recordJuggler(method, params, undefined);
+    if (['Page.navigationStarted', 'Page.navigationCommitted', 'Page.sameDocumentNavigation', 'Page.frameDetached'].includes(method)) {
+      this.page.onInvestigationNavigation?.();
+    }
   }
 
   async start() {

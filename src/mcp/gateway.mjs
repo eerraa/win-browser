@@ -6,7 +6,7 @@ import net from 'node:net';
 import { RpcPeer } from '../shared/rpc.mjs';
 import { bounded } from '../shared/async.mjs';
 import { fail, validateArgs } from '../shared/contract.mjs';
-import { analysisCapabilities, analysisHelp, validateAnalysisArgs } from '../shared/analysis-contract.mjs';
+import { analysisCapabilities, analysisHelp, assertAnalysisEngine, validateAnalysisArgs } from '../shared/analysis-contract.mjs';
 import { automationMode, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
 import { BrowserPolicy, ELECTRON_LIST_PROFILES, camoufoxCapabilities, electronCapabilities } from '../shared/policy.mjs';
 import { inspectProfiles } from '../shared/profile-lock.mjs';
@@ -190,8 +190,12 @@ export async function createGateway(root, data, { analysis = false } = {}) {
           capabilities: analysisCapabilities(engine) };
       }
       if (ended()) throw connectionClosedError();
-      if (args.action === 'help') return analysisHelp();
-      if (!started) fail('CLOSED_TAB', 'Unknown or closed tab', { requestedInputDispatched: false });
+      if (args.action === 'help') return analysisHelp(engine);
+      assertAnalysisEngine(engine, args);
+      if (!started) {
+        if (!args.tabId) fail('SNAPSHOT_UNAVAILABLE', 'Unknown or expired investigation snapshot', { requestedInputDispatched: false });
+        fail('CLOSED_TAB', 'Unknown or closed tab', { requestedInputDispatched: false });
+      }
       const current = await livePeer();
       if (signal?.aborted) throw abortError(signal);
       return current.request('call', { tool: 'analyze', args: { ...args, _channel: channel } }, { signal, timeoutMs: 35000 });
