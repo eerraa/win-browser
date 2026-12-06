@@ -1,167 +1,286 @@
 # Architecture
 
-Owns: processes, call path, module map, import direction, Electron hooks, page model,
-window composition, data layout and package layout.
+Owns: processes, call path, source layout, module map, import direction, Electron hooks,
+engine facts, page model, window composition, data layout and package layout.
 Not here: rules (`contracts.md`), where a request lands (`AGENTS.md` Edit table,
 `change-map.md`), build and package steps (`build-release.md`).
-Update when: a process, entry point, module, named symbol, Electron hook, data path or
-package path is added, moved, renamed or removed.
+Update when: a process, entry point, module, named symbol, Electron hook, engine fact, data
+path or package path is added, moved, renamed or removed.
 
 ## Processes
 
 ```text
-MCP host (Claude Code, Codex, Pi, Antigravity, or any standard MCP stdio host — plain stdio connection authority)
+MCP host (any standard MCP stdio host)
 └─ MCP (stdio)  bin/bridge.exe --mcp              → runtime/electron.exe app/mcp.cjs                ELECTRON_RUN_AS_NODE=1
      ├─ gateway (default Camoufox)
      │          bin/bridge.exe --browser          → runtime/electron.exe app/companion-camoufox.cjs ELECTRON_RUN_AS_NODE=1
      │             └─ camoufox.exe (-juggler-pipe -silent -wait-for-browser --start-debugger-server <ephemeral-port>)
-     │                  └─ native Firefox #nav-bar Agent Control toolbar (mounted once via parent-chrome RDP; live SSE sync + action callback over token-authenticated 127.0.0.1 HTTP, 0px height delta)
-     └─ gateway (WB_ENGINE=electron fallback for WebHID/WebUSB)
+     │                  └─ #nav-bar Agent Control toolbar (mounted once over parent-chrome RDP; SSE state + action POST on token-authenticated 127.0.0.1 HTTP)
+     └─ gateway (WB_ENGINE=electron, for WebHID/WebUSB)
                 bin/bridge.exe --browser-electron → runtime/electron.exe app/companion.cjs          Electron main
-                   ⇅ named pipe, newline JSON (RpcPeer), single authenticated role "gateway"
+                   ⇅ named pipe, newline JSON (RpcPeer), one authenticated role "gateway"
 CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/setup.cjs              ELECTRON_RUN_AS_NODE=1
 ```
 
-- Authority (`src/shared/paths.mjs authorityMode`): plain MCP stdio connection authority is the sole mode. `WB_DATA_DIR` (absolute path) is required; `WB_AUTHORITY` is optional (unset/empty or `connection` accepted; `hook` and unknown values fail closed).
-- `native/bridge.cpp` resolves the package root from the final path of its own executable (junctions resolved, so the whole tree runs from one version folder of a Local install), clears `NODE_OPTIONS` and `NODE_PATH`, and creates the child inside a kill-on-close Job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`, D28), so children die with the launcher at any moment, including during creation.
-- One companion per MCP server process, which is one connection, spawned lazily on the first operational call. Channel = fresh UUID; key = 32 random bytes (base64url); both passed in process memory via `WB_CHANNEL`/`WB_IPC_KEY` (never written to disk). Ready line `WB_READY <channel>` on stdout within 20 s.
-- Pipe `\\.\pipe\independent-browser-<sha256(data\0channel)[:32]>`.
+- Authority (`src/shared/paths.mjs` `authorityMode`): plain MCP stdio connection authority only. `WB_DATA_DIR` (absolute) is required; `WB_AUTHORITY` may be unset, empty or `connection`; `hook` and unknown values fail closed.
+- `native/bridge.cpp` resolves the package root from the final path of its own executable (junctions resolved, so a process tree never loads files of a later install), clears `NODE_OPTIONS` and `NODE_PATH`, and creates the child inside its kill-on-close Job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`, D28).
+- One companion per MCP server process (one connection), spawned on the first operational call. Channel: fresh UUID; key: 32 random bytes (base64url); both passed in process memory as `WB_CHANNEL`/`WB_IPC_KEY`, never written to disk. Ready line `WB_READY <channel>` on stdout within 20 s.
+- Pipe: `\\.\pipe\independent-browser-<sha256(data\0channel)[:32]>`.
 
 ## Call path
 
-1. The agent calls `browse` with a static schema (`required: ['action']`, no `_channel` or `_lease`).
-2. `src/mcp/main.mjs` rejects any supplied `_lease` (`INVALID_ARGUMENT`), answers `status` via `gateway.status()` (cold when companion not yet started), and forwards all other calls to `gateway.execute(args, signal)`.
-3. `src/mcp/gateway.mjs` serves cold read-only `list_profiles` without spawning a companion, otherwise lazily starts the companion on first operational call, stamps its own `_channel` (ignoring any stale cached `_channel`, D26), and sends `call{args}` over the single PSK-authenticated `gateway` pipe (120 s timeout).
-4. `src/companion/server.mjs` validates the channel, strips `_channel`/`_lease`, constructs a fresh per-call caller (`{sessionId: CONNECTION_CALLER, callId: randomUUID(), signal, assertLive}` backed by the connection-scoped `AbortController`), and invokes `host.execute`.
-5. `BrowserHost.execute` / `CamoufoxHost.execute` → `validateArgs` → immediate actions (including DevTools buffer reads), or `#run` (per-tab `FenceQueue` lane, 25 s): input → `#validate` (after `inputReady`) → `#perform` (dispatch guard) → `settle` → `#perceive` → `#present`; observe/read → `#read` → `#perceive` → `#present`. `run` → `#runScript` → `runner/run.mjs runScript`: a sandbox renderer (`runner/sandbox.mjs` or `camoufox/runner-sandbox.mjs`) whose bridge ops (`runner/bridge.mjs`) each call `execute` under the run's caller (`keepSignals`), then one final `#run` observe-after per touched tab.
-6. `toolResult` (`src/mcp/tool.mjs`) renders page results as text (`statusLine` + body), adds the screenshot as image content only on request, keeps `JSON_ACTIONS` as JSON, and sets `isError` (`contracts.md` Result vocabulary).
+1. The agent calls `browse` (static schema, `required: ['action']`, no `_channel` or `_lease`).
+2. `src/mcp/main.mjs` refuses a supplied `_lease` (`INVALID_ARGUMENT`), answers `status` through `gateway.status()` (cold before the companion starts) and forwards other calls to `gateway.execute(args, signal)`.
+3. `src/mcp/gateway.mjs` answers cold `list_profiles` without a companion, otherwise starts the companion once, stamps its own `_channel` (D26) and sends `call{args}` over the PSK-authenticated `gateway` pipe (120 s timeout).
+4. `src/companion/server.mjs` validates the channel, strips `_channel`/`_lease`, builds a per-call caller `{sessionId: CONNECTION_CALLER, callId, signal, assertLive}` on the connection-scoped `AbortController` and calls `host.execute`.
+5. `BrowserHost.execute` (`src/browser/electron/host.mjs`) or `CamoufoxHost.execute` (`src/browser/camoufox/host.mjs`) → `validateArgs` → immediate actions (including DevTools buffer reads) or `#run` (per-tab `FenceQueue` lane, 25 s): input → validate (after `inputReady`) → `#perform` (dispatch guard) → `settle` → `#perceive` → `#present`; observe and reads → `#perceive` → `#present`. `run` → `src/browser/runner/run.mjs` `runScript`: a sandbox (`electron/runner-sandbox.mjs` or `camoufox/runner-sandbox.mjs`) whose ops (`runner/bridge.mjs`) each call `execute` under the run's caller (`keepSignals`), then one observe per touched tab.
+6. `toolResult` (`src/mcp/tool.mjs`) renders page results as text (`statusLine` + body), attaches a screenshot only on request, keeps `JSON_ACTIONS` as JSON and sets `isError`.
 
-- Analysis export path (R23): `src/mcp/main.mjs` fixes `analysisEnabled` at
-  startup. `gateway.analyze` serves discovery and cold metadata, and forwards
-  `call{tool:"analyze",args}` on the authenticated companion pipe.
-  `BrowserHost.analyze` and `CamoufoxHost.analyze` supply tab ownership checks
-  to `AnalysisExporter.export` outside the lane. The exporter consumes
-  `DevToolsRecorder.exportSnapshot` and uses `exportBodyTarget` around bounded
-  body reads. Host invalidation, dialog and shutdown events fence publication.
-- Investigation path (R24): the gateway refuses cold or unsupported calls.
-  `CamoufoxHost.analyze` invokes `Investigation.capture`, `read` or `selection`.
-  The driver relays the current navigation boundary and normal Juggler events.
-  `DevToolsRecorder.investigationSnapshot` projects admitted records, and
-  `resolveOperatorMap` reads only the map named by the decoded script digest.
-  Selected evidence uses `AnalysisExporter.export` with a snapshot membership
-  and privacy guard. Only the completed masked projection stays in memory.
-- Case path (R25): `CamoufoxHost.analyze` sends `case`, `attach`, `correlate`,
-  `reproduce`, case `compare` and case `get` to `Cases`, which holds snapshots through
-  `Investigation.retain` and reads them through `Investigation.access`. `report` with
-  `op:"publish"` goes through `AnalysisExporter.publishCase` and `sealReport`. The
-  gateway answers `report` `verify`/`open` and `get {reportId}` itself from
-  `case-report.mjs`, so they work cold and on Electron.
-- Teardown: MCP stdin EOF → `server.close` → `gateway.close` → `shutdown` → companion exits (profiles stay). Closing the last page window never ends the companion (`window-all-closed` is handled in `src/companion/main.mjs`; Camoufox respawns on next `open` per AC18).
-- Revoke: companion `terminate` aborts the connection caller signal and exits → gateway waits up to 8 s for exit and reports `processTeardownConfirmed`.
+Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
+
+| Path | Flow |
+| --- | --- |
+| Export (R23) | `src/mcp/main.mjs` fixes `analysisEnabled` at startup; `gateway.analyze` serves discovery and cold metadata and forwards `call{tool:"analyze"}`; both hosts' `analyze` pass tab ownership checks to `AnalysisExporter.export` outside the lane; the exporter reads `DevToolsRecorder.exportSnapshot` and wraps bounded body reads in `exportBodyTarget`; host invalidation, dialogs and shutdown fence publication |
+| Investigation (R24, Camoufox) | the gateway refuses cold or unsupported calls; `CamoufoxHost.analyze` → `Investigation.capture`, `read` or `selection`; `DevToolsRecorder.investigationSnapshot` projects admitted records; `resolveOperatorMap` reads only the map named by the decoded script digest; selected evidence goes through `AnalysisExporter.export` with a membership and privacy guard |
+| Case (R25, Camoufox) | `case`, `attach`, `correlate`, `reproduce`, case `compare` and case `get` → `Cases`, which holds snapshots through `Investigation.retain` and reads them through `Investigation.access`; `report {op:"publish"}` → `AnalysisExporter.publishCase` → `sealReport`; the gateway answers `report verify`/`open` and `get {reportId}` from `src/shared/analysis/case-report.mjs`, cold and on Electron |
+
+- Teardown: MCP stdin EOF → `server.close` → `gateway.close` → `shutdown` → companion exits; profiles stay. Closing the last page window never ends the companion (`window-all-closed` in `src/companion/main.mjs`; Camoufox respawns on the next `open`, AC18).
+- Revoke: companion `terminate` aborts the connection caller signal and exits; the gateway waits up to 8 s and reports `processTeardownConfirmed`.
+
+## Source layout
+
+| Folder | Holds | Imports |
+| --- | --- | --- |
+| `src/mcp/` | MCP stdio server, `browse`/`analyze` schemas, result text, gateway | `shared/` only, so the MCP bundle carries no engine code |
+| `src/companion/` | named-pipe RPC server and one entry per engine | `browser/`, `shared/` |
+| `src/browser/electron/` | Electron engine: host, CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
+| `src/browser/camoufox/` | Camoufox engine: host, Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
+| `src/browser/common/` | engine-neutral host helpers, lanes, settle, signals, native requests, redaction | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
+| `src/browser/perception/` | walker source and the pure text projection | `common/redact.mjs` only |
+| `src/browser/devtools/` | DevTools recording and reads for both engines | `common/`, `shared/` |
+| `src/browser/analysis/` | `analyze` exports, investigations, cases, operator files, source maps | `common/`, `devtools/`, `shared/` |
+| `src/browser/runner/` | `run` script API, op bridge and run loop; sandbox injected by the engine | `shared/` |
+| `src/shared/` | modules used by more than one process; no Electron | nothing outside `shared/` |
+| `src/shared/analysis/` | `analyze` contract, comparisons, correlation, report sealing | `shared/` |
+| `src/setup/` | Camoufox runtime installer | `shared/` |
+
+`electron/` and `camoufox/` never import each other. `common/redact.mjs` and `perception/*` have no protocol, DOM or Electron imports. Nothing under `src/` imports `build/`.
 
 ## Module map
 
+### `src/mcp/`, `src/companion/`, `src/setup/`
+
 | Path | Role | Key symbols |
 | --- | --- | --- |
-| `src/mcp/main.mjs` | MCP stdio server; validates env vars fail-closed; `browse` by default with engine-tuned server instructions; R23 opt-in tool discovery; `_lease` refusal; error envelope; EOF shutdown | `main` |
-| `src/mcp/tool.mjs` | static `browse` tool schema (action enum from contract; no `_channel`/`_lease`; identical schema across engines with routing-first descriptions); result shaping and the status line; engine-tuned server instructions | `browserTool`, `connectionInstructions`, `CONNECTION_INSTRUCTIONS`, `toolResult`, `errorResult`, `statusLine` |
-| `src/mcp/gateway.mjs` | lazily spawn and own the companion (both Camoufox and Electron with frozen policy/preference snapshot, cold `status`/`list_profiles` metadata, shared concurrent startup, latched failure/teardown), single PSK-authenticated `gateway` pipe, reconnect for new calls only, revoke confirmation | `createGateway`, `CONNECTION_CALLER` |
-| `src/companion/server.mjs` | Shared companion named-pipe RPC server, constant-time `sameKey`, single `gateway`-role auth, per-call caller construction (`CONNECTION_CALLER` + fresh `callId` + connection-scoped `AbortController`), and graceful teardown (Electron-free) | `createCompanionServer`, `CONNECTION_CALLER`, `normalizePrefsSnapshot` |
-| `src/companion/camoufox-main.mjs` | Default pure-Node Camoufox companion entry (`ELECTRON_RUN_AS_NODE=1`); wires `CamoufoxHost` into `createCompanionServer` | — |
-| `src/companion/main.mjs` | Electron fallback main entry (`WB_ENGINE=electron`); wires `BrowserHost` into `createCompanionServer` and Electron lifecycle hooks | — |
-| `src/browser/redact.mjs` | Pure bounded linear redaction (URLs, text, headers, bodies, clipping); zero protocol/DOM/Electron dependencies | `clip`, `redactClip`, `redactURL`, `redactText`, `redactHeaders`, `redactBody` |
-| `src/browser/host-common.mjs` | Engine-neutral host composition helpers (caller check, upload validation, signal draining, presentation/diff rendering, ref lookup/validation/retirement, elevation/page-cleanup helpers, wait polling, error tagging/classification) and shared contract constants composed by both `BrowserHost` and `CamoufoxHost` | `TILE`, `SHORT_SETTLE`, `SHORT_PROBE_ACTIONS`, `NATIVE_REQUEST_ACK_GRACE_MS`, `MIN_POINT_OPACITY`, `MAX_SESSION_TABS`, `MAX_TEMPORARY_SESSIONS`, `RETURN_TIMEOUT_MS`, `OWNER_STABLE`, `canElevate`, `ownerPages`, `releaseClosedPage`, `paintHoldingExpression`, `assertLiveCaller`, `validateUploadFiles`, `drainPageSignals`, `buildDialogFirst`, `buildPendingUncertain`, `buildUnobserved`, `lookupLiveRef`, `failStaleRef`, `assertDescribedRef`, `resolveFrameRef`, `retirePerceivedRefs`, `presentModel`, `waitForCondition`, `tagNotDispatchedError`, `classifyRunError` |
-| `src/browser/camoufox/png.mjs` | Pure zero-dependency 8-bit RGB/RGBA PNG decoder and 32×32 coordinate tile comparator used by Camoufox point validation (D18) | `decodePngPixels`, `pngClipMatchesTile` |
-| `src/browser/camoufox/juggler.mjs` | Pure-Node NUL-delimited Juggler pipe transport & `CamoufoxProcess` lifecycle (`-wait-for-browser`, `CAMOU_CONFIG_*`, `CAMOU_PREFS_*`, ephemeral loopback RDP port) | `CamoufoxProcess`, `JugglerTransport`, `chunkCamouEnv`, `defaultCamouConfig`, `defaultCamouPrefs` |
-| `src/browser/camoufox/rdp.mjs` | Narrow local Firefox DevTools RDP client: `eagerRead` (`console(expression)`), `pageEvaluate` (`world:"page"`), `inspectNode` (matched CSS rules with stylesheet URL/line + DOM event listeners), worker/SW `network-event` + `stylesheet` watching & lazy header/body fetch, `chromeEval` for native `#nav-bar` control toolbar | `FirefoxRdpTransport`, `FirefoxRdpClient` |
-| `src/browser/camoufox/driver.mjs` | Camoufox frame driver over Juggler + RDP: isolated walker/eval/devtools worlds, `__wbTrustedInput`, per-parent iframe owner mapping, parallel per-frame snapshots, `pointFor`, `hitChain`, `armGuard`, `inspectElement`, `performanceSnapshot`, `handleDialog` (`alert`/`confirm`/`prompt`) | `CamoufoxFrameDriver`, `FRAME_CAP`, `INPUT_BINDING` |
-| `src/browser/camoufox/presentation.mjs` | Camoufox handoff/Stop/return state machine, concise localized pause labels, and per-process `ChromeToolbarClient` (native Firefox `#nav-bar` 1-click toolbar with profile badge and trusted Elevate/Revert controls, launch-nonce-verified one-shot RDP mount, token-authenticated `127.0.0.1` SSE stream + action POST) | `CamoufoxPresentation`, `ChromeToolbarClient`, `formatPausedStatus` |
-| `src/shared/profile-lock.mjs` | Named persistent profile discovery (`default`, `work`, `personal` + existing slugs), symlink/canonical-path guards, serialized stale-lock recovery and token-verified `.lock` acquisition/release (shared with `gateway.mjs` for read-only cold `list_profiles`) | `DEFAULT_PROFILES`, `resolveOwnedProfileDir`, `acquireProfileLock`, `releaseProfileLock`, `inspectProfiles` |
-| `src/browser/camoufox/runner-sandbox.mjs` | Dedicated hardened headless Camoufox sandbox per `run` (WebRTC off, dead proxy `127.0.0.1:9`, request interception abort-all, CSP `default-src 'none'`, nonce-checked isolated bridge binding) | `createCamoufoxRunnerSandboxFactory`, `CAMOUFOX_BOOTSTRAP_URL` |
-| `src/browser/camoufox/host.mjs` | Camoufox-backed multi-runtime host matching the `browse` contract (perception, refs, diffs, signals, full Juggler/WS/RDP DevTools with privacy windows, per-profile `CamoufoxProcess` runtimes for named persistent profiles + temporary `BrowserContext` sessions, elevated mode + persisted preference + one-way Revert, native `prompt` dialogs) | `CamoufoxHost` |
-| `src/shared/policy.mjs` | `browser-policy.json` loader, validator, immutable snapshot serialization, `describe(effectiveEngine)`, shared Camoufox & Electron cold/live capability & `list_profiles` metadata | `BrowserPolicy`, `ELECTRON_LIST_PROFILES`, `camoufoxCapabilities`, `electronCapabilities` |
-| `src/shared/preferences.mjs` | Out-of-band `<dataRoot>/user-preferences.json` atomic load/save, shared startup `automationMode` precedence (`env > policy > user-preferences > standard`), and internal protected-path upload filter | `PREFERENCES_FILE`, `loadUserPreferences`, `saveUserPreferences`, `resolveAutomationMode`, `isProtectedInternalPath` |
-| `src/shared/ui-strings.mjs` | Shared en/ko Agent Control toolbar & Disconnect confirmation strings (single source of truth for Camoufox `#nav-bar` and Electron toolbar/dialog) | `CONTROL_STRINGS`, `controlStrings` |
-| `src/shared/rpc.mjs` | newline-JSON request, response, event and cancel; 16 MiB frames; 256 in flight | `RpcPeer` |
-| `src/shared/paths.mjs` | connection-authority validation (`WB_AUTHORITY` optional, `hook` refused), automation mode (`WB_AUTOMATION_MODE`), engine mode (`WB_ENGINE`), absolute data root (`WB_DATA_DIR`), connection directory, pipe name, pinned Camoufox binary resolution (`resolveCamoufox`, `camoufoxExecutable`, `managedInstallHome`, `defaultCamoufoxEngineDir`, `loadCamoufoxProvenance`) | `authorityMode`, `automationMode`, `engineMode`, `persistentProfilesEnabled`, `resolveCamoufox`, `camoufoxExecutable`, `pluginData`, `connectionPaths`, `validChannel` |
-| `src/setup/camoufox.mjs` | zero-dependency Camoufox downloader/verifier/extractor: HTTPS host allowlist, streaming size + SHA-256 verification against `provenance.json`, ZIP entry traversal/link/reserved-name guard, atomic staging rename, idempotent reuse | `setupCamoufox`, `validateDownloadUrl`, `verifyZipEntries`, `downloadAndVerifyZip`, `verifyInstalledCamoufox` |
-| `src/setup/main.mjs` | CLI entry bundled as `app/setup.cjs` for `bin/bridge.exe --setup-camoufox [--zip <path>] [--dest <path>]` | — |
-| `src/shared/async.mjs` | abortable pause; timeout + signal bound | `pause`, `bounded` |
-| `src/shared/contract.mjs` | action table, argument validation, keys, URL rules, error type | `actions`, `inputActions`, `keys`, `validateArgs`, `pageURL`, `addressURL`, `fail`, `BrowserHostError` |
-| `src/browser/queue.mjs` | per-key FIFO lane; abort settles the caller, the actual operation keeps fencing | `FenceQueue` |
-| `src/browser/permission-broker.mjs` | connection permission ledger: shared prompts, exact-scope reuse, terminal deny, revoke | `PermissionBroker` |
-| `src/browser/host.mjs` | pages, ownership, connection-wide automation mode (`standard`/`elevated`) and one-way downgrade, action dispatch, perception and text results, validation/perform/settle, refs, signals, handoff and resume, popups, downloads, dialog and file-picker requests, revoke | `BrowserHost`: `execute`, `status`, `#run`, `#read`, `#perceive`, `#present`, `#screenshot`, `#captureImage`, `#validate`, `#validatePoint`, `#perform`, `#liveRef`, `#drainSignals`, `#dialogFirst`, `#pause`, `#handoff`, `#resume`, `#revertToStandard`, `#registerPage`, `#createPage`, `#profile`, `#nativeDialog`, `#humanDialog`, `#nativeFilePicker`, `#revoke` |
-| `src/browser/perception/walker.mjs` | isolated-world walker source: iterative synchronous per-frame snapshot with checkpoint, persistent element ids, rendered text (`renderedText`), embedded-content names for image-only controls (`embeddedName`), sticky sensitivity and handoff privatization, label proxies for hidden inputs, occlusion, quiet; `describe`/`target`/`resolve`/`inView`/`hitAt` helpers; the dispatch guard; the trusted-input binding listeners; composes the role/name/state helpers of `semantics.mjs` | `walkerInstallSource`, `describeExpression`, `targetPointExpression`, `resolveExpression`, `armGuardExpression`, `sensitivePresentExpression`, `privatizeExpression`, `hitExpression` |
-| `src/browser/perception/semantics.mjs` | role, accessible-name and state helper sources the walker composes (derived from Mixdog, R13) | `ELEMENT_SEMANTICS` |
-| `src/browser/perception/target-point.mjs` | page-side stable-rect measurement and ref-to-point resolver behind `targetPointExpression` (derived, R13) | `BROWSER_STABLE_RECT`, `browserRefPointExpression` |
-| `src/browser/perception/match.mjs` | `find` ranking (derived, R13) | `rankBrowserSemanticMatch` |
-| `src/browser/perception/model.mjs` | compose frame snapshots into one root-coordinate model; degrade hidden or unavailable frames | `composeModel`, `subtree` |
-| `src/browser/perception/refs.mjs` | connection-wide `e<n>` registry; retire on removal, rename, document or generation change | `RefRegistry`, `REF_PATTERN` |
-| `src/browser/perception/render.mjs` | text projection: snapshot, diff, find, text, header; token budgets | `renderSnapshot`, `renderDiff`, `renderFind`, `renderText`, `renderHeader`, `BUDGETS` |
-| `src/browser/settle.mjs` | bounded post-dispatch settle and navigation arming | `armNavigation`, `settle`, `SETTLE_BOUNDS` |
-| `src/browser/runner/run.mjs` | one script run: sandbox, bridge, deadline, Stop/handoff watch, report (Electron-free; sandbox injected) | `runScript`, `runnerSource`, `RUN_LIMITS` |
-| `src/browser/runner/bridge.mjs` | main-process op allowlist and argument shapes; one `execute` call per op; seal on uncertain; auto-wait | `RunnerBridge`, `validateOp`, `RUNNER_OPS`, `pauseStatus` |
-| `src/browser/runner/api.mjs` | script-facing Playwright-like API, serialized into the sandbox | `runnerApi`, `RUNNER_API_SOURCE` |
-| `src/browser/runner/sandbox.mjs` | hidden sandboxed runner window, network-less partition, nonce-checked IPC route | `createRunnerSandbox`, `routeOp`, `RUNNER_CHANNEL`, `BOOTSTRAP_URL` |
-| `src/browser/runner/preload.cjs` | exposes `__wbBridge.call` with the run's nonce; shipped as `app/runner-preload.cjs` | — |
-| `src/browser/signals.mjs` | per-session signal queue and one-line formats | `SignalQueue`, `formatSignals` |
-| `src/browser/presentation.mjs` | one window per page: toolbar, page view, shield; mode machine; toolbar IPC; en/ko strings; occlusion switch | `PagePresentation`, `TOOLBAR_HEIGHT`, `STRINGS` |
-| `src/browser/toolbar-preload.cjs` | toolbar controller in the toolbar's isolated preload world | — |
-| `src/browser/frames.mjs` | CDP attach, cached frame tree (per-frame setup failures become unavailable frames; at most `FRAME_CAP` frames set up), iframes, workers, walker installation (new documents and existing ones), parallel per-frame snapshots, quiet probes (outside the execution fence), describe/inspectTarget/resolve/inView/point/owner stability/toRoot, hit chain for points, dispatch guard, sensitive checks, paint-holding wait before first input, native mode with focus emulation (page and OOPIF sessions), the walker-world input binding, page-world contexts, `presented()` (3 s); forwards CDP events to the page's recorder and starts recording per session | `FrameDriver`: `snapshot`, `quiet`, `describe`, `inspectTarget`, `resolveObject`, `inView`, `pointFor`, `hitChain`, `armGuard`, `disarmGuard`, `sensitivePresent`, `privatize`, `inputReady`, `setNativeMode`, `evaluateUser(world)`, `evaluationContext`, `devtoolsCommand`, `FRAME_CAP`, `INPUT_BINDING` |
-| `src/browser/cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the actual dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
-| `src/browser/actionability.mjs` | retries read-only preflight failures until a deadline (derived, R13) | `waitForBrowserActionable`, `BrowserActionabilityError` |
-| `src/browser/devtools.mjs` | agent DevTools: per-page bounded console/exception/log/network records with page and profile privacy windows (using pure `redact.mjs`); page-world best-effort side-effect-free reads; element inspection; performance snapshot | `DevToolsRecorder` (`attach`, `detach`, `boundary`, `record`), `PrivacyWindows`, `DEVTOOLS_LIMITS`, `pageRead`, `responseBody`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
-| `src/shared/analysis-contract.mjs` | Analyze action validation, help catalog, capabilities and limits shared by MCP and companion | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS`, `INVESTIGATION_LIMITS` |
-| `src/browser/analysis-export.mjs` | Masked HAR projection, selected evidence index, connection budget and atomic publication | `AnalysisExporter.export`, `invalidate`, `close`, `publish` |
-| `src/browser/investigation.mjs` | Connection-owned snapshots, scoped queries, comparison and evidence projection | `Investigation.capture`, `read`, `selection`, `invalidate`, `close` |
-| `src/browser/cases.mjs` | Incident cases: held snapshots, page views, user reports, operator logs and scenarios, correlation, case comparisons, reproduction judgment and report assembly | `Cases.snapshot`, `attach`, `correlate`, `compare`, `reproduce`, `publication`, `onSnapshotDisposed` |
-| `src/browser/operator-files.mjs` | Guarded read of an operator file in a fixed data-root folder (regular file, no links, stable identity, size bound) | `readOperatorFile` |
-| `src/shared/evidence-compare.mjs` | Pure record and snapshot comparisons and redirect chains shared by the browser and the report verifier | `compareRecords`, `recordCompareInput`, `compareSnapshots`, `snapshotIndex`, `redirectPath` |
-| `src/shared/case-logic.mjs` | Pure correlation ledger and reproduction judgment | `correlate`, `reproduce`, `identifiersOf`, `recordIdentifiers` |
-| `src/shared/case-report.mjs` | Case report sealing, verification, reading from the connection or `analysis-library`, and summaries | `sealReport`, `verifyReport`, `readReport`, `openReport`, `reportRecord`, `canonical` |
-| `src/browser/source-maps.mjs` | Bounded resolution of recorded source positions against matching operator build maps | `resolveOperatorMap`, `tracePositions`, `readOperatorMap` |
-| `src/browser/requests.mjs` | native request registry: requestRef/optionRef, 120 s TTL, withdraw | `BrowserRequests` |
-| `src/browser/permissions.mjs` | Chromium permission and device handlers → broker, requests, consent; policy gating | `BrowserPermissions` |
-| `src/browser/dialogs.mjs` | JS dialog adapter: wraps `dialog.showMessageBox`, pairs CDP events | `BrowserDialogs`, `showManualMessageBox` |
-| `src/browser/consent.mjs` | `native-consent.exe` prompt surface; native page menu; native Disconnect confirmation dialog | `ConsentSurface`, `confirmDisconnectDialog`, `installPageMenu` |
-| `src/browser/user-agent.mjs` | removes `IndependentWindowsBrowser/` and `Electron/` UA tokens | `configureBrowserIdentity` |
-| `native/bridge.cpp` | launcher modes `--mcp`, `--browser`, `--browser-electron`, `--setup-camoufox`; final-path package root; child created in its Job | `wmain`, `packageRoot`, `quoteArg` |
-| `native/consent.cpp` | Windows `UserConsentVerifier` helper: `--availability` or prompt | — |
+| `src/mcp/main.mjs` | MCP stdio server; env validation fail-closed; `browse`, opt-in `analyze`; `_lease` refusal; error envelope; EOF shutdown | `main` |
+| `src/mcp/tool.mjs` | static `browse` schema (same across engines), result shaping, status line, engine-tuned server instructions | `browserTool`, `connectionInstructions`, `CONNECTION_INSTRUCTIONS`, `toolResult`, `errorResult`, `statusLine` |
+| `src/mcp/gateway.mjs` | owns the companion: frozen policy and preference snapshot, cold `status`/`list_profiles`, shared startup, latched failure and teardown, one PSK pipe, reconnect for new calls only, revoke confirmation, cold report reads | `createGateway`, `CONNECTION_CALLER` |
+| `src/companion/server.mjs` | named-pipe RPC server, constant-time key check, one `gateway` role, per-call caller, teardown; Electron-free | `createCompanionServer`, `CONNECTION_CALLER`, `normalizePrefsSnapshot` |
+| `src/companion/camoufox-main.mjs` | default Camoufox companion entry (`ELECTRON_RUN_AS_NODE=1`) | — |
+| `src/companion/main.mjs` | Electron companion entry and lifecycle hooks | — |
+| `src/setup/camoufox.mjs` | Camoufox download, verification and extraction: HTTPS allowlist, streamed size and SHA-256 against `provenance.json`, ZIP entry guard, atomic staging rename, idempotent reuse | `setupCamoufox`, `validateDownloadUrl`, `verifyZipEntries`, `downloadAndVerifyZip`, `verifyInstalledCamoufox` |
+| `src/setup/main.mjs` | CLI entry bundled as `app/setup.cjs` | — |
 
-Import direction, one way: `companion/` → `browser/` → `shared/`; `mcp/` → `shared/`. `shared/` imports no other layer and no Electron, and `mcp/` never imports `browser/`, so the MCP bundle carries no engine code. Inside `browser/`, `host.mjs` and `camoufox/host.mjs` compose `host-common.mjs` and their engine modules; `redact.mjs` and `perception/*` modules are pure (zero protocol, DOM, or Electron imports). Nothing under `src/` imports `build/`.
+### `src/browser/electron/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `host.mjs` | pages, ownership, automation mode and one-way downgrade, action dispatch, perception and results, refs, signals, handoff and resume, popups, downloads, dialog and file-picker requests, human DevTools, revoke | `BrowserHost`: `execute`, `analyze`, `status`, `#run`, `#read`, `#perceive`, `#present`, `#validate`, `#validatePoint`, `#perform`, `#handoff`, `#resume`, `#registerPage`, `#createPage`, `#profile`, `#nativeDialog`, `#nativeFilePicker`, `#revoke` |
+| `frames.mjs` | CDP attach, frame tree (at most `FRAME_CAP` frames; setup failures become unavailable frames), walker installation, per-frame snapshots, quiet probes outside the execution fence, targeting and hit chain, dispatch guard, sensitive checks, paint-holding wait, native mode with focus emulation, page-world contexts, DevTools event forwarding | `FrameDriver`: `snapshot`, `quiet`, `describe`, `inspectTarget`, `resolveObject`, `inView`, `pointFor`, `hitChain`, `armGuard`, `disarmGuard`, `sensitivePresent`, `privatize`, `inputReady`, `setNativeMode`, `evaluateUser`, `devtoolsCommand`, `devtoolsFlush`; `FRAME_CAP`, `INPUT_BINDING` |
+| `cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
+| `presentation.mjs` | one window per page (toolbar, page view, shield), mode machine, toolbar IPC, en/ko strings, occlusion | `PagePresentation`, `TOOLBAR_HEIGHT`, `STRINGS` |
+| `toolbar-preload.cjs` | toolbar controller in the toolbar's isolated preload world; shipped as `app/toolbar-preload.cjs` | — |
+| `permissions.mjs` | Chromium permission and device handlers → broker, requests, consent; policy gating | `BrowserPermissions` |
+| `permission-broker.mjs` | connection permission ledger: shared prompts, exact-scope reuse, terminal deny, revoke | `PermissionBroker` |
+| `dialogs.mjs` | JS dialog adapter around `dialog.showMessageBox`, paired with CDP events | `BrowserDialogs`, `showManualMessageBox` |
+| `consent.mjs` | `native-consent.exe` prompts and input-idle query, native page menu, Disconnect confirmation | `ConsentSurface`, `confirmDisconnectDialog`, `installPageMenu` |
+| `runner-sandbox.mjs` | hidden sandboxed runner window, network-less partition, nonce-checked IPC | `createRunnerSandbox`, `routeOp`, `RUNNER_CHANNEL`, `BOOTSTRAP_URL` |
+| `runner-preload.cjs` | exposes `__wbBridge.call` with the run's nonce; shipped as `app/runner-preload.cjs` | — |
+| `user-agent.mjs` | removes the `IndependentWindowsBrowser/` and `Electron/` UA tokens | `configureBrowserIdentity` |
+
+### `src/browser/camoufox/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `host.mjs` | multi-runtime host for the `browse` contract: per-profile `CamoufoxProcess` runtimes for named persistent profiles, temporary `BrowserContext` sessions, perception, refs, signals, DevTools with privacy windows, elevated mode with persisted preference and one-way Revert, native dialogs, `analyze` routing | `CamoufoxHost` |
+| `juggler.mjs` | NUL-delimited Juggler pipe transport and process lifecycle (`-wait-for-browser`, `CAMOU_CONFIG_*`, `CAMOU_PREFS_*`, ephemeral loopback RDP port) | `CamoufoxProcess`, `JugglerTransport`, `chunkCamouEnv`, `defaultCamouConfig`, `defaultCamouPrefs` |
+| `driver.mjs` | frame driver over Juggler and RDP with the `FrameDriver` seam of `electron/frames.mjs`: isolated walker, eval and DevTools worlds, trusted-input binding, iframe owner mapping, per-frame snapshots, points, hit chain, dispatch guard, element inspection, performance, dialogs | `CamoufoxFrameDriver`, `FRAME_CAP`, `INPUT_BINDING` |
+| `rdp.mjs` | local Firefox RDP client: `console` expressions, page-world evaluate, `inspect` rules and listeners, worker and service-worker network events, lazy headers and bodies, `chromeEval` for the toolbar | `FirefoxRdpTransport`, `FirefoxRdpClient` |
+| `presentation.mjs` | handoff, Stop and return state machine, localized pause labels, per-process `#nav-bar` toolbar client (profile badge, trusted Elevate and Revert, nonce-verified one-shot mount, token-authenticated SSE and action POST) | `CamoufoxPresentation`, `ChromeToolbarClient`, `formatPausedStatus` |
+| `runner-sandbox.mjs` | hardened headless Camoufox per `run`: WebRTC off, dead proxy, request abort-all, CSP `default-src 'none'`, nonce-checked bridge binding | `createCamoufoxRunnerSandboxFactory`, `CAMOUFOX_BOOTSTRAP_URL` |
+| `png.mjs` | 8-bit RGB/RGBA PNG decoder and 32×32 tile comparator for point validation (D18) | `decodePngPixels`, `pngClipMatchesTile` |
+
+### `src/browser/common/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `host-common.mjs` | helpers and constants both hosts compose: caller checks, upload validation, signal draining, result presentation, ref lookup and retirement, waits, error tagging | `TILE`, `SHORT_SETTLE`, `NATIVE_REQUEST_ACK_GRACE_MS`, `MIN_POINT_OPACITY`, `MAX_SESSION_TABS`, `MAX_TEMPORARY_SESSIONS`, `RETURN_TIMEOUT_MS`, `canElevate`, `ownerPages`, `assertLiveCaller`, `validateUploadFiles`, `drainPageSignals`, `buildDialogFirst`, `buildPendingUncertain`, `buildUnobserved`, `lookupLiveRef`, `failStaleRef`, `resolveFrameRef`, `retirePerceivedRefs`, `presentModel`, `waitForCondition`, `tagNotDispatchedError`, `classifyRunError` |
+| `queue.mjs` | per-key FIFO lane; abort settles the caller while the operation keeps fencing | `FenceQueue` |
+| `settle.mjs` | bounded post-dispatch settle and navigation arming | `armNavigation`, `settle`, `SETTLE_BOUNDS` |
+| `signals.mjs` | per-session signal queue and one-line formats | `SignalQueue`, `formatSignals` |
+| `requests.mjs` | native request registry: `requestRef`/`optionRef`, 120 s TTL, withdraw | `BrowserRequests` |
+| `redact.mjs` | bounded linear redaction of URLs, text, headers and bodies; no dependencies | `clip`, `redactClip`, `redactURL`, `redactText`, `redactHeaders`, `redactBody`, `maskCompleteJson`, `redactInvestigationText` |
+| `actionability.mjs` | retries read-only preflight failures until a deadline (derived, R13) | `waitForBrowserActionable`, `BrowserActionabilityError` |
+
+### `src/browser/perception/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `walker.mjs` | isolated-world walker source: per-frame snapshot with checkpoint, persistent element ids, rendered text, embedded-content names, sticky sensitivity and handoff privatization, label proxies, occlusion, quiet; describe/target/resolve/inView/hit helpers; dispatch guard; trusted-input listeners | `walkerInstallSource`, `describeExpression`, `targetPointExpression`, `resolveExpression`, `armGuardExpression`, `sensitivePresentExpression`, `privatizeExpression`, `hitExpression` |
+| `semantics.mjs` | role, accessible-name and state helper sources the walker composes (derived, R13) | `ELEMENT_SEMANTICS` |
+| `target-point.mjs` | stable-rect measurement and ref-to-point resolver behind `targetPointExpression` (derived, R13) | `BROWSER_STABLE_RECT`, `browserRefPointExpression` |
+| `match.mjs` | `find` ranking (derived, R13) | `rankBrowserSemanticMatch` |
+| `model.mjs` | frame snapshots → one root-coordinate model; hidden or unavailable frames degrade | `composeModel`, `subtree` |
+| `refs.mjs` | connection-wide `e<n>` registry; retire on removal, rename, document or generation change | `RefRegistry`, `REF_PATTERN` |
+| `render.mjs` | text projection: snapshot, diff, find, text, header; token budgets | `renderSnapshot`, `renderDiff`, `renderFind`, `renderText`, `renderHeader`, `BUDGETS` |
+
+### `src/browser/devtools/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `recorder.mjs` | per-page bounded console, exception, log and network records for both engines, page and profile privacy windows, export and investigation projections | `DevToolsRecorder` (`attach`, `detach`, `boundary`, `record`, `recordJuggler`, `exportSnapshot`, `investigationSnapshot`) |
+| `limits.mjs` | buffer, row and size limits; row helpers | `DEVTOOLS_LIMITS`, `compact`, `sessionKey`, `firstLine` |
+| `privacy.mjs` | wall-clock spans in which recording was not allowed; late events inside them are dropped | `PrivacyWindows` |
+| `protocol.mjs` | CDP and Juggler normalization: enable commands, console levels and text, timings, remote values, initiators, request causes | `cdpTimings`, `jugglerTimings`, `consoleText`, `remoteValue`, `initiator`, `mapJugglerCause` |
+| `evidence.mjs` | analysis evidence from HTTP records: export rows, correlation headers, OAuth and error codes, text excerpts, complete-JSON request bodies, Firefox stack positions, MIME helpers | `exportHttp`, `exportUrl`, `evidenceHeaders`, `correlationOf`, `mergeCorrelation`, `oauthOf`, `errorCodesOf`, `textExcerpt`, `requestJson`, `firefoxStack`, `firefoxPosition`, `safeMime`, `TEXT_MIME` |
+| `query.mjs` | console and network row filters, collapse and paging | `parseFilter`, `collapse`, `page` |
+| `reads.mjs` | reads outside recording: response bodies, generated script bytes, side-effect-free page reads, performance, element selection and inspection | `responseBody`, `generatedScriptBytes`, `pageRead`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
+
+### `src/browser/analysis/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `export.mjs` | masked HAR projection, selected evidence index, connection budget, atomic publication, case report publication | `AnalysisExporter` (`export`, `publishCase`, `invalidate`, `close`) |
+| `investigation.mjs` | connection-owned snapshots, scoped queries, comparison, evidence projection, retention for cases | `Investigation` (`capture`, `read`, `selection`, `compare`, `retain`, `release`, `access`, `invalidate`, `close`) |
+| `cases.mjs` | incident cases: held snapshots, page views, user reports, operator logs and scenarios, correlation, comparisons, reproduction, report assembly | `Cases` (`caseOp`, `snapshot`, `attach`, `correlate`, `compare`, `reproduce`, `get`, `publication`, `onSnapshotDisposed`) |
+| `operator-files.mjs` | guarded read of an operator file in a fixed data-root folder (regular file, no links, stable identity, size bound) | `readOperatorFile` |
+| `source-maps.mjs` | bounded resolution of recorded positions against matching operator source maps | `resolveOperatorMap`, `tracePositions`, `readOperatorMap` |
+
+### `src/browser/runner/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `run.mjs` | one script run: compile check (`node:vm`, compile only), sandbox, bridge, deadline, Stop and handoff watch, report; Electron-free | `runScript`, `runnerSource`, `RUN_LIMITS` |
+| `bridge.mjs` | op allowlist and argument shapes; one `execute` call per op; seal on uncertain; auto-wait | `RunnerBridge`, `validateOp`, `RUNNER_OPS`, `pauseStatus` |
+| `api.mjs` | script-facing Playwright-like API serialized into the sandbox | `runnerApi`, `RUNNER_API_SOURCE` |
+
+### `src/shared/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `contract.mjs` | `browse` action table, argument validation, keys, URL rules, error type | `actions`, `inputActions`, `keys`, `validateArgs`, `pageURL`, `addressURL`, `fail`, `BrowserHostError` |
+| `paths.mjs` | authority, automation and engine modes, data root, connection directory, pipe name, Camoufox binary resolution | `authorityMode`, `automationMode`, `engineMode`, `persistentProfilesEnabled`, `resolveCamoufox`, `camoufoxExecutable`, `pluginData`, `connectionPaths`, `validChannel` |
+| `policy.mjs` | `browser-policy.json` load, validation and snapshot; engine capabilities and `list_profiles` metadata | `BrowserPolicy`, `ELECTRON_LIST_PROFILES`, `camoufoxCapabilities`, `electronCapabilities` |
+| `preferences.mjs` | `<dataRoot>/user-preferences.json` atomic load and save; `automationMode` precedence `env > policy > user-preferences > standard`; protected data-root paths refused by uploads | `PREFERENCES_FILE`, `loadUserPreferences`, `saveUserPreferences`, `resolveAutomationMode`, `isProtectedInternalPath` |
+| `profile-lock.mjs` | persistent profile discovery, canonical-path guards, serialized stale-lock recovery, token-verified `.lock` (also used cold by the gateway) | `DEFAULT_PROFILES`, `resolveOwnedProfileDir`, `acquireProfileLock`, `releaseProfileLock`, `inspectProfiles` |
+| `ui-strings.mjs` | en/ko toolbar and Disconnect strings for both engines | `CONTROL_STRINGS`, `controlStrings` |
+| `rpc.mjs` | newline-JSON request, response, event and cancel; 16 MiB frames; 256 in flight | `RpcPeer` |
+| `async.mjs` | abortable pause; timeout and signal bound | `pause`, `bounded` |
+| `analysis/contract.mjs` | `analyze` validation, help catalog, capabilities and limits | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS`, `INVESTIGATION_LIMITS`, `CASE_LIMITS` |
+| `analysis/compare.mjs` | record and snapshot comparison, redirect chains; shared by browser and verifier | `compareRecords`, `recordCompareInput`, `compareSnapshots`, `snapshotIndex`, `redirectPath` |
+| `analysis/case-logic.mjs` | correlation ledger and reproduction judgment | `correlate`, `reproduce`, `identifiersOf`, `recordIdentifiers` |
+| `analysis/case-report.mjs` | report sealing, verification, reading from the connection or `analysis-library`, summaries | `sealReport`, `verifyReport`, `readReport`, `openReport`, `reportRecord`, `canonical` |
+
+### `native/`
+
+| Path | Role | Key symbols |
+| --- | --- | --- |
+| `native/bridge.cpp` | launcher modes `--mcp`, `--browser`, `--browser-electron`, `--setup-camoufox`; final-path package root; child created in its Job | `wmain`, `packageRoot`, `quoteArg` |
+| `native/consent.cpp` | Windows `UserConsentVerifier` helper (`--availability` or prompt) and `--input-idle` aggregate input state | — |
 
 ## Electron hooks
 
+Files are under `src/browser/electron/`.
+
 | Concern | Hook | File |
 | --- | --- | --- |
-| Page creation | `WebContentsView` with the caller's default `session.fromPath(profiles/<hash>)` or an owned temporary `session.fromPartition` | `host.mjs #createPage`, `#profile`, `#newProfile` |
-| Temporary session cleanup | `clearData`, `clearAuthCache`, `clearCodeCaches`, `clearHostResolverCache`, `closeAllConnections` after its contents are destroyed | `host.mjs #disposeSession` |
-| Popups | `setWindowOpenHandler` → `createWindow` adopts Chromium's contents | `host.mjs #registerPage` |
+| Page creation | `WebContentsView` with the caller's `session.fromPath(profiles/<hash>)` or an owned temporary `session.fromPartition` | `host.mjs` `#createPage`, `#profile`, `#newProfile` |
+| Temporary session cleanup | `clearData`, `clearAuthCache`, `clearCodeCaches`, `clearHostResolverCache`, `closeAllConnections` after its contents are destroyed | `host.mjs` `#disposeSession` |
+| Popups | `setWindowOpenHandler` → `createWindow` adopts Chromium's contents | `host.mjs` `#registerPage` |
 | Navigation guard | page `will-frame-navigate` → `pageURL`; chrome documents block all navigation | `host.mjs`, `presentation.mjs` |
-| Downloads | `will-download` → `downloads/<hash>/<uuid>-<name>` | `host.mjs #profile` |
+| Downloads | `will-download` → `downloads/<hash>/<uuid>-<name>` | `host.mjs` `#profile` |
 | CDP | `webContents.debugger` 1.3: `Page.javascriptDialogOpening/Closed`, `Page.fileChooserOpened`, `Input.*`, `DOM.*`, `Runtime.*` | `frames.mjs` |
-| CDP DevTools recording | page and iframe sessions at the start of `enable` (before `Runtime.enable`), worker sessions after their startup release: `Network.enable` (page budget 10 MiB: main 6 MiB, others 1 MiB; 1 MiB per resource; 64 KiB post data), `Log.enable`, `Performance.enable` (main), `Runtime.enable` (workers); events `Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Log.entryAdded`, `Network.requestWillBeSent/requestServedFromCache/responseReceived/loadingFinished/loadingFailed`, `CSS.styleSheetAdded/Removed`, `Runtime.executionContextCreated/Destroyed/Cleared` (page worlds); `Runtime.discardConsoleEntries` every 200 console events; `Runtime.getIsolateId` round trip per session (`devtoolsFlush`) before a return | `frames.mjs #record`, `devtoolsFlush`, `onMessage`; `devtools.mjs` |
-| CDP DevTools reads | `Runtime.evaluate` (`throwOnSideEffect`), `Network.getResponseBody`, `Performance.getMetrics`, `Page.createIsolatedWorld`; `inspect`: `DOM.describeNode`, `CSS.enable` (lazy), `DOM.getDocument`, `DOM.pushNodesByBackendIdsToFrontend`, `CSS.getMatchedStylesForNode`, `DOM.resolveNode`, `DOMDebugger.getEventListeners` | `devtools.mjs` via `FrameDriver.devtoolsCommand` / `send` |
-| Human DevTools | page `openDevTools({mode:'detach'})`, `closeDevTools`, `isDevToolsOpened`, `devtools-opened`, `devtools-closed` | `host.mjs #openDevTools`, `#closeDevTools`, `#devtoolsMode`, `#registerPage` |
+| CDP DevTools recording | page and iframe sessions at the start of `enable` (before `Runtime.enable`), workers after their startup release: `Network.enable` with the buffers in `DEVTOOLS_LIMITS`, `Log.enable`, `Performance.enable` (main), `Runtime.enable` (workers); `Runtime.discardConsoleEntries` every `DEVTOOLS_LIMITS.discardEvery` console events; one `Runtime.getIsolateId` round trip per session (`devtoolsFlush`) before a return | `frames.mjs` `#record`, `devtoolsFlush`, `onMessage`; `src/browser/devtools/recorder.mjs` |
+| CDP DevTools reads | `Runtime.evaluate` (`throwOnSideEffect`), `Network.getResponseBody`, `Performance.getMetrics`, `Page.createIsolatedWorld`; `inspect`: `DOM.describeNode`, lazy `CSS.enable`, `DOM.getDocument`, `DOM.pushNodesByBackendIdsToFrontend`, `CSS.getMatchedStylesForNode`, `DOM.resolveNode`, `DOMDebugger.getEventListeners` | `src/browser/devtools/reads.mjs` through `FrameDriver.devtoolsCommand`/`send` |
+| Human DevTools | `openDevTools({mode:'detach'})`, `closeDevTools`, `isDevToolsOpened`, `devtools-opened`, `devtools-closed` | `host.mjs` `#openDevTools`, `#closeDevTools`, `#devtoolsMode`, `#registerPage` |
 | Permissions | `setPermissionCheckHandler`, `setPermissionRequestHandler`, `select-hid-device`, `select-usb-device`, `<kind>-device-removed`, `setDevicePermissionHandler(null)` | `permissions.mjs` |
 | Refused APIs | `setDisplayMediaRequestHandler`, `select-serial-port`, `select-bluetooth-device` | `permissions.mjs`, `host.mjs` |
 | JS dialogs | wrapped `dialog.showMessageBox` | `dialogs.mjs` |
 | Human input | shield and page `before-input-event`, `before-mouse-event` | `presentation.mjs` |
 | Window state | frame `hide`, `minimize`, `show`, `restore`, `resize`; `render-process-gone` | `presentation.mjs`, `host.mjs` |
 
+## Engine facts
+
+Non-obvious engine and protocol behavior the code depends on. Keep each fact when changing its symbol.
+
+### Camoufox and Firefox
+
+| Module | Symbol | Fact |
+| --- | --- | --- |
+| `src/browser/camoufox/juggler.mjs` | `chunkCamouEnv` | Camoufox config and prefs travel as `CAMOU_CONFIG_1..N` and `CAMOU_PREFS_1..N` chunks because a Windows environment value is size-capped. |
+| `src/browser/camoufox/juggler.mjs` | `CamoufoxProcess` `launchNonce` (`WB_LAUNCH_NONCE`) | A per-launch nonce survives the `-wait-for-browser` launcher-to-browser handoff; the toolbar mount checks it to prove the browser is ours. |
+| `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient` | Watch only `frame` targets: `watchTargets('worker')` pauses new dedicated workers. Parent-process `watchResources('network-event')` still reports worker and service-worker requests, with `innerWindowId: null`. |
+| `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient.eagerRead` | Firefox eager evaluation returns `{type:'undefined'}` without an exception when it aborts on a side effect, so an `undefined` result is probed before it is reported. |
+| `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient.pageEvaluate` | Camoufox isolates Juggler `Runtime.evaluate` worlds from page globals, so `world:"page"` goes through the RDP console actor. |
+| `src/browser/camoufox/host.mjs` | `#createPage` | The RDP watcher attaches before the first navigation, otherwise worker network and eager console reads miss the first load. |
+| `src/browser/camoufox/host.mjs` | `#bindPersistentProfile` | The per-slug reservation and capacity check run synchronously before any `await`, so concurrent binds cannot race past the cap. |
+| `src/browser/camoufox/host.mjs` | `#closeProfileSession` | A persistent profile's `.lock` is released only after the process exit is confirmed, because Firefox allows one process per profile. |
+| `src/browser/camoufox/driver.mjs` | `CamoufoxFrameDriver` | Page-scoped Juggler events go to the recorder with an undefined session id, so main-frame records carry no `in` and child-frame records `in:'iframe'`, as on Electron. |
+| `src/browser/camoufox/presentation.mjs` | Disconnect confirmation | Gecko's `confirmEx` always maps Escape and window close to `BUTTON_POS_1`; making it the default too means Enter, Escape and × cancel and only a click on Disconnect (button 0) revokes. |
+| `src/browser/camoufox/runner-sandbox.mjs` | `createCamoufoxRunnerSandboxFactory` | At most one unused spare process waits, loaded only with the bootstrap URL; a run consumes it and a new spare starts. Firefox may suppress `load` on `data:` URLs, so readiness is the bootstrap commit plus the main context. |
+| `src/browser/devtools/recorder.mjs` | `recordJuggler` | Juggler emits `NS_ERROR_DOM_NETWORK_ERR` when it closes a keepalive 2xx beacon after a successful response. |
+| `src/browser/devtools/recorder.mjs` | `recordJuggler` | Juggler reports worker errors as frame-only `uncaughtError` events; the owner frame is not the emitting document. Network and navigation events arrive in either order; only a commit with the same id resolves a pending document. |
+| `src/browser/devtools/recorder.mjs` | RDP resources | Frame requests (non-null `innerWindowId`) come from Juggler with `requestId` equal to `String(resourceId)`; RDP worker records are deduplicated against them. |
+| `src/browser/devtools/protocol.mjs` | `jugglerTimings` | Firefox channel timestamps are absolute microseconds; zero marks an unavailable endpoint even when the other endpoint is set. |
+| `src/browser/devtools/evidence.mjs` | `firefoxStack` | `SavedFrame.formatStack` positions are one-based UTF-16; Juggler `ScriptLocation` is zero-based. |
+| `src/browser/devtools/reads.mjs` | `generatedScriptBytes`, `responseBody` | Juggler `ResponseStorage` returns content-decoded bytes as base64 or marks the entry evicted; it does no charset decoding. |
+
+### Electron and Chromium
+
+| Module | Symbol | Fact |
+| --- | --- | --- |
+| `src/browser/electron/frames.mjs` | `inputReady` | Paint holding: Chromium defers a newly committed local root's commits until first contentful paint (at most 500 ms) and drops input meanwhile while still acknowledging it; an iframe may be its own local root. |
+| `src/browser/common/host-common.mjs` | `paintHoldingExpression` | The paint-holding wait ends on a real `first-contentful-paint` from `PerformanceObserver`, which page script cannot forge, capped after `responseStart`. |
+| `src/browser/electron/frames.mjs` | `presented` | A visible view's new document has no copyable surface until it presents a frame; two animation frames prove one. |
+| `src/browser/electron/frames.mjs` | auto-attach filter | Only known target kinds are admitted; an excluded worker would stay paused with no session to release it. |
+| `src/browser/electron/frames.mjs` | descendant probes | Chromium can tear down grandchild targets on a cross-origin main-frame navigation without `Target.detachedFromTarget`; a probe sent at the moment of detachment can lose its reply, so one follow-up probe runs after teardown. |
+| `src/browser/electron/frames.mjs` | `pointFor` | `DOM.getBoxModel` is relative to the CDP target root, not the parent document; the parent's target-root content box is inverted before composing points. |
+| `src/browser/electron/frames.mjs` | `INPUT_BINDING` | The input binding exists only in contexts named after the walker world (`Runtime.addBinding` `executionContextName`), so page scripts cannot call it. |
+| `src/browser/electron/cdp-execution.mjs` | `createBrowserCdpExecution` | Chromium never answers a command in flight on a detached child target until the page is destroyed, so detach settles those commands. A script held by an open dialog is terminated only when the dialog is answered. |
+| `src/browser/devtools/recorder.mjs` | `record` | Chromium keeps one `requestId` per redirect chain and replaces its response data, so an earlier hop's body is never served. `Runtime.enable` and `Log.enable` replay entries of a target that ran before attach; replays are cut off. |
+| `src/browser/devtools/evidence.mjs` | `requestJson` | Chromium reports upload elements; file-backed elements carry no bytes, so such a body never counts as complete JSON. |
+| `src/browser/devtools/reads.mjs` | `pageRead` | V8 `throwOnSideEffect` is best effort, not a boundary; an evaluation past its timeout ends with the protocol error `Execution was terminated`, not `exceptionDetails`. One object group per read keeps a concurrent read's objects alive. |
+| `src/browser/electron/host.mjs` | `#perform` scroll | A synthetic wheel targets whatever is under the point and its acknowledgement races layout, so scroll moves the verified overflow container directly. |
+| `src/browser/electron/host.mjs` | `#perform` keys | A key that produces a character is sent as `keyDown`, so Chromium also inserts the character (forms submit, textareas break lines); other keys are `rawKeyDown`. |
+| `src/browser/electron/host.mjs` | `#registerPage` popups | `createWindow` keeps Chromium's opener, session and POST navigation; the adopted view's initial document is never replaced. |
+| `src/browser/electron/permissions.mjs` | `BrowserPermissions` | Devices are never custom-granted because that callback does not identify the frame; Chromium's chooser callback keeps the per-origin grant. HID removal supplies `{frame, device}`, USB removal `(device, webContents)`. |
+| `src/browser/electron/presentation.mjs` | occlusion switch | `CalculateNativeWinOcclusion` must be disabled before `app.ready`, the only time the switch applies. |
+| `src/browser/electron/dialogs.mjs` | `BrowserDialogs` | The real dialog close event, not the message-box promise, is the cleanup fence; cancellation or timeout cannot release it. |
+| `src/browser/electron/user-agent.mjs` | `configureBrowserIdentity` | Runs after `app.setName` and before any session or WebContents exists, or the tokens stay in the user agent. |
+
+### Engine-neutral
+
+| Module | Symbol | Fact |
+| --- | --- | --- |
+| `src/browser/perception/walker.mjs`, `src/browser/perception/match.mjs`, `src/browser/runner/api.mjs` | `walkerInstallSource`, `rankBrowserSemanticMatch`, `runnerApi` | These are serialized with `Function.prototype.toString` into pages or the sandbox, so they must not close over module scope. |
+| `src/browser/perception/walker.mjs` | local ids | Local ids restart in every document and encode role and name; an id means nothing without its `documentId`. |
+| `src/browser/common/redact.mjs` | patterns | Every pattern runs on page text cut to a bounded length and is linear (no nested or overlapping quantifiers), so page content cannot stall the host. |
+| `src/browser/common/settle.mjs` | `settle` | Readiness counts only after the latest navigation start, and a navigation the action starts late is awaited, so the old document is never observed as the new one. |
+| `src/browser/analysis/source-maps.mjs` | `tracePositions` | Source map deltas may move backwards; each requested UTF-16 position keeps the greatest-lower-bound mapping on its generated line. |
+
 ## Page model
 
-`host.mjs #registerPage` creates `p`:
-`{ id (t<n>), owner (sessionId), profile, view, contents, presentation, frame, driver, devtools (DevToolsRecorder), devtoolsMenuItem, devtoolsOpening, devtoolsShown, paused (reason or null), actorGeneration (the presentation generation an admitted lane operation runs under; input admission checks it), privateSince (start of a handoff, for privatize at return), model (latest composed model), base (the agent's last view: lines, refs, snapshotId, root document, generation, scroll; the next diff base), shot (latest screenshot-bearing snapshot for points), cursor (DevTools signal cursor), dialog, downloads[], connected, visible, ready, manualFlight, returnController, settleInterrupt, onTrustedInput }`
+`BrowserHost#registerPage` (`src/browser/electron/host.mjs`) creates `p`:
+`{ id (t<n>), owner (sessionId), profile, view, contents, presentation, frame, driver, devtools (DevToolsRecorder), devtoolsMenuItem, devtoolsOpening, devtoolsShown, paused (reason or null), actorGeneration (presentation generation an admitted lane operation runs under; input admission checks it), privateSince (handoff start, for privatize at return), model (latest composed model), base (the agent's last view: lines, refs, snapshotId, root document, generation, scroll; the next diff base), shot (latest screenshot-bearing snapshot for points), cursor (DevTools signal cursor), dialog, downloads[], connected, visible, ready, manualFlight, returnController, settleInterrupt, onTrustedInput }`. `CamoufoxHost#registerPage` builds the same shape over `CamoufoxFrameDriver` and `CamoufoxPresentation`.
 
 - Connection-wide: `#refs` (`RefRegistry`), `#signals` (`SignalQueue`), `t<n>` and `s<n>` sequences.
-- Browser sessions: `#profiles` caches each caller's default initialization; `#sessions` maps connection-local `ctx<n>` ids to `{id, owner, name, temporary, state, ready, browserSession, downloadDir, downloads, devtoolsPrivacy, closeFlight}`. `owner` is authenticated caller identity; it is independent of the public browser session id. `#newProfile` allocates once; `#selectedSession` checks ownership; `#disposeSession` retires the profile before cleanup. Limits and behavior: `contracts.md` Browser sessions.
-- Script runs: one sandbox window per run (below); `RunnerBridge` per run; steps carry `keepSignals` so they neither drain signals nor move `base`.
-- `#invalidate(p, reason)` on every page change; it also runs `#devtoolsMode`. Refs retire by evidence (walker `gone`/`renamed`, document replacement, `generation`), not by invalidation. That updates privacy windows (`boundary()` on every page of the profile; `profile.devtoolsPrivacy` covers service and shared workers), syncs the DevTools menu item with the mode, and closes human DevTools outside `native-handoff`. `#handoff` (after `enterNative`) and `#resume` (after `finishReturn`) call it too.
-- DevTools reads: `execute` → `#devtoolsRead` (console, network, performance; outside the lane) or `#run` → `#inspect` (lane).
+- Browser sessions: `#profiles` caches each caller's default profile; `#sessions` maps `ctx<n>` to `{id, owner, name, temporary, state, ready, browserSession, downloadDir, downloads, devtoolsPrivacy, closeFlight}`. `owner` is the authenticated caller, independent of the public session id. `#newProfile` allocates once, `#selectedSession` checks ownership, `#disposeSession` retires the profile before cleanup.
+- Script runs: one sandbox per run and one `RunnerBridge` per run; steps carry `keepSignals`, so they neither drain signals nor move `base`.
+- `#invalidate(p, reason)` runs on every page change and calls `#devtoolsMode`, which updates privacy windows (`boundary()` on every page of the profile; `profile.devtoolsPrivacy` covers service and shared workers), syncs the DevTools menu item and closes human DevTools outside `native-handoff`. Refs retire by evidence (walker `gone`/`renamed`, document replacement, `generation`), not by invalidation.
+- DevTools reads: `execute` → `#devtoolsRead` (console, network, performance; outside the lane) or `#run` → `#inspect` (in the lane).
 - Popups become owned pages of the same owner and profile and inherit a pause or handoff.
-- Human return: `#resume` bounds the caller's wait without releasing the tab lane's actual fence. `returnAttempt` counts trusted requests; `returnFailure` holds safe stage/code metadata for `list_tabs` and the presentation's failure notice. The existing modes stay unchanged; precondition failures and timeouts follow `contracts.md` Handoff state machine. Native release edges from trusted chrome keep the original page's held-control tracking current.
-- Lost releases: `PagePresentation.reconcileNativeControls` asks the existing `BrowserPermissions.surface` (`ConsentSurface.inputIdle`) for a bounded no-prompt `native-consent.exe --input-idle <hwnd> <pid>` query only during trusted return with native tracking still held. The Win32 helper returns current aggregate known/idle booleans, and the presentation rejects stale proofs after new input, mode/generation change or cancellation. No MCP action exposes this query.
+- Human return: `#resume` bounds the caller's wait without releasing the lane's fence; `returnAttempt` counts trusted requests; `returnFailure` holds stage and code for `list_tabs` and the failure notice.
+- Lost releases: `PagePresentation.reconcileNativeControls` asks `ConsentSurface.inputIdle` for a no-prompt `native-consent.exe --input-idle <hwnd> <pid>` query only during a trusted return while native tracking is held; stale proofs after new input, a mode or generation change or cancellation are rejected. No MCP action exposes the query.
 
 ## Window composition
 
@@ -172,37 +291,37 @@ BrowserWindow "frame"  default 1120×820; its own webContents is the toolbar (da
 ```
 
 - Chrome documents (toolbar, shield): private in-memory partition per window, CSP `default-src 'none'`, sandboxed.
-- Script runner (`runner/sandbox.mjs`): a separate hidden, unfocusable `BrowserWindow` per run on a `data:` bootstrap page with `runner-preload.cjs`, the shared in-memory partition `wb-runner` (every other request cancelled, a dead fixed proxy, cleared after each run), CSP `default-src 'none'`; IPC `wb-runner:op (nonce, op, args)` handled by `routeOp`. `run.mjs` compile-checks the script in main (`node:vm`, compile only) before any sandbox exists.
+- Script runner (`src/browser/electron/runner-sandbox.mjs`): a hidden, unfocusable `BrowserWindow` per run on a `data:` bootstrap page with `runner-preload.cjs`, shared in-memory partition `wb-runner` (every other request cancelled, dead fixed proxy, cleared after each run), CSP `default-src 'none'`; IPC `wb-runner:op (nonce, op, args)` handled by `routeOp`.
 - IPC: toolbar → main `independent-browser:toolbar {action, value?, trusted?}`; main → toolbar `independent-browser:state` (url, secure, editable, canGoBack, canGoForward, loading, notice, chip, primary, returnAll, secondary, elevate, elevated, disconnect).
-- Toolbar actions: `ready`, `back`, `forward`, `reload`, `stop-loading`, `navigate`, `take-control`, `resume`, `resume-all`, `resume-other`, `stop-automation`, `elevate` (`trusted:true` required), `revert-standard`, `disconnect` (`trusted:true` + native `confirmDisconnectDialog` required).
-- Native menu (`consent.mjs installPageMenu`): Stop automation, Resume automation, Human handoff, Elevate automation (enabled when unpinned and not reverted), Revert connection to standard mode (enabled only while elevated), Accept and Dismiss pending page dialog, Open DevTools (while you have control), Revoke permissions and close connection (guarded by `confirmDisconnectDialog`).
+- Toolbar actions: `ready`, `back`, `forward`, `reload`, `stop-loading`, `navigate`, `take-control`, `resume`, `resume-all`, `resume-other`, `stop-automation`, `elevate` (`trusted:true`), `revert-standard`, `disconnect` (`trusted:true` and native `confirmDisconnectDialog`).
+- Native menu (`consent.mjs` `installPageMenu`): Stop automation, Resume automation, Human handoff, Elevate automation (when unpinned and not reverted), Revert connection to standard mode (while elevated), Accept and Dismiss pending page dialog, Open DevTools (while the person has control), Revoke permissions and close connection (guarded by `confirmDisconnectDialog`).
 - Locale: `app.getLocale()` starting with `ko` selects `STRINGS.ko`, otherwise `STRINGS.en`.
-- Session identity: the host passes `{id, name, temporary}` as `browserSession`; toolbar state/preload render `name (ctx<n>)` through `textContent`, and the window title appends the same label. Page code cannot change that trusted session label.
+- Session label: the host passes `{id, name, temporary}` as `browserSession`; the toolbar renders `name (ctx<n>)` through `textContent` and the window title appends it, so page code cannot change it.
 
 ## Data layout
 
-Root: `WB_DATA_DIR`, an absolute directory set by the MCP host registration (`src/shared/paths.mjs pluginData`).
+Root: `WB_DATA_DIR`, an absolute directory set by the MCP host registration (`src/shared/paths.mjs` `pluginData`).
 
 | Path | Content | Lifetime |
 | --- | --- | --- |
 | `connections/<channel>/electron/` | Electron userData | kept |
-| `user-preferences.json` | `{version:1, automationMode:"standard"\|"elevated"}` out-of-band human preference (read at startup below explicit env/policy; updated atomically by trusted toolbar click or direct user edit; blocked from uploads) | kept across restarts/upgrades |
-| `profiles/camoufox-<slug>/` + `profiles/camoufox-<slug>.lock` | Named persistent Camoufox profiles (`default`, `work`, `personal`, plus user-created slugs) with serialized stale-lock recovery and token-verified release; implicit default falls back to per-connection `profiles/camoufox/` (`ephemeral-busy`) on live conflict, while explicit binds fail `PROFILE_IN_USE` | kept across restarts/upgrades and `close_session`; lock removed after process exit |
-| `connections/<channel>/profiles/<sha256(callerId)>/` | Default Electron profile (or per-connection Camoufox `ephemeral-busy` / opt-out profile `profiles/camoufox/`) | kept; never reused by a new connection |
-| memory-only `independent-session-<uuid>` partition | Temporary browser session's Chromium storage | cleared on session close/connection end; partition object lives until companion exit |
-| `connections/<channel>/downloads/<sha256(callerId)>/` | Default session's `<uuid>-<sanitized name>` | kept |
-| `connections/<channel>/downloads/<sha256(callerId + NUL + ctxId)>/` | Temporary session's downloaded files | kept; pending downloads cancelled on session close |
-| `connections/<channel>/analysis/<exportId>/` | Opt-in local files defined by `contracts.md` Analysis exports | kept after connection end |
-| Connection memory | R24 masked evidence snapshots and selected mapped positions; R25 cases and the snapshots they hold | scoped and bounded by Camoufox investigations |
-| `analysis-inbox/<slug>.jsonl`, `analysis-scenarios/<slug>.json` | Operator-provided server logs and reproduction scenarios for R25 cases | operator-managed, read-only to analysis, refused by uploads |
-| `analysis-library/rpt_<uuid>/` | Case reports a person copied to share with later connections | person-managed, read-only to analysis, refused by uploads |
-| `analysis-sources/<sha256>.map` | Operator-provided R24 maps paired with recorded script digests | operator-managed, read-only to investigation |
+| `user-preferences.json` | `{version:1, automationMode:"standard"\|"elevated"}`, the person's preference (read at startup below env and policy; written atomically by a trusted toolbar click or a direct edit; refused by uploads) | kept across restarts and upgrades |
+| `profiles/camoufox-<slug>/`, `profiles/camoufox-<slug>.lock` | named persistent Camoufox profiles (`default`, `work`, `personal`, user slugs); the implicit default falls back to the per-connection `profiles/camoufox/` (`ephemeral-busy`) on a live conflict, explicit binds fail `PROFILE_IN_USE` | kept across restarts, upgrades and `close_session`; lock removed after process exit |
+| `connections/<channel>/profiles/<sha256(callerId)>/` | default Electron profile, or the per-connection Camoufox `ephemeral-busy`/opt-out profile `profiles/camoufox/` | kept; never reused by a new connection |
+| memory-only `independent-session-<uuid>` partition | temporary browser session storage (Electron) | cleared on session close or connection end |
+| `connections/<channel>/downloads/<sha256(callerId)>/` | default session downloads `<uuid>-<sanitized name>` | kept |
+| `connections/<channel>/downloads/<sha256(callerId + NUL + ctxId)>/` | temporary session downloads | kept; pending downloads cancelled on session close |
+| `connections/<channel>/analysis/<exportId>/` | opt-in exports and case reports (`contracts.md` Analysis) | kept after connection end |
+| connection memory | masked investigation snapshots, mapped positions, cases and the snapshots they hold | bounded by `INVESTIGATION_LIMITS` and `CASE_LIMITS`; gone at connection end |
+| `analysis-inbox/<slug>.jsonl`, `analysis-scenarios/<slug>.json` | operator server logs and reproduction scenarios | operator-managed, read-only to analysis, refused by uploads |
+| `analysis-library/rpt_<uuid>/` | case reports a person copied to share with later connections | person-managed, read-only to analysis, refused by uploads |
+| `analysis-sources/<sha256>.map` | operator source maps paired with recorded script digests | operator-managed, read-only to analysis |
 
 ## Package layout
 
 `npm run package` → `dist/win-browser-XXXXXX/win-browser/`:
-`browser-policy.json`, `bin/bridge.exe`, `bin/native-consent.exe`, `runtime/` (Electron dist for bundled Node & `WB_ENGINE=electron`), `app/{mcp,companion,companion-camoufox,setup}.cjs` + maps, `app/toolbar-preload.cjs`, `app/runner-preload.cjs`, `licenses/mixdog/` (Mixdog `LICENSE`, `NOTICE.md` and `provenance.json`), `licenses/camoufox/` (`NOTICE.md`, `provenance.json`), `licenses/native/`, `licenses/npm/`, `licenses/npm-packages.json`, `sources/native/*.cpp`, `LICENSE`, `README.md`, `README.ko.md`, `THIRD_PARTY_NOTICES.md`.
+`browser-policy.json`, `bin/bridge.exe`, `bin/native-consent.exe`, `runtime/` (Electron, the bundled Node and `WB_ENGINE=electron`), `app/{mcp,companion,companion-camoufox,setup}.cjs` with maps, `app/toolbar-preload.cjs`, `app/runner-preload.cjs`, `licenses/mixdog/` (`LICENSE`, `NOTICE.md`, `provenance.json`), `licenses/camoufox/` (`NOTICE.md`, `provenance.json`), `licenses/native/`, `licenses/npm/`, `licenses/npm-packages.json`, `sources/native/*.cpp`, `LICENSE`, `README.md`, `README.ko.md`, `THIRD_PARTY_NOTICES.md`.
 
-Single-root local install (`build-release.md` Local install): `<root>\win-browser` is the managed home directory, `<root>\win-browser\current` is a junction to `<root>\win-browser\versions\v<ver>\win-browser`, and the pinned Camoufox 158 runtime is stored once under `<root>\win-browser\engines\camoufox\158.0.1-beta.41\` (also resolvable via `WB_CAMOUFOX_PATH`, `camoufox/` inside the package, per-user `%LOCALAPPDATA%\independent-windows-browser\engines\camoufox\158.0.1-beta.41\`, one-release legacy `win-browser-runtime\camoufox\`, or pin-matched local Camoufox cache).
+Local install (`build-release.md` Local install): `<root>\win-browser\current` is a junction to `<root>\win-browser\versions\v<ver>\win-browser`; the pinned Camoufox runtime is stored once under `<root>\win-browser\engines\camoufox\<version>\`. `resolveCamoufox` also accepts `WB_CAMOUFOX_PATH`, `camoufox/` inside the package, `%LOCALAPPDATA%\independent-windows-browser\engines\camoufox\<version>\`, the legacy `win-browser-runtime\camoufox\` and a pin-matched local Camoufox cache.
 
-`npm run package:clean` (`scripts/clean-package.mjs`) runs the three build steps in a temp copy and keeps only this folder; with `--release` it lays out `dist/releases/v<ver>/`: `win-browser/`, `win-browser-v<ver>-windows-x64.zip`, its `.sha256`, `win-browser-v<ver>-files.sha256` (one sha256 per packaged file) and `release.json` (version, source commit, ZIP digest).
+`npm run package:clean` (`scripts/clean-package.mjs`) builds in a temp copy and keeps only this folder; `--release` lays out `dist/releases/v<ver>/`: `win-browser/`, `win-browser-v<ver>-windows-x64.zip`, its `.sha256`, `win-browser-v<ver>-files.sha256` and `release.json` (version, source commit, ZIP digest).

@@ -259,10 +259,10 @@ For full details on persistent profiles, human handoff & return recovery, DevToo
 
 ## Limitations
 
-- Windows x64 only.
+- Windows x64 only for now. macOS and Linux are planned and ship once they are verified on those systems.
 - File System Access API pickers (`showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`) are not supported; standard DOM `<input type="file">` uploads are supported (local drive paths only — UNC `\\server\share` paths are rejected).
 - `window.prompt()` works natively in Camoufox, but is unsupported in Electron 44.9.1 (`alert` and `confirm` work in both).
-- Agent DevTools does not currently provide pausing debuggers/breakpoints, request interception/modification, or cookie/storage extraction.
+- Agent DevTools records passively today. Pausing debuggers and breakpoints, request interception and modification, and cookie or storage value inspection are planned.
 
 ---
 

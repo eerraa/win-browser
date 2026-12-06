@@ -257,10 +257,10 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 ## 제한 사항
 
-- Windows x64 전용입니다.
+- 현재는 Windows x64 전용입니다. macOS와 Linux는 계획되어 있으며 해당 환경에서 검증한 뒤 제공합니다.
 - File System Access API(`showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`)는 지원하지 않으며, 일반 DOM `<input type="file">` 업로드만 지원합니다(로컬 드라이브 경로만 허용, `\\서버\공유` UNC 경로 차단).
 - `window.prompt()`는 Camoufox에서 네이티브로 지원하지만 Electron 44.9.1에서는 지원하지 않습니다(`alert`/`confirm`은 양쪽 모두 지원).
-- 에이전트 개발자 도구는 현재 페이지를 멈추는 중단점·단계 실행, 요청 가로채기·변조, 쿠키·저장소 값 추출을 제공하지 않습니다.
+- 에이전트 개발자 도구는 현재 수동 기록만 합니다. 중단점·단계 실행, 요청 가로채기·변조, 쿠키·저장소 값 확인은 계획되어 있습니다.
 
 ---
 
