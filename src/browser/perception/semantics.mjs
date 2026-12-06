@@ -1,15 +1,4 @@
-// Derived from Mixdog 1.3.4 (commit 968ee08965e75c3fa1999ab8d18d20e45229fc89),
-// apps/desktop/src/main/browser/snapshot-scripts.ts (the `compact`,
-// `inferRole`, `accessibleName` and `stateList` helpers of its page snapshot),
-// Apache License 2.0. Independent fork; Mixdog changes after that commit are
-// not tracked (third_party/mixdog/provenance.json).
-// Changed: only these helpers are kept, as page-script sources the walker
-// composes (walker.mjs `walkerInstallSource`); the original snapshot expression
-// is not used. The accessible name reads labels, aria-labelledby targets and
-// element content through the walker's `renderedText` instead of
-// `textContent`/`innerText`, and its final `textContent` fallback is removed,
-// so CSS, script and unrendered text never become names; code comments
-// removed.
+// Modified from Mixdog 1.3.4 (968ee089, Apache-2.0) by win-browser; changes: THIRD_PARTY_NOTICES.md.
 
 export const ELEMENT_SEMANTICS = Object.freeze({
   compact: String.raw`const compact = (value, max) => String(value == null ? '' : value)

@@ -272,6 +272,10 @@ See [**`CONTRIBUTING.md`**](https://github.com/eerraa/win-browser/blob/main/CONT
 
 ---
 
+## Acknowledgments
+
+Thanks to [Mixdog](https://github.com/tribgames/mixdog) by tribgames. Its browser helpers for actionability, the CDP execution fence, semantic matching, snapshot scripts and stable element rectangles were the starting point of this project's perception and input code.
+
 ## License & Third-Party Notices
 
 Licensed under the [**Apache License 2.0**](LICENSE).

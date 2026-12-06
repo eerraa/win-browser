@@ -270,6 +270,10 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 ---
 
+## 감사의 말
+
+tribgames의 [Mixdog](https://github.com/tribgames/mixdog)에 감사드립니다. 액셔너빌리티 판정, CDP 실행 펜스, 의미 기반 매칭, 스냅샷 스크립트, 안정 요소 사각형을 다루는 Mixdog의 브라우저 헬퍼가 이 프로젝트 인식·입력 코드의 출발점이 되었습니다.
+
 ## 라이선스 및 제3자 고지
 
 [**Apache License 2.0**](LICENSE) 하에 배포됩니다.

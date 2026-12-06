@@ -190,11 +190,11 @@ Avoid: a rename breaks existing registrations. Change together: the tool names i
 - Files: `third_party/mixdog/provenance.json` `derived[].files`. Finder:
   `grep -rn 968ee089 src scripts`. The fork is not tracked: never fetch or merge newer Mixdog code
   (D23).
-- Edit the file in place; in the same change update its `Changed:` header notice, its row in the
-  `THIRD_PARTY_NOTICES.md` Mixdog section, and `provenance.json` `derived[].files` when a derived
-  file moves, splits or is added.
-- Keep: each derived file's header and the `scripts/build.mjs` bundle banner cite the fork point
-  in `provenance.json` `forkPoint`.
+- Edit the file in place; in the same change update its row in the `THIRD_PARTY_NOTICES.md` Mixdog
+  section, and `provenance.json` `derived[].files` when a derived file moves, splits or is added.
+  The file keeps its one-line modification notice (D47); a new derived file gets the same line.
+- Keep: each derived file's notice line and the `scripts/build.mjs` bundle banner cite the fork
+  point in `provenance.json` `forkPoint`.
 
 ## R14 MCP SDK upgrade
 

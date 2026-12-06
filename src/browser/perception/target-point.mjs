@@ -1,16 +1,4 @@
-// Derived from Mixdog 1.3.4 (commit 968ee08965e75c3fa1999ab8d18d20e45229fc89),
-// Apache License 2.0: `BROWSER_STABLE_RECT` from
-// apps/desktop/src/main/browser/stable-rect.ts and `browserRefPointExpression`
-// from apps/desktop/src/main/browser/snapshot-scripts.ts. Independent fork;
-// Mixdog changes after that commit are not tracked
-// (third_party/mixdog/provenance.json).
-// Changed: the measurement no longer scrolls the target or its frames into
-// view, because the host prepares the exact target and ancestor viewports
-// first (frames.mjs `prepare`); the resolver reads the validated element from
-// the isolated-world global `__independentTargetSnapshot` (renamed); label
-// proxy targeting avoids nested interactive descendants (such as links inside
-// consent checkbox labels) and probes left-edge checkbox positions; TypeScript
-// types and code comments removed.
+// Modified from Mixdog 1.3.4 (968ee089, Apache-2.0) by win-browser; changes: THIRD_PARTY_NOTICES.md.
 
 export const BROWSER_STABLE_RECT = `async function(target, frames = []) {
   const view = target.ownerDocument.defaultView;

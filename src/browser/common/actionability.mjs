@@ -1,9 +1,4 @@
-// Derived from Mixdog 1.3.4 (commit 968ee08965e75c3fa1999ab8d18d20e45229fc89),
-// apps/desktop/src/main/browser/actionability.ts, Apache License 2.0.
-// Independent fork; Mixdog changes after that commit are not tracked
-// (third_party/mixdog/provenance.json).
-// Changed: TypeScript types removed; `pause` comes from this plugin's async
-// helper instead of `./settle`; code comments removed.
+// Modified from Mixdog 1.3.4 (968ee089, Apache-2.0) by win-browser; changes: THIRD_PARTY_NOTICES.md.
 
 import { pause } from '../../shared/async.mjs';
 

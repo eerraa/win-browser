@@ -1,9 +1,4 @@
-// Derived from Mixdog 1.3.4 (commit 968ee08965e75c3fa1999ab8d18d20e45229fc89),
-// apps/desktop/src/main/browser/semantic-query.ts, Apache License 2.0.
-// Independent fork; Mixdog changes after that commit are not tracked
-// (third_party/mixdog/provenance.json).
-// Changed: only the element matcher is kept (the query parser and line filter
-// are not used here); TypeScript types and code comments removed.
+// Modified from Mixdog 1.3.4 (968ee089, Apache-2.0) by win-browser; changes: THIRD_PARTY_NOTICES.md.
 
 const BROWSER_SEMANTIC_MATCH_SOURCE = `function(rawQuery, fields) {
   const compact = (value) => String(value == null ? '' : value).replace(/\\s+/g, ' ').trim();

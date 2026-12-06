@@ -42,7 +42,7 @@ Doc rules:
 - Cite `path` + symbol, never line numbers. Tables and paths over prose.
 - State facts and rules with short reasons. No progress notes, work logs, histories, deliberations or rejected-option stories; real-device status per criterion lives in `requirements.md`.
 - Write a limit as its reason and the way to extend it, never as "won't implement".
-- Code carries no comments. Module roles, symbols and non-obvious engine facts belong in `architecture.md`; reasons in `decisions.md`. The Mixdog license notices required by R13 stay.
+- Code carries no comments. Module roles, symbols and non-obvious engine facts belong in `architecture.md`; reasons in `decisions.md`. Each Mixdog-derived file keeps one line stating that it was modified (Apache-2.0 §4(b), R13, D47); its changes are listed in `THIRD_PARTY_NOTICES.md`.
 - A new recurring change pattern gets an Edit table row, and `change-map.md` steps when files alone are not enough.
 
 ## Hard rules
