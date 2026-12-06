@@ -44,4 +44,3 @@ export function page(rows, since, limit, cursor, position) {
     omitted: rows.length - selected.length || undefined,
   };
 }
-
