@@ -232,6 +232,7 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   assert.equal(d1.st, 'redirected');
   assert.equal(d1.ms, 40);
   assert.equal(d1.timing.dnsMs, 5);
+  assert.equal(d1.timing.tlsMs, 6);
   assert.equal(d1.timing.ttfbMs, 20);
   assert.equal(d1.tls.protocol, 'TLSv1.3');
   assert.equal(d1.reqHeaders.Authorization, '[redacted]');
@@ -316,6 +317,21 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   const after = rec.networkRows({});
   assert.ok(!after.rows.some(r => r.u.includes('bank.test')));
   assert.ok(after.withheld >= 3);
+});
+
+test('Juggler timing omits unavailable endpoints and retains measured zero duration', () => {
+  const rec = new DevToolsRecorder(() => 'automation');
+  const startTime = 1_796_578_211_000_000;
+  rec.recordJuggler('Network.requestWillBeSent', { requestId: 'r', method: 'GET', url: 'http://127.0.0.1/' });
+  rec.recordJuggler('Network.responseReceived', { requestId: 'r', status: 200, timing: {
+    startTime, domainLookupStart: 0, domainLookupEnd: 0, connectStart: 0, connectEnd: startTime + 1000,
+    secureConnectionStart: 0, requestStart: startTime + 2000, responseStart: startTime + 2000,
+  } });
+  rec.recordJuggler('Network.requestFinished', { requestId: 'r', responseEndTime: startTime + 3000 });
+  const row = rec.networkRows({}).rows[0];
+  assert.deepEqual(rec.detail(row.id).timing, { ttfbMs: 0 });
+  assert.deepEqual(rec.exportSnapshot({}).entries[0].timings, { ttfbMs: 0, receiveMs: 1 });
+  assert.equal(rec.detail(row.id).ms, 3);
 });
 
 test('CamoufoxPresentation transitions fail closed and reflect elevated/return-failed bar entries', () => {

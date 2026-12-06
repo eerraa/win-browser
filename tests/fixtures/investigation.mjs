@@ -144,6 +144,7 @@ export async function runInvestigationWorkflow({ browse, analyze, url, root }) {
   const compare = await analyze({ action: 'compare', before: { snapshotId: before.snapshotId, id: ok.id },
     after: { snapshotId: after.snapshotId, id: failed.id } });
   assert.deepEqual(compare.status, { before: 303, after: 422, changed: true });
+  assert.equal(compare.timings.tlsMs, undefined, 'Plain HTTP has no TLS duration to compare');
   assert.deepEqual(compare.redirects.before.hops.map(row => row.path), ['/submit', '/done']);
   assert.deepEqual(compare.redirects.after.hops.map(row => row.path), ['/submit']);
   assert.equal(compare.redirects.changed, true);
@@ -159,6 +160,7 @@ export async function runInvestigationWorkflow({ browse, analyze, url, root }) {
   const get = (id, view) => analyze({ action: 'get', snapshotId: after.snapshotId, id, ...(view ? { view } : {}) });
   const network = await get(failed.id);
   assert.equal(network.initiator, 'engine-unavailable');
+  assert.equal(network.timings.tlsMs, undefined);
   assert.deepEqual(Object.keys(network.responseHeaders).sort(), ['cache-control', 'content-type']);
   const body = await get(failed.id, 'responseBody');
   assert.equal(body.body.error.reasonId, 17);
@@ -196,6 +198,7 @@ export async function runInvestigationWorkflow({ browse, analyze, url, root }) {
   assert.deepEqual(index.network, [{ id: failed.id, harId: har.log.entries[0]._id, provenance: failed.provenance }]);
   assert.equal(har.log.entries.length, 1);
   assert.equal(har.log.entries[0].response.status, 422);
+  assert.equal(har.log.entries[0].timings.ssl, -1);
   assert.deepEqual(JSON.parse(har.log.entries[0].response.content.text), body.body);
   assert.deepEqual(manifest.files, ['har.json', 'evidence.json']);
   assert.doesNotMatch(JSON.stringify([har, index, manifest]), /MAP_SECRET|URL_SECRET|HEADER_SECRET|RESPONSE_SECRET|POST_SECRET|iframe synthetic failure|"context":/);

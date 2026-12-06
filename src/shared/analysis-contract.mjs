@@ -19,7 +19,7 @@ const catalog = Object.freeze({
   list: 'Page through network or console evidence in a snapshot. Reuse the same filter with next.',
   get: 'Read evidence detail, or requestShape, responseShape, requestBody or responseBody for HTTP evidence.',
   compare: 'Compare two snapshot HTTP records from the same tab and session.',
-  source: 'Resolve a stackFrame from console detail. Set contextLines for a masked excerpt.',
+  source: 'Read the frozen mapping status and positions for a stackFrame from console detail. Set sources:true at capture and contextLines here for a masked excerpt when available.',
 });
 
 export function analysisHelp(engine = 'camoufox') {

@@ -189,12 +189,16 @@ stay on disk after disconnect, and browser uploads refuse them.
    Take an evidence ID from the result. Use `get` to read the record again
    or request its masked JSON body or shape. Use `compare` with two
    `{snapshotId,id}` selectors from the same tab and session. Console detail
-   shows request candidates by frame, document and timing.
+   shows request candidates by frame, document and companion receipt time.
+   The candidate links support correlation. The cause of an exception may
+   remain unknown. To compare final response bodies after a redirect, use the
+   evidence ID of the last hop. Comparisons omit unmeasured timing phases.
 3. Call `source` with `snapshotId` and a `stackFrame` from console detail.
    Before capture, place the matching non-indexed Source Map v3 in
    `WB_DATA_DIR/analysis-sources/<sha256>.map`. Use the SHA-256 of the generated
    script's content-decoded bytes. Analysis reads this local asset and reports
    the generated position, map status and original position when available.
+   If the map is unavailable, cite the generated position with that limitation.
    HTTP correlation identifies observed response bytes. The stack location
    is reported by the page. Request `contextLines` for masked embedded source.
 4. To publish the cited records, call

@@ -346,6 +346,9 @@ or protocol collection. The existing R23 live-tab export keeps its own contract.
   accepts an HTTP code or a class such as `"4xx"`. Shapes use JSON Pointer
   paths, including the empty root path. Mark truncated shape and redirect
   comparisons as partial. Omit timing deltas where either measurement is missing.
+  Juggler timing phases require two valid absolute microsecond endpoints. A
+  zero endpoint indicates missing data. Equal valid endpoints measure zero
+  duration. The same phase measurements feed DevTools reads and HTTP exports.
 
 ### Source mapping
 

@@ -141,6 +141,25 @@ function cdpTimings(timing) {
     ttfbMs: duration(timing.sendEnd, timing.receiveHeadersStart ?? timing.receiveHeadersEnd),
   };
 }
+// Firefox channel timestamps are absolute microseconds. Zero is an
+// unavailable endpoint, even when the other endpoint has a real timestamp.
+function jugglerDuration(start, end) {
+  return Number.isFinite(start) && start > 0 && Number.isFinite(end) && end >= start
+    ? (end - start) / 1000 : undefined;
+}
+function jugglerTimings(timing) {
+  if (!timing) return undefined;
+  const rounded = (start, end) => {
+    const duration = jugglerDuration(start, end);
+    return duration === undefined ? undefined : Math.round(duration);
+  };
+  const { domainLookupStart, domainLookupEnd, connectStart, connectEnd, secureConnectionStart, requestStart, responseStart } = timing;
+  const phases = compact({
+    dnsMs: rounded(domainLookupStart, domainLookupEnd), tcpMs: rounded(connectStart, connectEnd),
+    tlsMs: rounded(secureConnectionStart, connectEnd), ttfbMs: rounded(requestStart, responseStart),
+  });
+  return Object.keys(phases).length ? phases : undefined;
+}
 const compact = object => Object.fromEntries(Object.entries(object)
   .filter(([, value]) => value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && !value.length)));
 const sessionKey = sessionId => sessionId ?? '';
@@ -873,12 +892,7 @@ export class DevToolsRecorder {
       const ct = Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
       const mt = ct.split(';')[0].trim();
       const t = params.timing;
-      const timing = t ? compact({
-        dnsMs: t.domainLookupStart >= 0 && t.domainLookupEnd >= t.domainLookupStart ? Math.round((t.domainLookupEnd - t.domainLookupStart) / 1000) : undefined,
-        tcpMs: t.connectStart >= 0 && t.connectEnd >= t.connectStart ? Math.round((t.connectEnd - t.connectStart) / 1000) : undefined,
-        tlsMs: t.secureConnectionStart >= 0 && t.connectEnd >= t.secureConnectionStart ? Math.round((t.connectEnd - t.secureConnectionStart) / 1000) : undefined,
-        ttfbMs: t.requestStart >= 0 && t.responseStart >= t.requestStart ? Math.round((t.responseStart - t.requestStart) / 1000) : undefined,
-      }) : undefined;
+      const timing = jugglerTimings(t);
       const tls = params.securityDetails ? compact({
         protocol: params.securityDetails.protocol,
         subject: clip(params.securityDetails.subjectName, 120),
@@ -891,7 +905,7 @@ export class DevToolsRecorder {
         resHeaders: redactHeaders(headers),
         c: params.fromServiceWorker ? 'sw' : params.fromCache ? 'cache' : entry.c,
         ip: params.remoteIPAddress ? (params.remotePort ? `${params.remoteIPAddress}:${params.remotePort}` : params.remoteIPAddress) : entry.ip,
-        timing: timing && Object.keys(timing).length ? timing : entry.timing,
+        timing: timing ?? entry.timing,
         tls: tls && Object.keys(tls).length ? tls : entry.tls,
         jugglerStartUs: t?.startTime,
         exportResponseStartUs: t?.responseStart,
@@ -908,13 +922,13 @@ export class DevToolsRecorder {
       entry.sz = params.encodedBodySize ?? params.transferSize ?? entry.sz;
       entry.transferSize = params.transferSize;
       entry.exportBodySize = params.encodedBodySize;
-      if (entry.timing && entry.exportResponseStartUs >= 0 && params.responseEndTime >= entry.exportResponseStartUs) {
-        entry.exportTimings = { ...entry.timing, receiveMs: (params.responseEndTime - entry.exportResponseStartUs) / 1000 };
-      }
+      const receiveMs = jugglerDuration(entry.exportResponseStartUs, params.responseEndTime);
+      if (receiveMs !== undefined) entry.exportTimings = { ...entry.timing, receiveMs };
       if (params.protocolVersion) entry.proto = params.protocolVersion;
       this.#running.delete(entry);
-      if (typeof params.responseEndTime === 'number' && typeof entry.jugglerStartUs === 'number' && params.responseEndTime >= entry.jugglerStartUs) {
-        entry.ms = Math.round((params.responseEndTime - entry.jugglerStartUs) / 1000);
+      const elapsed = jugglerDuration(entry.jugglerStartUs, params.responseEndTime);
+      if (elapsed !== undefined) {
+        entry.ms = Math.round(elapsed);
       } else {
         this.#finish(entry, Date.now() / 1000);
         return;

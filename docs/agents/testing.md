@@ -17,7 +17,7 @@ changes.
 | `npm run test:live` | `tests/live/*.test.mjs` (13 files, 17 tests: 12 real Electron + 5 real Camoufox 158) | `node_modules/electron/dist`, Camoufox 158 runtime, unlocked desktop; sessions also `WB_INPUT_HELPER` or `build/input-state/native-consent.exe` | yes | `independent-browser-live-*`, `browser-autonomous-live-*`, `browser-observation-한글-*`, `browser-review-*`, `browser-workers-live-*`, `browser-devtools-live-*`, `browser-perception-live-*`, `browser-runner-live-*`, `browser-security-live-*`, `wb-ses-*`, `wb-cfx-*` (analysis and investigation remove their own `wb-analysis-live-*` and `wb-investigation-live-*`) |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs`: packaged `bin/bridge.exe`, `bin/native-consent.exe`, MCP SDK client, default Camoufox + `WB_ENGINE=electron` fallback, connection authority, refused configurations (including `WB_AUTHORITY=hook` and `bridge.exe --hook`), real pages | `WB_PACKAGE_DIR` = absolute path of the packaged `win-browser` folder; optional `WB_CAMOUFOX_PATH` selects the installed test runtime | yes | `browser-package-한글-*` |
 
-- Expected counts: `npm test` 37, `test:browser` 258, `test:live` 17 (12 Electron + 5 Camoufox), `test:package` 28, `test:native` 3 passing. A lower count means skipped or lost tests.
+- Expected counts: `npm test` 37, `test:browser` 259, `test:live` 17 (12 Electron + 5 Camoufox), `test:package` 28, `test:native` 3 passing. A lower count means skipped or lost tests.
 - The launcher termination test in `mcp.test.mjs` is probabilistic: it terminates the launcher 48 times during child creation. The earlier suspended-create launcher left a child after about one termination in twenty (1–3 per 48–60 in local runs), so one pass is evidence, not proof; a single leftover is a defect.
 - Runners keep stdout and stderr in their temp dirs and print the path. Nothing deletes them; clean up by the prefixes above.
 - File lists: `npm test` globs live in `package.json`; `test:browser` files are listed in `tests/browser/run.mjs` (add new files there); `test:live` and `test:package` glob their folders.
@@ -124,7 +124,8 @@ exception in a gzipped minified bundle. An iframe uses the same script URL
 and reports its own exception in the same time window. The fixture exercises
 the UTF-16 stack column, decoded-byte SHA-256 and operator map. The MCP client
 compares the submissions, cites and re-reads the failure evidence, and exports
-that selection.
+that selection. The HTTP fixture checks that an unavailable TLS phase stays
+absent from evidence and comparisons, and unknown in the HAR.
 
 | Layer | Checks |
 | --- | --- |
