@@ -116,6 +116,26 @@ traffic. Run the real-browser scenarios with `node --test tests/live/analysis.te
 
 Real host tool selection remains a separate real-device check (AC21 and AC24).
 
+## Camoufox investigations
+
+Use a local application fixture with a normal form submission and a failing
+submission. The failure has a JSON response, an uncaught exception in a
+minified script and a known original source location. Include an unrelated
+iframe that reports an error in the same time window. The successful MCP
+client workflow cites a request and a console frame, retrieves them again,
+and exports only its selected evidence.
+
+| Layer | Checks |
+| --- | --- |
+| Core units | `tests/shared/contract.test.mjs` covers action shapes, capability refusals, instruction budget and R23 registrations |
+| Browser units | Register `tests/browser/investigation.test.mjs` in `tests/browser/run.mjs`. Cover stable pagination, eviction notices, masked comparisons, Firefox stack normalization, frame navigation and late-event attribution. Exercise invalid maps and junctions, cancellation after an engine or file read, snapshot-export commit guards and refusal of disk export from a temporary session. Extend `camoufox.test.mjs` to prove the existing `browse` projections retain their shape and reuse the R23 export units |
+| Live Camoufox | `tests/live/investigation.test.mjs` runs the form, iframe and source mapping scenarios with a minified bundle, operator map, and local server. Assert exact original coordinates, zero network source-map requests and distinction between missing and ambiguous sources. Test Stop and handoff with in-progress and completed snapshots, re-reading only the already admitted evidence after return |
+| Live Electron regression | `tests/live/analysis.test.mjs` covers the existing HTTP bundle and capability behavior |
+| Fresh packaged MCP | Extend `tests/package/mcp.test.mjs` to exercise packaged Camoufox end to end and Electron capability refusal and R23 export. Verify opted-out shape, two connections, evidence retrieval, report contents and Stop/handoff boundaries |
+
+Update suite counts and temp prefixes in Suites when adding the test files.
+Actual host tool choice is tracked as a real-device check in AC31.
+
 ## Real-device checks
 
 Criteria with a Real device status in `requirements.md` need the package registered

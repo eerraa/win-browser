@@ -1,10 +1,10 @@
 # Contracts
 
 Owns: the binding behavior rules: authority and isolation, observation and input,
-DevTools reads, analysis exports, script runner, human DevTools, handoff state
+DevTools reads, analysis, script runner, human DevTools, handoff state
 machine, native requests and permissions, result vocabulary. A change that
 breaks a rule is a defect even when tests pass.
-Not here: requirements C1–C11 and acceptance criteria (`requirements.md`), rationale
+Not here: requirements C1–C12 and acceptance criteria (`requirements.md`), rationale
 (`decisions.md`), code locations (`architecture.md`).
 Update when: a rule, state, error code or result field changes, in the same change as
 the code.
@@ -260,6 +260,157 @@ is positive. Use `null` for unknown counters. `limits` contains `httpEntries`,
   upload paths. A lost acknowledgement for a completed publication does not
   authorize a retry.
 
+## Camoufox investigations
+
+R24 extends the opt-in `analyze` tool with read-only investigation of recorded
+application behavior. It uses the existing authenticated companion, tab owner
+and `DevToolsRecorder`. The recorder remains the sole source of browser
+evidence. Analysis performs no page evaluation, new navigation, network request
+or protocol collection. The existing R23 live-tab export keeps its own contract.
+
+- Discovery: `status.capabilities.investigation` is `supported` on Camoufox and
+  `unsupported` on Electron. `help` lists applicable operations for the
+  registration. An investigation call on Electron fails `UNSUPPORTED_ON_ENGINE`
+  with its active engine and `suggestedEngine:"camoufox"` before companion
+  startup. Camoufox operations that require a tab or snapshot refuse a cold
+  connection without launching it (`CLOSED_TAB` or `SNAPSHOT_UNAVAILABLE`,
+  according to selector). The existing analysis opt-in and early
+  authority checks apply. Server instructions stay within the R23 budget.
+
+| Call | Result |
+| --- | --- |
+| `{action:"snapshot",tabId,bodies?:boolean,sources?:boolean}` | `snapshotId`, UTC capture time, counts, coverage and any `evicted` snapshot IDs for one owned tab. Both optional switches default to false |
+| `{action:"list",snapshotId,kind,filter?,cursor?,limit?}` | Page of `network` or `console` records with local evidence IDs and a next cursor. Network filters cover literal path text, HTTP method, status code or class, and resource type. Console filters cover literal message text and level |
+| `{action:"get",snapshotId,id,view?}` | `detail` by default, or `requestShape`, `responseShape`, `requestBody` or `responseBody` for a network record. Network detail includes measured timings, redirect IDs and an allowlisted header projection. Console detail includes structured frames when observed and related request candidates |
+| `{action:"compare",before:{snapshotId,id},after:{snapshotId,id}}` | A directional comparison of two HTTP records from the same tab and browser session, including status, redirect paths, changes to measured timings and JSON key/type structure where both sides are present |
+| `{action:"source",snapshotId,stackFrame,contextLines?}` | Generated position, source mapping status and, when resolved, original position and map provenance. `stackFrame` comes from console detail. An explicitly requested range of up to five lines on either side returns bounded masked text if the map contains it |
+| `{action:"report",op:"export",snapshotId,evidenceIds,bodies?:boolean}` | Publish selected snapshot evidence through the existing atomic exporter. `evidenceIds` is required and non-empty. This form and the R23 `tabId` form are mutually exclusive |
+
+### Evidence and comparison
+
+- A snapshot fixes the admission cutoff, copies eligible terminal requests and
+  admitted console records, and binds every row to the exact revision and its
+  recording scope. It keeps up to the 200 newest eligible HTTP rows and 200
+  console rows, ordered oldest first in each view. It carries separate counts
+  for observed incomplete requests, privacy withholding, recorder eviction
+  and snapshot limits. Unknown counts or fields stay unknown. A body is copied
+  only if admitted, complete, masked and within the R23 per-body cap. Browser
+  awaits recheck request identity and presentation. Missing records or bodies
+  never trigger a fetch or retry. A completed snapshot is independent of later
+  recorder eviction and mutation.
+- Record a frame identity and an internal document generation per committed
+  frame, separate from the walker's document ID. Bind a request's known
+  document at admission. Keep that generation when its response arrives
+  after a navigation. A pre-commit navigation request is a pending document
+  request until the engine links it to a commit; without that link its
+  document is unknown. Console rows use their recorded frame/context identity.
+  Keep page, subframe and worker scopes distinct. Use snapshot-local evidence
+  and stack frame IDs in output.
+- Before clipping the existing console output, project structured exception
+  frames from the recognized Firefox stack format. Bound parsing to eight
+  frames per record and keep the timestamp clock basis. Call-site-only
+  console messages expose their location and report an unavailable stack.
+  Preserve the visible `browse` record shape. Camoufox request detail
+  reports the initiator as `engine-unavailable` when its recorder only has
+  a resource cause.
+- The recorder's redirect links are observed. Console-to-request relationships
+  are candidates unless the engine supplies an explicit common identity. A
+  candidate requires a known common document and frame and a completed request
+  within two seconds before the console event. Compare timestamps only within
+  a common clock basis. A resource cause is insufficient to establish an initiator.
+  Return `observed` or `candidate` with the linked ID and basis of the
+  relationship. Leave ambiguity visible and do not assign a cause. Shared
+  worker evidence may be shown under its profile privacy rules with its own
+  provenance; attribution to a document requires an observed identity.
+- Use the R23 URL projection in investigation output. Allowlisted headers are
+  `content-type`, `content-encoding` and `cache-control`, redacted and bounded.
+  The caller may retrieve already masked JSON on request. Shape views use
+  masked key paths, types and array lengths. Comparisons report structural
+  changes without leaf values, plus measurements that exist on both sides.
+  Missing data is distinct from equality or a measured zero. Page strings,
+  logs and map text are untrusted data.
+- Use the full remaining output budget for diagnostic evidence when requested.
+  `list` cursors are bound to the immutable snapshot, kind and normalized
+  filter. They expire with the snapshot. A mismatched cursor fails
+  `INVALID_ARGUMENT`.
+  Use the recorder's 100-row maximum per page and report when more rows remain.
+  Keep detailed data behind its evidence ID.
+
+### Source mapping
+
+- `sources:true` requests source resolution at snapshot creation. The
+  stack's document and frame must match the
+  recorded load. The generated URL must identify a unique eligible, completed
+  JavaScript response with full bytes still available. Compare an internal
+  keyed digest of the URL before redaction, without retaining the original URL
+  for this feature. An ambiguous load, redirected or incomplete body,
+  unknown document or inconsistent MIME type leaves the position unmapped.
+  Report `page-reported` stack evidence and `http-correlated` source
+  provenance. This establishes a match to observed response bytes only.
+- Derive the map filename from the SHA-256 of the complete observed script
+  response. Use only the operator-provided regular file
+  `<WB_DATA_DIR>/analysis-sources/<sha256>.map`. Verify containment, refuse
+  links and junctions, and give the caller no input for a local path or map
+  URL. The digest identifies the generated bytes; the operator supplies the
+  association with the map. Hash the response bytes after content-encoding
+  decoding and before charset decoding. Protect the asset directory from
+  browser uploads. Verify the opened regular file identity and refuse links,
+  junctions and multiply linked files. Treat paths in the map as display
+  strings. The operator file is the only accepted map source.
+- Start with non-indexed Source Map v3. Decode positions using the standard
+  generated line and UTF-16 column rules, check bounds, and report one-based
+  lines and columns. Establish Firefox's generated coordinate conversion
+  with a live fixture. Limit eligible decoded script responses to 4 MiB and
+  map files to 8 MiB, at most eight distinct pairs per snapshot, and check the
+  capture deadline during parsing. Store only the relevant mapped
+  positions, a digest reference and masked local context. An excerpt comes
+  only from the operator map's embedded source content and is capped at 2 KiB
+  UTF-8 per frame. Discard raw generated bytes and map input after processing.
+  `source` reads the frozen result; later file changes cannot alter it.
+- Mapping statuses are `resolved`, `not-requested`, `source-unavailable`,
+  `ambiguous-source`, `non-network-script`, `worker-unsupported`,
+  `map-unavailable`, `invalid-map` and `over-limit`.
+  A missing original position preserves the generated position when known.
+  A resolved position may have no excerpt.
+
+### Lifetime and publication
+
+- Keep snapshots in the owning connection's memory. A completed snapshot is
+  readable only while its tab and session still belong to the caller. Completed
+  snapshots survive ordinary navigation in the same tab for before/after
+  comparisons. Navigation or a presentation generation change invalidates
+  in-progress capture and reads. Stop and handoff cancel in-progress calls.
+  Completed snapshots remain inaccessible while a tab is paused or private.
+  A completed snapshot with shared-worker evidence is also inaccessible
+  while the profile's shared-worker privacy gate is closed. A change to
+  that gate cancels in-progress work on the corresponding evidence.
+  After an explicit return or Resume, a fresh call may read an already
+  completed snapshot. It contains only the evidence fixed before that
+  boundary. Tab/session close, renderer loss and connection end dispose
+  affected snapshots. Recheck snapshot membership, tab ownership and the
+  current call's presentation generation after awaits and before publication.
+- Admit a snapshot in automation mode with an observable owned tab and no pause.
+  Use the dialog guard for JSON and generated-script body reads.
+  Bound a snapshot build to 30 seconds. Permit one snapshot build in flight
+  per connection. Keep up to four snapshots and 8 MiB per connection, at most
+  4 MiB per snapshot. Refuse an over-budget build with `ANALYSIS_LIMIT`.
+  Evict the oldest completed snapshots only when required
+  to admit a successful new one. Report those IDs in `evicted` and retain at
+  most 32 recent eviction IDs for `SNAPSHOT_EVICTED`. A failed or cancelled
+  build leaves earlier snapshots usable. Unknown, expired and foreign IDs
+  otherwise fail `SNAPSHOT_UNAVAILABLE`.
+  Unknown evidence under an accessible snapshot fails `UNKNOWN_ENTRY`.
+- Allow in-memory investigation in an owned temporary session; R23's temporary
+  session refusal applies to disk publication. The snapshot export writes only
+  selected evidence through R23 budgets, upload protection and publication
+  guards. The snapshot form adds `evidence.json` with a format version,
+  snapshot-local evidence IDs, coverage and structured positions. HAR
+  contains the selected HTTP rows using the R23 field policy, and the evidence
+  index relates its row IDs back to the snapshot. JSON body text goes to disk
+  only when the call explicitly requests it and it already exists in the
+  snapshot. The report includes membership and positions for selected console
+  records but omits source excerpts.
+
 ## Script runner
 
 Action `run` (`src/browser/runner/`; rationale D20): `{script, tabId?, timeoutMs?}` runs a short Playwright-like script in one call.
@@ -358,4 +509,11 @@ for the trusted return check). Every transition increments `generation`.
   Transport failure with unknown publication outcome is `failed-or-unknown`
   with `replaySafe:false`. Analysis capabilities and per-body omission
   codes are defined in Analysis exports.
+- Investigations: `UNSUPPORTED_ON_ENGINE` signals that the active engine
+  lacks the operation. `SNAPSHOT_UNAVAILABLE` covers unselectable snapshots.
+  `SNAPSHOT_EVICTED` identifies a recent eviction by the caller's own budget.
+  Reuse `UNKNOWN_ENTRY` for an unknown evidence or frame ID in a selectable
+  snapshot, and the analysis publication and lifecycle refusal codes at
+  the corresponding gates. A generated position with an unresolved source
+  map is an observed result with its mapping status.
 - `STALE_REF`/`STALE_FRAME` errors include recovery guidance (a `note` in text, `recovery` in JSON): observe the same tab again for current element and iframe refs after handoff/return. This never authorizes replaying an executed or uncertain input.

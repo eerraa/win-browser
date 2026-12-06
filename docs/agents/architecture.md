@@ -100,6 +100,8 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 | `src/browser/devtools.mjs` | agent DevTools: per-page bounded console/exception/log/network records with page and profile privacy windows (using pure `redact.mjs`); page-world best-effort side-effect-free reads; element inspection; performance snapshot | `DevToolsRecorder` (`attach`, `detach`, `boundary`, `record`), `PrivacyWindows`, `DEVTOOLS_LIMITS`, `pageRead`, `responseBody`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
 | `src/shared/analysis-contract.mjs` | R23 action validation, help catalog, capabilities and limits shared by MCP and companion | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS` |
 | `src/browser/analysis-export.mjs` | R23 masked projection, connection budget and atomic publication | `AnalysisExporter.export`, `invalidate`, `close`, `publish` |
+| `src/browser/investigation.mjs` | R24 connection-owned investigation snapshots, scoped queries, comparison and evidence projection | `contracts.md` Camoufox investigations |
+| `src/browser/source-maps.mjs` | R24 bounded resolution of recorded source positions against matching operator build maps | `contracts.md` Source mapping |
 | `src/browser/requests.mjs` | native request registry: requestRef/optionRef, 120 s TTL, withdraw | `BrowserRequests` |
 | `src/browser/permissions.mjs` | Chromium permission and device handlers → broker, requests, consent; policy gating | `BrowserPermissions` |
 | `src/browser/dialogs.mjs` | JS dialog adapter: wraps `dialog.showMessageBox`, pairs CDP events | `BrowserDialogs`, `showManualMessageBox` |
@@ -173,6 +175,8 @@ Root: `WB_DATA_DIR`, an absolute directory set by the MCP host registration (`sr
 | `connections/<channel>/downloads/<sha256(callerId)>/` | Default session's `<uuid>-<sanitized name>` | kept |
 | `connections/<channel>/downloads/<sha256(callerId + NUL + ctxId)>/` | Temporary session's downloaded files | kept; pending downloads cancelled on session close |
 | `connections/<channel>/analysis/<exportId>/` | Opt-in local files defined by `contracts.md` Analysis exports | kept after connection end |
+| Connection memory | R24 masked evidence snapshots and selected mapped positions | scoped and bounded by Camoufox investigations |
+| `analysis-sources/<sha256>.map` | Operator-provided R24 maps paired with recorded script digests | operator-managed, read-only to investigation |
 
 ## Package layout
 
