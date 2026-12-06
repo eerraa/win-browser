@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
+import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { installOperatorMap, investigationFixture, runInvestigationWorkflow } from '../fixtures/investigation.mjs';
@@ -221,6 +222,42 @@ test('packaged Camoufox investigates, resolves and cites selected evidence over 
   const response = await connection.call({ action: 'respond', tabId: workflow.tabId,
     requestRef: picker.requestRef, response: { files: [map] } });
   assert.equal(dataOf(response).code, 'INVALID_UPLOAD_FILE');
+
+  // Exercise human-only Stop and Resume through the isolated fixture's real
+  // toolbar. The investigation workflow and assertions still use MCP.
+  const profileRoot = (context.directory + path.sep).toLowerCase();
+  const port = await until(async () => {
+    const browser = (await processes('camoufox.exe')).find(process =>
+      process.CommandLine?.toLowerCase().includes(profileRoot) && process.CommandLine.includes('-juggler-pipe'));
+    return Number(browser?.CommandLine.match(/--start-debugger-server\s+(\d+)/)?.[1]);
+  }, 'fixture Camoufox toolbar');
+  const rdp = new FirefoxRdpClient(port);
+  try {
+    assert.equal(await rdp.ensureConnected(), true);
+    const clickToolbar = action => rdp.chromeEval(`(() => {
+      const window = Services.wm.getMostRecentWindow('navigator:browser');
+      const bar = window?.document.getElementById('wb-agent-nav-bar');
+      if (bar?._wbTabId !== ${JSON.stringify(workflow.tabId)}) return false;
+      const button = ${JSON.stringify(action)} === 'stop' ? bar._wbStop
+        : bar._wbPrimaryAction === 'resume' ? bar._wbPrimary : null;
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()`);
+    const tabState = async () => dataOf(await connection.call({ action: 'list_tabs' })).tabs
+      .find(tab => tab.tabId === workflow.tabId);
+    await until(() => clickToolbar('stop'), 'packaged Stop button');
+    await until(async () => (await tabState())?.paused === 'explicit-stop', 'Stop state');
+    assert.equal(dataOf(await call(connection, workflow.sourceArgs)).code, 'AUTOMATION_PAUSED');
+    await until(() => clickToolbar('resume'), 'packaged Resume button');
+    await until(async () => {
+      const tab = await tabState();
+      return tab && tab.mode === 'automation' && !tab.paused;
+    }, 'Resume state');
+    assert.deepEqual(await analyze(workflow.sourceArgs), workflow.source);
+  } finally {
+    rdp.close();
+  }
 
   const other = await plainClient(t, context);
   const otherPage = await other.call({ action: 'open', url: site.url });
