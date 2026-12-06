@@ -234,6 +234,11 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/devtools/protocol.mjs` | `jugglerTimings` | Firefox channel timestamps are absolute microseconds; zero marks an unavailable endpoint even when the other endpoint is set. |
 | `src/browser/devtools/evidence.mjs` | `firefoxStack` | `SavedFrame.formatStack` positions are one-based UTF-16; Juggler `ScriptLocation` is zero-based. |
 | `src/browser/devtools/reads.mjs` | `generatedScriptBytes`, `responseBody` | Juggler `ResponseStorage` returns content-decoded bytes as base64 or marks the entry evicted; it does no charset decoding. |
+| `src/browser/camoufox/host.mjs` | `#withProfileRuntime` | `coord.activeOps++` and `#cancelProfileIdle` run before the first await, because an idle retirement queued in between would retire the runtime the caller is about to use. |
+| `src/browser/camoufox/host.mjs` | `#replayPermissionGrants` | `Browser.grantPermissions` grants live only in the running Camoufox process, so a woken or AC18-respawned runtime replays the `allow` grants of the same owner and profile that policy still permits. |
+| `src/browser/camoufox/juggler.mjs` | `CamoufoxProcess.start` | `MOZ_DISABLE_SAFE_MODE_KEY=1` is set because a Shift key held in another app while Camoufox launches otherwise opens Firefox Safe Mode. |
+| `src/browser/camoufox/juggler.mjs` | `CamoufoxProcess.start` | `CAMOU_CONFIG_1` is always set, hardened runner included, because without it Camoufox runs its full fallback probe in the parent and first content process (+3.2 s cold boot). |
+| `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient#onEvent` | An `evaluationResult` can arrive in the same TCP chunk as its `evaluateJSAsync` reply, before the waiter is registered, so unmatched results are buffered by `resultID` (`#earlyEvalResults`). |
 
 ### Electron and Chromium
 
@@ -244,7 +249,7 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/electron/frames.mjs` | `presented` | A visible view's new document has no copyable surface until it presents a frame; two animation frames prove one. |
 | `src/browser/electron/frames.mjs` | auto-attach filter | Only known target kinds are admitted; an excluded worker would stay paused with no session to release it. |
 | `src/browser/electron/frames.mjs` | descendant probes | Chromium can tear down grandchild targets on a cross-origin main-frame navigation without `Target.detachedFromTarget`; a probe sent at the moment of detachment can lose its reply, so one follow-up probe runs after teardown. |
-| `src/browser/electron/frames.mjs` | `pointFor` | `DOM.getBoxModel` is relative to the CDP target root, not the parent document; the parent's target-root content box is inverted before composing points. |
+| `src/browser/electron/frames.mjs` | `toRoot` | `DOM.getBoxModel` is relative to the CDP target root, not the parent document; the parent's target-root content box is inverted before composing points. |
 | `src/browser/electron/frames.mjs` | `INPUT_BINDING` | The input binding exists only in contexts named after the walker world (`Runtime.addBinding` `executionContextName`), so page scripts cannot call it. |
 | `src/browser/electron/cdp-execution.mjs` | `createBrowserCdpExecution` | Chromium never answers a command in flight on a detached child target until the page is destroyed, so detach settles those commands. A script held by an open dialog is terminated only when the dialog is answered. |
 | `src/browser/devtools/recorder.mjs` | `record` | Chromium keeps one `requestId` per redirect chain and replaces its response data, so an earlier hop's body is never served. `Runtime.enable` and `Log.enable` replay entries of a target that ran before attach; replays are cut off. |
@@ -257,6 +262,18 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/electron/presentation.mjs` | occlusion switch | `CalculateNativeWinOcclusion` must be disabled before `app.ready`, the only time the switch applies. |
 | `src/browser/electron/dialogs.mjs` | `BrowserDialogs` | The real dialog close event, not the message-box promise, is the cleanup fence; cancellation or timeout cannot release it. |
 | `src/browser/electron/user-agent.mjs` | `configureBrowserIdentity` | Runs after `app.setName` and before any session or WebContents exists, or the tokens stay in the user agent. |
+| `src/browser/devtools/reads.mjs` | `inspectNode` | Page event listeners belong to the main world, so the node is resolved there (`DOM.resolveNode` without a context) for `DOMDebugger.getEventListeners`, not in an isolated world. |
+| `src/browser/devtools/recorder.mjs` | `#live` | CDP requestIds are browser-wide: an OOPIF document or worker script request starts on its parent's session and ends on its own, so entries key by requestId alone and a re-report stays one row. |
+| `src/browser/electron/cdp-execution.mjs` | `sendCdp` | While the page awaits a dialog answer (`awaitingDialog`), an interrupt sends no `Runtime.terminateExecution`: V8 would kill the script right after `handle_dialog`, losing the reported value. |
+| `src/browser/electron/consent.mjs` | `ConsentSurface.prompt` | Approval needs a Windows UserConsentVerifier `verified` result and a passing `revalidate()` afterward; a message-box click, web input or a late result for a stale descriptor never approves. |
+| `src/browser/electron/frames.mjs` | `#rebuild` | `Page.createIsolatedWorld` with an existing `worldName` returns that document's existing context, so an unchanged contextId on the same session means the same document and keeps its `documentId`. |
+| `src/browser/electron/frames.mjs` | `evaluate` | `Runtime.evaluate` never sets `userGesture:true`, so walker and agent evaluations never gain user activation and browser activation requirements stay intact. |
+| `src/browser/electron/frames.mjs` | `send` | `mouseReleased` and `keyUp` go straight to `debugger.sendCommand`, outside the execution fence and the aborted actor signal, so a held press is still released after Stop; the lane awaits that reply. |
+| `src/browser/electron/host.mjs` | `#execute` (`handle_dialog`) | `handle_dialog` answers outside the tab's `FenceQueue` lane, because the lane is parked on the input or evaluation that the dialog blocks and would never admit it. |
+| `src/browser/electron/host.mjs` | `#guestPreferences` | `focusOnNavigation:false` keeps a navigation from moving OS keyboard focus into the shielded page view. |
+| `src/browser/electron/presentation.mjs` | `PagePresentation` | CDP key dispatch emits no page `before-input-event` while CDP mouse dispatch does emit `before-mouse-event`, so only page keyboard events fail closed outside native-handoff. |
+| `src/browser/electron/presentation.mjs` | `PagePresentation.close` | WebContentsViews are not destroyed with their BrowserWindow, so `close()` closes the shield and page webContents itself to release both renderers. |
+| `src/browser/electron/runner-sandbox.mjs` | `createRunnerSandbox` (`destroy`) | Runs share one partition and can share a renderer process, so `destroy` calls `forcefullyCrashRenderer` only when no other live run uses that OS process, then destroys the window. |
 
 ### Engine-neutral
 
