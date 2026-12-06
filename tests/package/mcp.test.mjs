@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
+import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 
 const artifact = process.env.WB_PACKAGE_DIR;
@@ -69,6 +70,7 @@ async function connectionEnvironment(t, { omitAuthority = false } = {}) {
   env.ELECTRON_RUN_AS_NODE = '1';
   if (!omitAuthority) env.WB_AUTHORITY = 'connection';
   env.WB_DATA_DIR = directory;
+  if (process.env.WB_CAMOUFOX_PATH) env.WB_CAMOUFOX_PATH = process.env.WB_CAMOUFOX_PATH;
   const errors = [];
   t.after(async () => {
     await writeFile(path.join(directory, 'test-stderr.log'), errors.join('\n'));
@@ -194,6 +196,21 @@ test('packaged folder: standard SDK, real page, isolation and teardown (with WB_
 
   const opened = await first.call({ action: 'open', url: page.url });
   assert.equal(opened.isError, false, await diagnostic(first, opened));
+  const rdpPort = await until(async () => {
+    const browser = (await processes('camoufox.exe')).find(proc => proc.CommandLine?.includes(context.directory)
+      && !proc.CommandLine.includes('-wait-for-browser') && proc.CommandLine.includes('--start-debugger-server'));
+    return Number(browser?.CommandLine.match(/--start-debugger-server (\d+)/)?.[1]);
+  }, 'fixture Firefox debugger port');
+  const toolbarRdp = new FirefoxRdpClient(rdpPort);
+  try {
+    await until(() => toolbarRdp.chromeEval(`(() => {
+      const win = Services.wm.getMostRecentWindow('navigator:browser');
+      const toolbar = win?.document.getElementById('wb-agent-nav-bar');
+      return toolbar?.parentElement?.id === 'nav-bar' && win.getComputedStyle(toolbar).display !== 'none';
+    })()`).catch(() => false), 'visible Agent Control on the packaged Firefox window');
+  } finally {
+    toolbarRdp.close();
+  }
   assert.doesNotMatch(page.state.userAgents[0], /Electron\/|IndependentWindowsBrowser\//);
   assert.deepEqual(opened.content.map(part => part.type), ['text'], 'no image unless requested');
   assert.ok(!textOf(opened).includes('DO_NOT_EXPORT_PASSWORD'));

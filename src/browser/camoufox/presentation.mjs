@@ -100,14 +100,15 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
     const BAR_ID = 'wb-agent-nav-bar';
     const STYLE_ID = 'wb-agent-nav-style';
 
-    if (globalThis.__wbNavToolbar) {
-      try { globalThis.__wbNavToolbar.destroy(); } catch {}
-    }
+    const existing = globalThis.__wbNavToolbar;
+    if (existing?.isOwnedBy?.(TOKEN)) return existing.start(INITIAL_STATE);
+    try { existing?.destroy(); } catch {}
 
     const browserIdToTabId = new Map();
     const mountedWins = new Set();
     let lastState = INITIAL_STATE;
     let destroyed = false;
+    let streamStarted = false;
     let streamAbort = null;
     let reconnectTimer = null;
 
@@ -435,6 +436,16 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
     Services.wm.addListener(wmListener);
 
     const api = {
+      isOwnedBy(token) { return token === TOKEN; },
+      start(state) {
+        // A lost RDP reply can leave a working toolbar and SSE stream behind.
+        const count = api.sync(streamStarted ? lastState : state);
+        if (count > 0 && !streamStarted) {
+          streamStarted = true;
+          connectStream();
+        }
+        return count;
+      },
       sync(state) {
         if (destroyed) return 0;
         lastState = state || lastState;
@@ -459,6 +470,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
         }
       },
       destroy() {
+        if (destroyed) return;
         destroyed = true;
         try { streamAbort?.abort(); } catch {}
         streamAbort = null;
@@ -476,7 +488,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
           } catch {}
         }
         mountedWins.clear();
-        delete globalThis.__wbNavToolbar;
+        if (globalThis.__wbNavToolbar === api) delete globalThis.__wbNavToolbar;
       },
     };
 
@@ -534,9 +546,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
     }
 
     globalThis.__wbNavToolbar = api;
-    const count = mountAll();
-    connectStream();
-    return count;
+    return api.start(INITIAL_STATE);
   })()`;
 }
 
@@ -662,6 +672,10 @@ export class ChromeToolbarClient extends EventEmitter {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', resolve);
     });
+    if (this.#closed) {
+      server.close();
+      return 0;
+    }
     this.#server = server;
     this.#port = server.address().port;
     this.#pingTimer = setInterval(() => {
@@ -679,12 +693,13 @@ export class ChromeToolbarClient extends EventEmitter {
   }
 
   #ensureMounted() {
-    if (this.headless || this.#closed || this.#installed || this.#mountFlight) return;
+    if (this.headless || this.#closed || this.#installed || this.#mountFlight || this.#retryTimer || !this.#lastState?.visible) return;
     this.#mountFlight = (async () => {
       const rdp = this.#getRdp?.();
       if (!rdp || rdp.closed) return;
-      if (!(await rdp.ensureConnected().catch(() => false))) return;
+      if (!(await rdp.ensureConnected()) || this.#closed || !this.#lastState?.visible) return;
       const port = await this.#ensureServer();
+      if (!port || this.#closed || !this.#lastState?.visible) return;
       const expectedNonce = String(this.#getExpectedNonce?.() ?? '');
       const script = buildChromeToolbarBootstrap({
         port,
@@ -693,20 +708,20 @@ export class ChromeToolbarClient extends EventEmitter {
         initialState: this.#lastState,
         expectedNonce,
       });
-      const res = await rdp.chromeEval(script, 6000);
-      if (res === -1) throw new Error('Refused toolbar mount: Firefox RDP process launch nonce mismatch');
+      const count = await rdp.chromeEval(script, 6000);
+      // Zero windows, missing results and nonce refusals are all unconfirmed.
+      if (this.#closed || !Number.isSafeInteger(count) || count <= 0) return;
       this.#installed = true;
-      if (this.#lastState) this.#broadcast({ type: 'state', state: this.#lastState });
-    })().catch(() => {
-      if (!this.#closed && !this.#installed && !this.#retryTimer) {
+      this.#broadcast({ type: 'state', state: this.#lastState });
+    })().catch(() => {}).finally(() => {
+      this.#mountFlight = null;
+      if (!this.#closed && !this.#installed && this.#lastState?.visible) {
         this.#retryTimer = setTimeout(() => {
           this.#retryTimer = null;
           this.#ensureMounted();
         }, 750);
         this.#retryTimer.unref?.();
       }
-    }).finally(() => {
-      this.#mountFlight = null;
     });
   }
 
@@ -734,8 +749,9 @@ export class ChromeToolbarClient extends EventEmitter {
     }
     this.#eventClients.clear();
     const rdp = this.#getRdp?.();
-    if (this.#installed && rdp?.connected) {
-      rdp.chromeEval('globalThis.__wbNavToolbar?.destroy()', 1000).catch(() => {});
+    if (this.#server && rdp?.connected) {
+      const token = JSON.stringify(this.#token);
+      rdp.chromeEval(`if (globalThis.__wbNavToolbar?.isOwnedBy?.(${token})) globalThis.__wbNavToolbar?.destroy()`, 1000).catch(() => {});
     }
     try { this.#server?.close(); this.#server?.closeAllConnections?.(); } catch { /* ignore */ }
     this.#server = null;

@@ -662,12 +662,25 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
 
   const heightBefore = await rdp.chromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); return w.outerHeight - w.innerHeight; })()');
   let chromeEvalCount = 0;
+  let dropMountReply = false;
+  let confirmedMount = false;
   const origChromeEval = rdp.chromeEval.bind(rdp);
   const countingRdp = {
     get connected() { return rdp.connected; },
     get closed() { return rdp.closed; },
     ensureConnected: (...a) => rdp.ensureConnected(...a),
-    chromeEval: (...a) => { chromeEvalCount++; return origChromeEval(...a); },
+    async chromeEval(script, timeout) {
+      if (!script.includes('function mountWindow')) return origChromeEval(script, timeout);
+      chromeEvalCount++;
+      const result = await origChromeEval(script, timeout);
+      if (result > 0 && dropMountReply) {
+        dropMountReply = false;
+        await origChromeEval('Services.wm.getMostRecentWindow("navigator:browser").document.getElementById("wb-agent-nav-bar").dataset.fixture = "initial"');
+        return undefined;
+      }
+      confirmedMount = result > 0;
+      return result;
+    },
   };
   // Verify wrong launch nonce refuses toolbar mount before testing real matching launchNonce
   const wrongBar = new ChromeToolbarClient({ getRdp: () => countingRdp, getExpectedNonce: () => 'forged-wrong-nonce', headless: false, locale: 'ko-KR' });
@@ -677,6 +690,7 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   assert.equal(await origChromeEval('Boolean(Services.wm.getMostRecentWindow("navigator:browser")?.document?.getElementById("wb-agent-nav-bar"))'), false, 'wrong launch nonce must refuse mount');
   wrongBar.close();
   chromeEvalCount = 0;
+  dropMountReply = true;
 
   toolbar = new ChromeToolbarClient({ getRdp: () => countingRdp, getExpectedNonce: () => proc.launchNonce, headless: false, locale: 'ko-KR' });
   const received = [];
@@ -704,6 +718,7 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
     }],
   });
 
+  await until(() => confirmedMount, '#nav-bar mount confirmed after one dropped RDP reply');
   const mounted = await until(async () => {
     const raw = await origChromeEval(`JSON.stringify((() => {
       const w = Services.wm.getMostRecentWindow("navigator:browser");
@@ -717,6 +732,7 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
         statusText: bar._wbStatus?.textContent || "",
         revokeText: bar._wbRevoke?.textContent || "",
         parentId: bar.parentElement?.id || "",
+        retainedFirstMount: bar.dataset.fixture === "initial",
       };
     })())`).catch(() => null);
     return raw && raw !== 'null' ? JSON.parse(raw) : null;
@@ -729,7 +745,8 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   assert.equal(mounted.statusText, '에이전트 자동화 중');
   assert.equal(mounted.primaryText, '직접 조작');
   assert.equal(mounted.revokeText, '연결 종료');
-  assert.equal(chromeEvalCount, 1, 'initial mount uses exactly one chromeEval');
+  assert.equal(mounted.retainedFirstMount, true, 'retry preserves the already mounted toolbar');
+  assert.equal(chromeEvalCount, 2, 'initial mount plus one retry after the lost reply');
 
   // Untrusted synthetic .click() on the Elevate and Disconnect buttons must be ignored (requireTrusted: true)
   await origChromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); const b = w.document.getElementById("wb-agent-nav-bar"); b._wbElevate.click(); b._wbRevoke.click(); return true; })()');
@@ -767,7 +784,7 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
     return parsed?.primaryText === '에이전트에게 돌려주기' ? parsed : null;
   }, '#nav-bar SSE live state update', 6000);
   assert.equal(updated.statusText, '직접 조작 중');
-  assert.equal(chromeEvalCount, 1, 'SSE state sync must require zero additional chromeEval calls');
+  assert.equal(chromeEvalCount, 2, 'SSE state sync must require zero additional chromeEval calls');
 
   // Click the actual button inside Firefox #nav-bar and verify authenticated loopback callback arrives
   await origChromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); w.document.getElementById("wb-agent-nav-bar")._wbPrimary.click(); return true; })()');
