@@ -109,7 +109,7 @@ export class AutomationControl extends AutomationMode {
   }
 
   invalidate(p, reason) {
-    this.connection.analysis.invalidate(p);
+    this.connection.analysis.invalidateExport(p);
     p.modelFresh = null;
     if (reason === 'handoff-draining') this.#beginPrivate(p);
     if (reason === 'debugger-disconnected' && p.presentation?.mode !== 'automation') p.detachedWhilePrivate = true;

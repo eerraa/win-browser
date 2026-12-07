@@ -2,13 +2,9 @@ import path from 'node:path';
 import { FenceQueue } from '../common/queue.mjs';
 import { BrowserPolicy } from '../../shared/policy.mjs';
 import { BrowserRequests } from '../common/requests.mjs';
-import { AnalysisExporter } from '../analysis/export.mjs';
-import { Cases } from '../analysis/cases.mjs';
-import { Investigation } from '../analysis/investigation.mjs';
-import { validateAnalysisArgs } from '../../shared/analysis/contract.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { SignalQueue } from '../common/signals.mjs';
-import { BrowserHostError, devtoolsActions, fail, freshId, validateArgs } from '../../shared/contract.mjs';
+import { devtoolsActions, freshId, validateArgs } from '../../shared/contract.mjs';
 import { slugFromDirName } from '../../shared/profile-lock.mjs';
 import { tagNotDispatchedError } from '../common/host-common.mjs';
 import { createCamoufoxRunnerSandboxFactory } from './runner-sandbox.mjs';
@@ -18,20 +14,18 @@ import { PageRegistry } from './pages.mjs';
 import { PageActions } from './actions.mjs';
 import { PageObservation } from './observation.mjs';
 import { HostScripts } from './scripts.mjs';
+import { HostAnalysis } from './analysis.mjs';
 
 export class CamoufoxHost {
   #connection = {
     host: this,
     queue: new FenceQueue(),
     closed: false,
-    analysis: undefined,
-    investigation: undefined,
     revoking: false,
     refs: new RefRegistry(),
     signals: new SignalQueue(),
-    revoke: (...args) => this.#revoke(...args),
+    revoke: () => this.#revoke(),
   };
-  #cases;
   #revokeFlight;
 
   constructor({
@@ -60,10 +54,7 @@ export class CamoufoxHost {
     }
     this.dataDir = path.resolve(dataDir);
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
-    this.#connection.analysis = new AnalysisExporter({ dataRoot: this.dataRoot, channel, engine: 'camoufox' });
-    this.#connection.investigation = new Investigation(this.dataRoot);
-    this.#cases = new Cases({ dataRoot: this.dataRoot, investigation: this.#connection.investigation });
-    this.#connection.investigation.onDisposed = id => this.#cases.onSnapshotDisposed(id);
+    this.#connection.analysis = new HostAnalysis(this.#connection.registry, this.dataRoot, channel);
     this.defaultProfileSlug = 'default';
     if (typeof profilesRoot === 'string' && path.isAbsolute(profilesRoot)) {
       this.profilesRoot = path.resolve(profilesRoot);
@@ -110,9 +101,7 @@ export class CamoufoxHost {
   async #revoke() {
     if (this.#revokeFlight) return this.#revokeFlight;
     this.#connection.revoking = true;
-    this.#connection.investigation.close();
-    this.#cases.close();
-    this.#connection.analysis.close();
+    this.#connection.analysis.revoke();
     for (const p of this.#connection.registry.pages.values()) {
       if (!p.closed) this.#connection.control.pause(p, 'permission-revocation');
     }
@@ -138,32 +127,8 @@ export class CamoufoxHost {
     }
   }
 
-  async analyze(unchecked, caller, signal) {
-    try {
-      this.#connection.registry.assertCaller(caller, signal);
-      const args = validateAnalysisArgs(unchecked);
-      const owned = tabId => this.#connection.registry.owned(tabId, caller, signal);
-      if (args.action === 'report') {
-        if (args.op === 'publish') {
-          return await this.#connection.analysis.publishCase(args, caller, signal, report => this.#cases.publication(report, owned, caller.sessionId));
-        }
-        return await this.#connection.analysis.export(args, caller, signal, owned,
-          report => this.#connection.investigation.selection(report, owned, caller.sessionId));
-      }
-      if (args.action === 'snapshot') return await this.#cases.snapshot(args, owned, caller, signal);
-      if (args.action === 'case') return this.#cases.caseOp(args, caller.sessionId);
-      if (args.action === 'attach') return await this.#cases.attach(args, owned, caller.sessionId);
-      if (args.action === 'correlate') return this.#cases.correlate(args, owned, caller.sessionId);
-      if (args.action === 'reproduce') return this.#cases.reproduce(args, owned, caller.sessionId);
-      if (args.caseId && (args.action === 'compare' || args.action === 'get')) {
-        return this.#cases[args.action](args, owned, caller.sessionId);
-      }
-      if (args.action === 'help' || args.action === 'status') fail('INVALID_ARGUMENT', 'Discovery is handled by the MCP gateway');
-      return this.#connection.investigation.read(args, owned, caller.sessionId);
-    } catch (error) {
-      if (error instanceof BrowserHostError) error.requestedInputDispatched = false;
-      throw error;
-    }
+  analyze(unchecked, caller, signal) {
+    return this.#connection.analysis.analyze(unchecked, caller, signal);
   }
 
   async #execute(args, caller, requestSignal) {
@@ -214,15 +179,13 @@ export class CamoufoxHost {
     if (this.#connection.closed) return;
     this.#connection.closed = true;
     const analysisClosed = this.#connection.analysis.close();
-    const investigationClosed = this.#connection.investigation.close();
-    this.#cases.close();
     this.nativeRequests.close();
     this.#connection.profiles.fenceProfiles();
     for (const p of this.#connection.registry.pages.values()) {
       if (!p.closed) { p.closedByAgent = true; this.#connection.registry.closePageRecord(p); }
     }
     await this.#connection.profiles.closeRuntimes(() => [
-      analysisClosed, investigationClosed, Promise.resolve(this.createRunnerSandbox?.close?.()),
+      ...analysisClosed, Promise.resolve(this.createRunnerSandbox?.close?.()),
     ]);
   }
 }

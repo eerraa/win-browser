@@ -164,8 +164,7 @@ export class PageRegistry {
       invalidate: reason => this.connection.control.invalidate(p, reason),
     });
     p.onInvestigationNavigation = () => {
-      this.connection.investigation.invalidate(p, { navigation: true });
-      this.connection.analysis.invalidate(p);
+      this.connection.analysis.invalidate(p, { navigation: true });
     };
     p.onNavigated = url => {
       if (!p.closed && p.presentation.mode === 'automation') {
@@ -182,7 +181,6 @@ export class PageRegistry {
     p.onDialogOpened = evt => {
       if (p.closed) return;
       p.dialog = { ...evt, attempted: false };
-      this.connection.investigation.invalidate(p);
       this.connection.analysis.invalidate(p);
       if (p.presentation.mode !== 'automation') return;
       const req = this.#nativeDialog(p, p.dialog);
@@ -319,7 +317,6 @@ export class PageRegistry {
     if (!p.closedByAgent) this.signal(p, { kind: 'closed', closedTabId: p.id });
     p.closed = true;
     p.connected = false;
-    this.connection.investigation.invalidate(p);
     this.connection.analysis.invalidate(p);
     p.runtime?.rdp?.detachTab(p.id);
     this.host.nativeRequests.withdrawPage(p);

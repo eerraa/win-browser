@@ -1,5 +1,4 @@
 import { MAX_PERSISTENT_PROFILES } from './profiles.mjs';
-import { pause } from '../../shared/async.mjs';
 import { camoufoxCapabilities } from '../../shared/policy.mjs';
 import { saveUserPreferences } from '../../shared/preferences.mjs';
 import { MAX_TEMPORARY_SESSIONS, RETURN_TIMEOUT_MS } from '../common/host-common.mjs';
@@ -177,7 +176,6 @@ export class AutomationControl extends AutomationMode {
     for (const q of this.connection.registry.pages.values()) {
       if (!q.closed && q.profile === p.profile) {
         q.devtools?.boundary();
-        this.connection.investigation.invalidate(q);
         this.connection.analysis.invalidate(q);
       }
     }
@@ -192,7 +190,7 @@ export class AutomationControl extends AutomationMode {
   }
 
   invalidate(p, reason) {
-    this.connection.analysis.invalidate(p);
+    this.connection.analysis.invalidateExport(p);
     p.modelFresh = null;
     if (reason === 'handoff-draining') this.#beginPrivate(p);
     this.devtoolsMode(p);

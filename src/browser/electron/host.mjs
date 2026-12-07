@@ -1,10 +1,9 @@
 import path from 'node:path';
 import { FenceQueue } from '../common/queue.mjs';
 import { BrowserPermissions } from './permissions.mjs';
-import { BrowserPolicy } from '../../shared/policy.mjs';
+import { BrowserPolicy, ELECTRON_LIST_PROFILES } from '../../shared/policy.mjs';
 import { BrowserRequests } from '../common/requests.mjs';
 import { BrowserDialogs } from './dialogs.mjs';
-import { AnalysisExporter } from '../analysis/export.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { SignalQueue } from '../common/signals.mjs';
 import { createRunnerSandbox } from './runner-sandbox.mjs';
@@ -16,17 +15,17 @@ import { PageRegistry } from './pages.mjs';
 import { PageActions } from './actions.mjs';
 import { PageObservation } from './observation.mjs';
 import { HostScripts } from './scripts.mjs';
+import { HostAnalysis } from './analysis.mjs';
 
 export class BrowserHost {
   #connection = {
     host: this,
     queue: new FenceQueue(),
     closed: false,
-    analysis: undefined,
     revoking: false,
     refs: new RefRegistry(),
     signals: new SignalQueue(),
-    revoke: (...args) => this.#revoke(...args),
+    revoke: () => this.#revoke(),
   };
   #revokeFlight;
 
@@ -51,7 +50,7 @@ export class BrowserHost {
     }
     this.dataDir = dataDir;
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
-    this.#connection.analysis = new AnalysisExporter({ dataRoot: this.dataRoot, channel, engine: 'electron' });
+    this.#connection.analysis = new HostAnalysis(this.#connection.registry, this.dataRoot, channel);
     this.toolbarPreloadPath = toolbarPreloadPath;
     this.runnerPreloadPath = runnerPreloadPath;
     this.createRunnerSandbox = sandboxFactory;
@@ -95,7 +94,7 @@ export class BrowserHost {
   }
 
   analyze(args, caller, signal) {
-    return this.#connection.analysis.export(args, caller, signal, tabId => this.#connection.registry.owned(tabId, caller, signal));
+    return this.#connection.analysis.analyze(args, caller, signal);
   }
 
   async #execute(args, caller, requestSignal) {

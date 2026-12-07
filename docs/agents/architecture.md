@@ -33,16 +33,25 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 2. `src/mcp/main.mjs` refuses a supplied `_lease` (`INVALID_ARGUMENT`), answers `status` through `gateway.status()` (cold before the companion starts) and forwards other calls to `gateway.execute(args, signal)`.
 3. `src/mcp/gateway.mjs` answers cold `list_profiles` without a companion, otherwise starts the companion once, stamps its own `_channel` (D26) and sends `call{args}` over the PSK-authenticated `gateway` pipe (120 s timeout).
 4. `src/companion/server.mjs` validates the channel, strips `_channel`/`_lease`, builds a per-call caller `{sessionId: CONNECTION_CALLER, callId, signal, assertLive}` on the connection-scoped `AbortController` and calls `host.execute`.
-5. `BrowserHost.execute` (`src/browser/electron/host.mjs`) or `CamoufoxHost.execute` (`src/browser/camoufox/host.mjs`) → `validateArgs` → immediate actions (including DevTools buffer reads) or `#run` (per-tab `FenceQueue` lane, 25 s): input → validate (after `inputReady`) → `#perform` (dispatch guard) → `settle` → `#perceive` → `#present`; observe and reads → `#perceive` → `#present`. `run` → `src/browser/runner/run.mjs` `runScript`: a sandbox (`electron/runner-sandbox.mjs` or `camoufox/runner-sandbox.mjs`) whose ops (`runner/bridge.mjs`) each call `execute` under the run's caller (`keepSignals`), then one observe per touched tab.
+5. `BrowserHost.execute` (`src/browser/electron/host.mjs`) or `CamoufoxHost.execute`
+   (`src/browser/camoufox/host.mjs`) validates with `validateArgs` and routes through `#execute`.
+   - `PageActions.run` (`actions.mjs`) handles lane work with a per-tab `FenceQueue` and a 25 s
+     bound. Input runs target preparation and guarded dispatch before settle. Reads and settled
+     actions use `PageObservation.perceive` and `present` (`observation.mjs`) when a view is needed.
+   - `PageObservation.devtoolsRead` serves console, network and performance outside the lane.
+     `inspect` uses `PageObservation.read` (Electron) or `readLane` (Camoufox) in the lane.
+   - `HostScripts.runScript` (`scripts.mjs`) passes the engine's sandbox and final-view callback
+     to `src/browser/runner/run.mjs` `runScript`. `RunnerBridge` (`bridge.mjs`) dispatches ops
+     through the host's `execute` under the run caller (`keepSignals`).
 6. `toolResult` (`src/mcp/tool.mjs`) renders page results as text (`statusLine` + body), attaches a screenshot only on request, keeps `JSON_ACTIONS` as JSON and sets `isError`.
 
 Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 
 | Path | Flow |
 | --- | --- |
-| Export (R23) | `src/mcp/main.mjs` fixes `analysisEnabled` at startup; `gateway.analyze` serves discovery and cold metadata and forwards `call{tool:"analyze"}`; both hosts' `analyze` pass tab ownership checks to `AnalysisExporter.export` outside the lane; the exporter reads `DevToolsRecorder.exportSnapshot` and wraps bounded body reads in `exportBodyTarget`; host invalidation, dialogs and shutdown fence publication |
-| Investigation (R24, Camoufox) | the gateway refuses cold or unsupported calls; `CamoufoxHost.analyze` → `Investigation.capture`, `read` or `selection`; `DevToolsRecorder.investigationSnapshot` projects admitted records; `resolveOperatorMap` reads only the map named by the decoded script digest; selected evidence goes through `AnalysisExporter.export` with a membership and privacy guard |
-| Case (R25, Camoufox) | `case`, `attach`, `correlate`, `reproduce`, case `compare` and case `get` → `Cases`, which holds snapshots through `Investigation.retain` and reads them through `Investigation.access`; `report {op:"publish"}` → `AnalysisExporter.publishCase` → `sealReport`; the gateway answers `report verify`/`open` and `get {reportId}` from `src/shared/analysis/case-report.mjs`, cold and on Electron |
+| Export (R23) | `src/mcp/main.mjs` fixes `analysisEnabled` at startup. `gateway.analyze` serves discovery and cold metadata and forwards `call{tool:"analyze"}`. The hosts delegate to `HostAnalysis.analyze` (`analysis.mjs`), which passes `PageRegistry.owned` checks to `AnalysisExporter.export` outside the lane. The exporter reads `DevToolsRecorder.exportSnapshot` and wraps bounded body reads in `exportBodyTarget`. Page and control events call `HostAnalysis.invalidateExport` to fence publication |
+| Investigation (R24, Camoufox) | The gateway refuses cold or unsupported calls. Camoufox `HostAnalysis.analyze` routes capture through `Cases.snapshot` and queries through `Investigation.read`. `DevToolsRecorder.investigationSnapshot` projects admitted records. `resolveOperatorMap` reads the map named by the decoded script digest. `Investigation.selection` supplies selected evidence to `AnalysisExporter.export` with a membership and privacy guard |
+| Case (R25, Camoufox) | Camoufox `HostAnalysis.analyze` routes case requests to `Cases`, which retains and reads snapshots through `Investigation.retain` and `access`. `report {op:"publish"}` → `AnalysisExporter.publishCase` → `sealReport`. The gateway answers `report verify`/`open` and `get {reportId}` from `src/shared/analysis/case-report.mjs`, cold and on Electron |
 
 - Teardown: MCP stdin EOF → `server.close` → `gateway.close` → `shutdown` → companion exits; profiles stay. Closing the last page window never ends the companion (`window-all-closed` in `src/companion/main.mjs`; Camoufox respawns on the next `open`, AC18).
 - Revoke: companion `terminate` aborts the connection caller signal and exits; the gateway waits up to 8 s and reports `processTeardownConfirmed`.
@@ -53,9 +62,9 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | --- | --- | --- |
 | `src/mcp/` | MCP stdio server, `browse`/`analyze` schemas, result text, gateway | `shared/` only, so the MCP bundle carries no engine code |
 | `src/companion/` | named-pipe RPC server and one entry per engine | `browser/`, `shared/` |
-| `src/browser/electron/` | Electron host (profiles, control, pages, actions, observation, scripts), CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
-| `src/browser/camoufox/` | Camoufox host (profiles, control, pages, actions, observation, scripts), Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
-| `src/browser/common/` | engine-neutral host helpers, lanes, settle, signals, native requests, redaction | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
+| `src/browser/electron/` | Electron host modules, CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
+| `src/browser/camoufox/` | Camoufox host modules, Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
+| `src/browser/common/` | engine-neutral host helpers, automation mode, lanes, settle, signals, native requests, redaction | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
 | `src/browser/perception/` | walker source and the pure text projection | `common/redact.mjs` only |
 | `src/browser/devtools/` | DevTools recording and reads for both engines | `common/`, `shared/` |
 | `src/browser/analysis/` | `analyze` exports, investigations, cases, operator files, source maps | `common/`, `devtools/`, `shared/` |
@@ -81,17 +90,25 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | `src/setup/camoufox.mjs` | Camoufox download, verification and extraction: HTTPS allowlist, streamed size and SHA-256 against `provenance.json`, ZIP entry guard, atomic staging rename, idempotent reuse | `setupCamoufox`, `validateDownloadUrl`, `verifyZipEntries`, `downloadAndVerifyZip`, `verifyInstalledCamoufox` |
 | `src/setup/main.mjs` | CLI entry bundled as `app/setup.cjs` | — |
 
+### Engine host modules
+
+The paths below exist under both `src/browser/electron/` and `src/browser/camoufox/`.
+
+| Path | Class | Role |
+| --- | --- | --- |
+| `host.mjs` | `BrowserHost` (Electron), `CamoufoxHost` | Assembles connection services, dispatches `browse` and `analyze`, coordinates revocation and close |
+| `profiles.mjs` | `ProfileSessions` | Owns profile and session state. Electron binds Chromium sessions and clears temporary partitions. Camoufox also manages runtime startup, idle reclamation and profile locks |
+| `control.mjs` | `AutomationControl` | Routes trusted toolbar actions, Stop, handoff and return. Extends the shared `AutomationMode` |
+| `pages.mjs` | `PageRegistry` | Registers and looks up pages. Handles close, popups, protocol callbacks and per-page native requests |
+| `actions.mjs` | `PageActions` | Runs the per-tab lane with target validation, guarded input and settlement |
+| `observation.mjs` | `PageObservation` | Composes page views, resolves refs, captures screenshots and serves DevTools reads |
+| `scripts.mjs` | `HostScripts` | Admits script runs and supplies sandbox selection and final views |
+| `analysis.mjs` | `HostAnalysis` | Routes exports on both engines and investigations and cases on Camoufox. Owns analysis service invalidation and close |
+
 ### `src/browser/electron/`
 
 | Path | Role | Key symbols |
 | --- | --- | --- |
-| `host.mjs` | Connection composition and `browse` dispatch | `BrowserHost` |
-| `profiles.mjs` | Profile binding, session lifecycle, runtime ownership and cleanup | `ProfileSessions` |
-| `control.mjs` | Toolbar actions, automation mode, Stop, handoff and return | `AutomationControl` |
-| `pages.mjs` | Page ownership, creation, protocol events and native requests | `PageRegistry` |
-| `actions.mjs` | Per-tab action lane, validation, guarded dispatch and settlement | `PageActions` |
-| `observation.mjs` | Page reads, perception, validated references and result presentation | `PageObservation` |
-| `scripts.mjs` | Script admission, sandbox selection and final views | `HostScripts` |
 | `frames.mjs` | CDP attach, frame tree (at most `FRAME_CAP` frames; setup failures become unavailable frames), walker installation, per-frame snapshots, quiet probes outside the execution fence, targeting and hit chain, dispatch guard, sensitive checks, paint-holding wait, native mode with focus emulation, page-world contexts, DevTools event forwarding | `FrameDriver`: `snapshot`, `quiet`, `describe`, `inspectTarget`, `resolveObject`, `inView`, `pointFor`, `hitChain`, `armGuard`, `disarmGuard`, `sensitivePresent`, `privatize`, `inputReady`, `setNativeMode`, `evaluateUser`, `devtoolsCommand`, `devtoolsFlush`; `FRAME_CAP`, `INPUT_BINDING` |
 | `cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
 | `presentation.mjs` | one window per page (toolbar, page view, shield), mode machine, toolbar IPC, en/ko strings, occlusion | `PagePresentation`, `TOOLBAR_HEIGHT`, `STRINGS` |
@@ -108,13 +125,6 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 
 | Path | Role | Key symbols |
 | --- | --- | --- |
-| `host.mjs` | Connection composition and `browse` dispatch | `CamoufoxHost` |
-| `profiles.mjs` | Profile binding, session lifecycle, runtime ownership and cleanup | `ProfileSessions` |
-| `control.mjs` | Toolbar actions, automation mode, Stop, handoff and return | `AutomationControl` |
-| `pages.mjs` | Page ownership, creation, protocol events and native requests | `PageRegistry` |
-| `actions.mjs` | Per-tab action lane, validation, guarded dispatch and settlement | `PageActions` |
-| `observation.mjs` | Page reads, perception, validated references and result presentation | `PageObservation` |
-| `scripts.mjs` | Script admission, sandbox selection and final views | `HostScripts` |
 | `juggler.mjs` | NUL-delimited Juggler pipe transport and process lifecycle (`-wait-for-browser`, `CAMOU_CONFIG_*`, `CAMOU_PREFS_*`, ephemeral loopback RDP port) | `CamoufoxProcess`, `JugglerTransport`, `chunkCamouEnv`, `defaultCamouConfig`, `defaultCamouPrefs` |
 | `driver.mjs` | frame driver over Juggler and RDP with the `FrameDriver` seam of `electron/frames.mjs`: isolated walker, eval and DevTools worlds, trusted-input binding, iframe owner mapping, per-frame snapshots, points, hit chain, dispatch guard, element inspection, performance, dialogs | `CamoufoxFrameDriver`, `FRAME_CAP`, `INPUT_BINDING` |
 | `rdp.mjs` | local Firefox RDP client: `console` expressions, page-world evaluate, `inspect` rules and listeners, worker and service-worker network events, lazy headers and bodies, `chromeEval` for the toolbar | `FirefoxRdpTransport`, `FirefoxRdpClient` |
@@ -208,15 +218,15 @@ Files are under `src/browser/electron/`.
 
 | Concern | Hook | File |
 | --- | --- | --- |
-| Page creation | `WebContentsView` with the caller's `session.fromPath(profiles/<hash>)` or an owned temporary `session.fromPartition` | `pages.mjs` `createPage`, `profiles.mjs` `profile` and `newProfile` |
-| Temporary session cleanup | `clearData`, `clearAuthCache`, `clearCodeCaches`, `clearHostResolverCache`, `closeAllConnections` after its contents are destroyed | `profiles.mjs` `disposeSession` |
-| Popups | `setWindowOpenHandler` → `createWindow` adopts Chromium's contents | `pages.mjs` `registerPage` |
+| Page creation | `WebContentsView` with the caller's `session.fromPath(profiles/<hash>)` or an owned temporary `session.fromPartition` | `pages.mjs` `createPage` and `profiles.mjs` `profile` and `#newProfile` |
+| Temporary session cleanup | `clearData`, `clearAuthCache`, `clearCodeCaches`, `clearHostResolverCache`, `closeAllConnections` after its contents are destroyed | `profiles.mjs` `#disposeSession` |
+| Popups | `setWindowOpenHandler` → `createWindow` adopts Chromium's contents | `pages.mjs` `#registerPage` |
 | Navigation guard | page `will-frame-navigate` → `pageURL`; chrome documents block all navigation | `pages.mjs`, `presentation.mjs` |
-| Downloads | `will-download` → `downloads/<hash>/<uuid>-<name>` | `profiles.mjs` `newProfile` |
+| Downloads | `will-download` → `downloads/<hash>/<uuid>-<name>` | `profiles.mjs` `#newProfile` |
 | CDP | `webContents.debugger` 1.3: `Page.javascriptDialogOpening/Closed`, `Page.fileChooserOpened`, `Input.*`, `DOM.*`, `Runtime.*` | `frames.mjs` |
 | CDP DevTools recording | page and iframe sessions at the start of `enable` (before `Runtime.enable`), workers after their startup release: `Network.enable` with the buffers in `DEVTOOLS_LIMITS`, `Log.enable`, `Performance.enable` (main), `Runtime.enable` (workers); `Runtime.discardConsoleEntries` every `DEVTOOLS_LIMITS.discardEvery` console events; one `Runtime.getIsolateId` round trip per session (`devtoolsFlush`) before a return | `frames.mjs` `#record`, `devtoolsFlush`, `onMessage`; `src/browser/devtools/recorder.mjs` |
 | CDP DevTools reads | `Runtime.evaluate` (`throwOnSideEffect`), `Network.getResponseBody`, `Performance.getMetrics`, `Page.createIsolatedWorld`; `inspect`: `DOM.describeNode`, lazy `CSS.enable`, `DOM.getDocument`, `DOM.pushNodesByBackendIdsToFrontend`, `CSS.getMatchedStylesForNode`, `DOM.resolveNode`, `DOMDebugger.getEventListeners` | `src/browser/devtools/reads.mjs` through `FrameDriver.devtoolsCommand`/`send` |
-| Human DevTools | `openDevTools({mode:'detach'})`, `closeDevTools`, `isDevToolsOpened`, `devtools-opened`, `devtools-closed` | `control.mjs` (human DevTools), page registration (event guards) |
+| Human DevTools | `openDevTools({mode:'detach'})`, `closeDevTools`, `isDevToolsOpened`, `devtools-opened`, `devtools-closed` | `control.mjs` `openDevTools` and `#closeDevTools`, `pages.mjs` `#registerPage` |
 | Permissions | `setPermissionCheckHandler`, `setPermissionRequestHandler`, `select-hid-device`, `select-usb-device`, `<kind>-device-removed`, `setDevicePermissionHandler(null)` | `permissions.mjs` |
 | Refused APIs | `setDisplayMediaRequestHandler`, `select-serial-port`, `select-bluetooth-device` | `permissions.mjs`, `pages.mjs` |
 | JS dialogs | wrapped `dialog.showMessageBox` | `dialogs.mjs` |
@@ -306,7 +316,7 @@ Where the code enforces `contracts.md` rules.
 
 | Module | Symbol | Fact |
 | --- | --- | --- |
-| `src/browser/electron/actions.mjs` | `#perform` | Input admission (`#owned` with `input`, `presentation.assertAutomation(generation)`) and `markSent` run inside the guarded CDP command just before it is sent. |
+| `src/browser/electron/actions.mjs` | `#perform` | Input admission (`PageRegistry.owned` with `input`, `presentation.assertAutomation(generation)`) and `markSent` run inside the guarded CDP command just before it is sent. |
 | `src/browser/perception/walker.mjs` | `armGuardExpression` | A press the dispatch guard catches on another element is released far outside the viewport so no click forms; stray keys and text are cancelled in the same turn. |
 | `src/browser/perception/walker.mjs` | `isSensitive` | Flags `type=password`, `AUTOCOMPLETE_SECRET`, `SECRET` in name, id, `aria-label`, `placeholder` or label, numeric `inputmode` with `maxlength` ≤ 8, 4+ one-digit boxes, `-webkit-text-security`. |
 | `src/browser/perception/walker.mjs` | `isSensitive` | Sensitivity is sticky per document in a `WeakSet`, so a show-password toggle keeps a field sensitive. |
@@ -322,7 +332,7 @@ Where the code enforces `contracts.md` rules.
 | `src/browser/electron/frames.mjs` | iframe startup | An iframe target whose initialization failed stays paused at startup and never blocks the page. |
 | `src/browser/electron/presentation.mjs` | `PagePresentation` | Windows open with `showInactive()`; the taskbar highlight is `flashFrame(true)`, cleared on focus or timeout. |
 | `src/browser/camoufox/presentation.mjs` | `CamoufoxPresentation` | The taskbar highlight is `win.getAttention()`; `defaultCamouPrefs` (`focusmanager.testmode`, background tab loads) keep windows from taking focus. |
-| `src/browser/electron/control.mjs` | `resume`, `#handoff` | Retry after an `automation-mode` failure forces `driver.reconnect`; Take control on a wedged debugger calls `detachForRecovery` and sets `detachedWhilePrivate`. |
+| `src/browser/electron/control.mjs` | `resume`, `handoff` | Retry after an `automation-mode` failure forces `driver.reconnect`; Take control on a wedged debugger calls `detachForRecovery` and sets `detachedWhilePrivate`. |
 | `src/browser/electron/presentation.mjs` | `waitForRelease` | The release wait honors the drain abort signal, so Stop unblocks the tab lane at once. |
 | `src/browser/electron/presentation.mjs` | `#suppressShieldTakeover` | In elevated automation, shield input is `preventDefault`ed and released through `#nativeRelease`, without held-shield controls or `unknownGesture`. |
 | `native/consent.cpp` | `--input-idle` | Idle needs, before and after sampling, the exact foreground HWND and PID, the thread's `UOI_IO` input desktop, hook-control access, token integrity, equal UIAccess, unchanged last-input time. |
@@ -345,17 +355,19 @@ Where the code enforces `contracts.md` rules.
 
 ## Page model
 
-`PageRegistry.registerPage` (`src/browser/electron/pages.mjs`) creates `p`:
-`{ id (t<n>), owner (sessionId), profile, view, contents, presentation, frame, driver, devtools (DevToolsRecorder), devtoolsMenuItem, devtoolsOpening, devtoolsShown, paused (reason or null), actorGeneration (presentation generation an admitted lane operation runs under; input admission checks it), privateSince (handoff start, for privatize at return), model (latest composed model), base (the agent's last view: lines, refs, snapshotId, root document, generation, scroll; the next diff base), shot (latest screenshot-bearing snapshot for points), cursor (DevTools signal cursor), dialog, downloads[], connected, visible, ready, manualFlight, returnController, settleInterrupt, onTrustedInput }`. The Camoufox `PageRegistry.registerPage` builds the same shape over `CamoufoxFrameDriver` and `CamoufoxPresentation`.
+| State | Owner and use |
+| --- | --- |
+| Connection | `host.mjs` holds `RefRegistry`, `SignalQueue` and the per-tab `FenceQueue`. The caller's authenticated `sessionId` owns pages and profiles |
+| Browser session | `profiles.mjs` `ProfileSessions` caches the caller's default and maps `ctx<n>` to the owner, name, storage, lifecycle, downloads and profile DevTools privacy state |
+| Page | `pages.mjs` `PageRegistry.#registerPage` allocates `t<n>` and binds the profile, presentation, frame driver and DevTools recorder. Electron adds the window and its views. Camoufox adds the runtime, Juggler session and target ids. Popups inherit the opener's profile. The registry applies the opener's pause or handoff when admitting a popup |
+| Observation | `observation.mjs` `PageObservation` allocates `s<n>`. The record holds the latest `model`, the `base` for text diffs, `shot` for point validation and `cursor` for DevTools signals. `presentModel` (`src/browser/common/host-common.mjs`) advances the diff base and drains signals unless the caller carries `keepSignals` |
+| Admission and return | `pages.mjs` `PageRegistry.owned` checks caller, page and input admission. `control.mjs` `AutomationControl` tracks `paused`, `privateSince`, return attempt and failure. `actions.mjs` `PageActions.run` records `actorGeneration` while the lane is active |
+| Mode change | `AutomationControl.invalidate` clears `modelFresh` and fences analysis publication. Electron `#devtoolsMode` updates profile privacy and the DevTools menu and closes human DevTools outside handoff. Camoufox `devtoolsMode` updates profile privacy and RDP resource watching and fences investigations. Refs retire through perception or document and generation checks |
 
-- Connection-wide: `#refs` (`RefRegistry`), `#signals` (`SignalQueue`), `t<n>` and `s<n>` sequences.
-- Browser sessions: `#profiles` caches each caller's default profile; `#sessions` maps `ctx<n>` to `{id, owner, name, temporary, state, ready, browserSession, downloadDir, downloads, devtoolsPrivacy, closeFlight}`. `owner` is the authenticated caller, independent of the public session id. `#newProfile` allocates once, `#selectedSession` checks ownership, `#disposeSession` retires the profile before cleanup.
-- Script runs: one sandbox per run and one `RunnerBridge` per run; steps carry `keepSignals`, so they neither drain signals nor move `base`.
-- `#invalidate(p, reason)` runs on every page change and calls `#devtoolsMode`, which updates privacy windows (`boundary()` on every page of the profile; `profile.devtoolsPrivacy` covers service and shared workers), syncs the DevTools menu item and closes human DevTools outside `native-handoff`. Refs retire by evidence (walker `gone`/`renamed`, document replacement, `generation`), not by invalidation.
-- DevTools reads: `execute` → `#devtoolsRead` (console, network, performance; outside the lane) or `#run` → `#inspect` (in the lane).
-- Popups become owned pages of the same owner and profile and inherit a pause or handoff.
-- Human return: `#resume` bounds the caller's wait without releasing the lane's fence; `returnAttempt` counts trusted requests; `returnFailure` holds stage and code for `list_tabs` and the failure notice.
-- Lost releases: `PagePresentation.reconcileNativeControls` asks `ConsentSurface.inputIdle` for a no-prompt `native-consent.exe --input-idle <hwnd> <pid>` query only during a trusted return while native tracking is held; stale proofs after new input, a mode or generation change or cancellation are rejected. No MCP action exposes the query.
+On Electron, `AutomationControl.resume` bounds a human return and leaves an unfinished lane
+fenced. `PagePresentation.reconcileNativeControls` (`src/browser/electron/presentation.mjs`)
+uses `ConsentSurface.inputIdle` (`src/browser/electron/consent.mjs`) to check tracked held controls
+during a trusted return. A new input, mode, generation or cancellation makes the proof stale.
 
 ## Window composition
 
@@ -371,7 +383,7 @@ BrowserWindow "frame"  default 1120×820; its own webContents is the toolbar (da
 - Toolbar actions: `ready`, `back`, `forward`, `reload`, `stop-loading`, `navigate`, `take-control`, `resume`, `resume-all`, `resume-other`, `stop-automation`, `elevate` (`trusted:true`), `revert-standard`, `disconnect` (`trusted:true` and native `confirmDisconnectDialog`).
 - Native menu (`consent.mjs` `installPageMenu`): Stop automation, Resume automation, Human handoff, Elevate automation (when unpinned and not reverted), Revert connection to standard mode (while elevated), Accept and Dismiss pending page dialog, Open DevTools (while the person has control), Revoke permissions and close connection (guarded by `confirmDisconnectDialog`).
 - Locale: `app.getLocale()` starting with `ko` selects `STRINGS.ko`, otherwise `STRINGS.en`.
-- Session label: the host passes `{id, name, temporary}` as `browserSession`; the toolbar renders `name (ctx<n>)` through `textContent` and the window title appends it, so page code cannot change it.
+- Session label: `pages.mjs` `PageRegistry.#registerPage` passes `{id, name, temporary}` as `browserSession`; the toolbar renders `name (ctx<n>)` through `textContent` and the window title appends it, so page code cannot change it.
 
 ## Data layout
 
@@ -382,9 +394,11 @@ Root: `WB_DATA_DIR`, an absolute directory set by the MCP host registration (`sr
 | `connections/<channel>/electron/` | Electron userData | kept |
 | `user-preferences.json` | `{version:1, automationMode:"standard"\|"elevated"}`, the person's preference (read at startup below env and policy; written atomically by a trusted toolbar click or a direct edit; refused by uploads) | kept across restarts and upgrades |
 | `profiles/camoufox-<slug>/`, `profiles/camoufox-<slug>.lock` | named persistent Camoufox profiles (`default`, `work`, `personal`, user slugs); the implicit default falls back to the per-connection `profiles/camoufox/` (`ephemeral-busy`) on a live conflict, explicit binds fail `PROFILE_IN_USE` | kept across restarts, upgrades and `close_session`; lock removed after process exit |
-| `connections/<channel>/profiles/<sha256(callerId)>/` | default Electron profile, or the per-connection Camoufox `ephemeral-busy`/opt-out profile `profiles/camoufox/` | kept; never reused by a new connection |
+| `connections/<channel>/profiles/<sha256(callerId)>/` | default Electron profile | kept within its connection directory |
+| `connections/<channel>/profiles/camoufox/` | Camoufox default when persistence is disabled or the persistent default is busy | kept within its connection directory |
 | memory-only `independent-session-<uuid>` partition | temporary browser session storage (Electron) | cleared on session close or connection end |
-| `connections/<channel>/downloads/<sha256(callerId)>/` | default session downloads `<uuid>-<sanitized name>` | kept |
+| `connections/<channel>/downloads/<sha256(callerId)>/` | downloads for the Electron default or the ephemeral Camoufox default | kept |
+| `connections/<channel>/downloads/<sha256(callerId + NUL + "profile:" + slug)>/` | downloads for a persistent Camoufox profile | kept |
 | `connections/<channel>/downloads/<sha256(callerId + NUL + ctxId)>/` | temporary session downloads | kept; pending downloads cancelled on session close |
 | `connections/<channel>/analysis/<exportId>/` | opt-in exports and case reports (`contracts.md` Analysis) | kept after connection end |
 | connection memory | masked investigation snapshots, mapped positions, cases and the snapshots they hold | bounded by `INVESTIGATION_LIMITS` and `CASE_LIMITS`; gone at connection end |

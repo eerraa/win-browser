@@ -1,4 +1,4 @@
-import { session, WebContentsView } from 'electron';
+import { WebContentsView } from 'electron';
 import { bounded } from '../../shared/async.mjs';
 import { FrameDriver } from './frames.mjs';
 import { installPageMenu } from './consent.mjs';
@@ -8,7 +8,7 @@ import { PrivacyWindows } from '../devtools/privacy.mjs';
 import { CONTROL_SIGNALS } from '../common/signals.mjs';
 import { BrowserHostError, fail, pageURL } from '../../shared/contract.mjs';
 import {
-  assertLiveCaller, canElevate, MAX_SESSION_TABS, ownerPages, releaseClosedPage, validateUploadFiles,
+  assertLiveCaller, MAX_SESSION_TABS, ownerPages, releaseClosedPage, validateUploadFiles,
 } from '../common/host-common.mjs';
 
 export class PageRegistry {
@@ -321,7 +321,7 @@ export class PageRegistry {
     p.driver = new FrameDriver(p, reason => this.connection.control.invalidate(p, reason));
     p.onNativePicker = (params, sessionId) => this.#nativeFilePicker(p, params, sessionId);
     p.onNativeDialog = record => {
-      this.connection.analysis.invalidate(p);
+      this.connection.analysis.invalidateExport(p);
       this.signal(p, { kind: 'dialog', type: record.type, message: record.message });
       p.settleInterrupt?.('dialog');
       return this.host.dialogs.opened(p, record);
