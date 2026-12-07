@@ -816,8 +816,10 @@ test('worker recording never holds the startup fence; replays, console stores an
   const { driver, page, sent, debuggerAPI } = fixture();
   page.devtools = new DevToolsRecorder(() => 'automation', sessionId => driver.targets.get(sessionId)?.type);
   const hung = [];
+  const release = Promise.withResolvers();
   debuggerAPI.sendCommand = (method, params, sessionId) => {
     sent.push({ method, params, sessionId });
+    if (sessionId === 'worker' && method === 'Runtime.runIfWaitingForDebugger') return release.promise;
     if (sessionId === 'worker' && ['Runtime.enable', 'Network.enable', 'Log.enable'].includes(method)) return new Promise(resolve => hung.push(resolve));
     return Promise.resolve({});
   };
@@ -825,6 +827,9 @@ test('worker recording never holds the startup fence; replays, console stores an
   driver.onMessage('Target.attachedToTarget', {
     sessionId: 'worker', targetInfo: { type: 'worker', targetId: 'w' }, waitingForDebugger: true,
   });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(hung.length, 3, 'Recording follows dispatch even while the worker release acknowledgement is in flight');
+  release.resolve({});
   await driver.waitForIdle();
   driver.assertNoDialogCleanup();
   assert.equal(hung.length, 3, 'Recording was requested but is not part of startup');

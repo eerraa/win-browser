@@ -140,13 +140,19 @@ self.addEventListener('fetch', event => {
   assert.doesNotMatch(JSON.stringify(rows), new RegExp(SECRET));
   console.log('PASS console, exceptions, worker and frame entries, URL redaction in messages');
 
+  let lastNetworkRows;
   const network = await until(async () => {
     const result = await call({ action: 'network', tabId });
+    lastNetworkRows = result.rows;
     const done = path => result.rows?.find(row => row.u.includes(path) && row.s);
     return done('/api/ok') && done('/api/missing') && done('/api/echo') && done('/api/final')
       && !result.rows.some(row => row.st === 'run') && result;
-  }, 'fixture fetches');
+  }, 'fixture fetches').catch(error => {
+    throw new Error(`${error.message}; last network rows: ${JSON.stringify(lastNetworkRows)}`, { cause: error });
+  });
   measure('network', network);
+  const workerScript = network.rows.find(row => row.u.endsWith('/worker.js'));
+  assert.ok(workerScript && !workerScript.st && workerScript.sz > 0, JSON.stringify(workerScript));
   const ok = network.rows.find(row => row.u.includes('/api/ok'));
   assert.equal(ok.s, 200);
   assert.equal(network.rows.find(row => row.u.includes('/api/missing')).s, 404);

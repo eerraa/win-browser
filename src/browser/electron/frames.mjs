@@ -236,7 +236,9 @@ export class FrameDriver {
         if (target.type === 'iframe') {
           await this.send('Runtime.runIfWaitingForDebugger', {}, target.sessionId, null);
         } else {
-          await this.#workerControl(target, 'Runtime.runIfWaitingForDebugger');
+          const release = this.#workerControl(target, 'Runtime.runIfWaitingForDebugger');
+          if (!setupError && this.#currentTarget(target)) void this.#record(target.sessionId, target.type, false);
+          await release;
         }
       }
     } catch (error) {
@@ -244,7 +246,9 @@ export class FrameDriver {
       throw error;
     }
     if (setupError) throw setupError;
-    if (target.type !== 'iframe' && this.#currentTarget(target)) void this.#record(target.sessionId, target.type, !target.waitingForDebugger);
+    if (target.type !== 'iframe' && !target.waitingForDebugger && this.#currentTarget(target)) {
+      void this.#record(target.sessionId, target.type, true);
+    }
   }
   #isSessionGoneError(error) {
     const message = String(error?.message ?? error ?? '');
