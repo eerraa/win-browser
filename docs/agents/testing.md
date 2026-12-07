@@ -67,7 +67,8 @@ procedure changes.
   Electron API used under `src/browser/electron/` needs a fixture extension first.
 - `tests/browser/camoufox.test.mjs` runs Juggler and Firefox RDP over in-memory streams and
   `CamoufoxProcess` through an injected `spawnImpl` with a fake `executablePath`; it proves no
-  Firefox behavior.
+  Firefox behavior. The trusted-input credit check advances a mock clock across command acknowledgement
+  and the inclusive `INPUT_CREDIT_MS` deadline before delivering `Page.bindingCalled`.
 - `tests/companion/termination.test.mjs` maps `electron`, `node:net`,
   `../browser/electron/host.mjs` and `../shared/rpc.mjs` to `tests/companion/fixture.mjs`. A moved
   module updates that list (R26).
