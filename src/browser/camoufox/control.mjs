@@ -56,6 +56,7 @@ export class AutomationControl extends AutomationMode {
       const tabs = [...this.connection.registry.pages.values()]
         .filter(p => !p.closed && p.runtime === runtime)
         .map(p => p.presentation.barEntry({
+          captureStopped: p.paused === 'explicit-stop',
           title: p.currentTitle,
           url: p.currentUrl,
           browsingContextId: runtime.rdp?.browsingContextId?.(p.id) ?? null,

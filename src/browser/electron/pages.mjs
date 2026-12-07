@@ -1,5 +1,6 @@
 import { captureInspectionResponse } from '../devtools/inspection.mjs';
-import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
+import { handoffHttpMode } from '../devtools/handoff-http.mjs';
+import { handoffHttpEnabled, inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { WebContentsView } from 'electron';
 import { bounded } from '../../shared/async.mjs';
 import { FrameDriver } from './frames.mjs';
@@ -214,7 +215,8 @@ export class PageRegistry {
       .every(q => q.closed || q.profile !== profile || ((q.presentation?.mode ?? 'automation') === 'automation' && !(inspectionRegistration.enabled && q.paused))));
     p.devtools = new DevToolsRecorder(() => inspectionRegistration.enabled && p.paused ? 'paused' : p.presentation?.mode ?? 'automation',
       sessionId => p.driver?.targets.get(sessionId)?.type, profile.devtoolsPrivacy,
-      inspectionRegistration.enabled ? entry => captureInspectionResponse(p, entry) : undefined, this.host.policy.correlationHeaders);
+      inspectionRegistration.enabled ? entry => captureInspectionResponse(p, entry) : undefined, this.host.policy.correlationHeaders,
+      handoffHttpEnabled ? () => handoffHttpMode(p, p.presentation?.toolbarReady && p.frame && !p.frame.isDestroyed() && p.frame.isVisible()) : undefined);
     this.pages.set(p.id, p);
     const inheritedActor = parent && this.host.permissions.actor(parent);
     if (inheritedActor) this.host.permissions.bindActor(p, inheritedActor.caller, inheritedActor.signal);

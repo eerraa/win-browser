@@ -17,6 +17,7 @@ const SECRET = 'LIVE_SECRET_VALUE';
 const servers = [];
 const seen = new Set();
 let host;
+let releaseHandoff;
 
 function fixture(cross) {
   return `<!doctype html><meta charset="utf-8"><title>DevTools fixture</title>
@@ -32,6 +33,7 @@ console.log('fixture log', 42);
 console.error('fixture error');
 console.log('callback http://127.0.0.1/cb?code=${SECRET}&next=1');
 fetch('/api/redirect');
+window.waitForHandoffFixture = () => fetch('/handoff-gate').then(() => { console.log('PRIVATE_HANDOFF_LOG'); return fetch('/api/private?x=PRIVATE_HANDOFF_FETCH', { method: 'POST' }); });
 setTimeout(() => { throw new Error('fixture uncaught'); }, 0);
 new Worker('/worker.js');
 document.querySelector('#go').addEventListener('click', () => {});
@@ -104,7 +106,8 @@ self.addEventListener('fetch', event => {
       setTimeout(() => { seen.add('/api/slow-done'); res.setHeader('Content-Type', 'text/plain'); res.end('slow body'); }, 1500);
       return;
     }
-    if (req.url.startsWith('/api/private')) { res.setHeader('Content-Type', 'text/plain'); return res.end('private'); }
+    if (req.url === '/handoff-gate') { releaseHandoff = () => res.end(); return; }
+    if (req.url.startsWith('/api/private')) { res.statusCode = 418; res.setHeader('Content-Type', 'text/plain'); return res.end('private'); }
     res.setHeader('Content-Type', 'text/html');
     res.end(fixture(cross));
   });
@@ -240,7 +243,7 @@ self.addEventListener('fetch', event => {
   console.log('PASS performance snapshot');
 
   const consoleCursor = (await call({ action: 'console', tabId })).next;
-  await call({ action: 'evaluate', tabId, expression: 'fetch("/api/slow").then(() => console.log("slow done")); 1' });
+  await call({ action: 'evaluate', tabId, world: 'page', expression: 'window.waitForHandoffFixture(); fetch("/api/slow").then(() => console.log("slow done")); 1' });
   const slow = await until(async () => (await call({ action: 'network', tabId, filter: '/api/slow' })).rows?.[0], 'slow request in flight');
   assert.equal(slow.st, 'run');
   const devtoolsItem = frame.__independentBrowserTestMenu.items.find(item => item.id === 'open-devtools');
@@ -256,7 +259,8 @@ self.addEventListener('fetch', event => {
   menu(frame, 'Open DevTools (while you have control)');
   await bounded(devtoolsOpened, 8000, 'human DevTools open');
   assert.equal(page.isDevToolsOpened(), true);
-  await page.executeJavaScript('console.log("PRIVATE_HANDOFF_LOG"); fetch("/api/private?x=PRIVATE_HANDOFF_FETCH").then(r => r.text())');
+  assert.ok(releaseHandoff);
+  releaseHandoff();
   await until(() => seen.has('/api/private') && seen.has('/api/slow-done'), 'activity during handoff', 8000);
   await pause(300);
   await menu(frame, 'Resume automation');
@@ -271,6 +275,7 @@ self.addEventListener('fetch', event => {
   const afterConsole = await call({ action: 'console', tabId, since: consoleCursor });
   const afterNetwork = await call({ action: 'network', tabId });
   assert.doesNotMatch(JSON.stringify([afterConsole, afterNetwork]), /PRIVATE_HANDOFF|slow done|\/api\/private/);
+  assert.ok(afterNetwork.handoffHttp?.rows?.some(row => row.method === 'POST' && row.status === 418), JSON.stringify(afterNetwork.handoffHttp));
   assert.ok(afterConsole.withheld >= 1, JSON.stringify(afterConsole));
   assert.equal(afterNetwork.rows.find(row => row.id === slow.id).st, 'incomplete');
   await assert.rejects(call({ action: 'network', tabId, id: slow.id, body: true }), error => error.code === 'BODY_UNAVAILABLE');

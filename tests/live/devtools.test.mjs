@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 test('real Electron agent DevTools: console, network, page world, inspect, performance, handoff privacy and human DevTools', { timeout: 90000 }, async () => {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const directory = await mkdtemp(path.join(os.tmpdir(), 'browser-devtools-live-'));
-  const env = { ...process.env };
+  const env = { ...process.env, WB_HANDOFF_HTTP: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(path.join(root, 'node_modules/electron/dist/electron.exe'),
     [path.join(root, 'tests/live/devtools-harness.mjs'), directory], { cwd: root, env, windowsHide: false });

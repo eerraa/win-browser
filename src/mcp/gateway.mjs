@@ -8,7 +8,7 @@ import { RpcPeer } from '../shared/rpc.mjs';
 import { prepareLocalEndpoint } from '../shared/local-endpoint.mjs';
 import { bounded } from '../shared/async.mjs';
 import { fail, validateArgs } from '../shared/contract.mjs';
-import { inspectionRegistration } from '../shared/inspection-policy.mjs';
+import { handoffHttpEnabled, inspectionRegistration } from '../shared/inspection-policy.mjs';
 import { analysisCapabilities, analysisHelp, assertAnalysisEngine, isReportRead, validateAnalysisArgs } from '../shared/analysis/contract.mjs';
 import { openReport, readReport, reportRecord, verifyReport } from '../shared/analysis/case-report.mjs';
 import { automationMode, bridgeName, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
@@ -86,7 +86,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
     let startup = '', errors = '';
     const proc = spawn(path.join(root, 'bin', bridgeName), [flag], {
       cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, WB_INSPECTION: inspectionRegistration.enabled ? '1' : '0', WB_MASK_FIELDS: inspectionRegistration.fields.join(','), WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_TRAFFIC_FIXTURE: fixture?.href ?? '', WB_ANALYSIS: analysis ? '1' : '0' },
+      env: { ...process.env, WB_HANDOFF_HTTP: handoffHttpEnabled ? '1' : '0', WB_INSPECTION: inspectionRegistration.enabled ? '1' : '0', WB_MASK_FIELDS: inspectionRegistration.fields.join(','), WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_TRAFFIC_FIXTURE: fixture?.href ?? '', WB_ANALYSIS: analysis ? '1' : '0' },
     });
     child = proc;
     const procExit = new Promise(resolve => {

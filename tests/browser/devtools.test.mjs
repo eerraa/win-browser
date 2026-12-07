@@ -473,3 +473,49 @@ test('result signals count console errors and failed requests since a cursor', (
   assert.equal(devtools.running(Date.now() - 1000), 1, 'requests the action started keep a settle waiting');
   assert.equal(devtools.running(Date.now() + 1000), 0);
 });
+
+test('handoff HTTP metadata keeps paired main-session outcomes and drops private details and crossing requests', () => {
+  for (const engine of ['cdp', 'juggler']) {
+    let state = 'readable';
+    const recorder = new DevToolsRecorder(() => state === 'readable' ? 'automation' : 'native-handoff', () => 'worker',
+      undefined, undefined, [], () => state);
+    const event = (name, args, session) => {
+      if (engine === 'cdp') recorder.record(name, args, session);
+      else recorder.recordJuggler(name, args, session);
+    };
+    const start = (id, session) => {
+      const request = { method: 'POST', url: 'https://secret.test/PRIVATE', postData: 'PRIVATE',
+        headers: engine === 'cdp' ? { Cookie: 'PRIVATE' } : [{ name: 'Cookie', value: 'PRIVATE' }] };
+      event('Network.requestWillBeSent', { requestId: id, ...(engine === 'cdp' ? { request } : request), timestamp: 1 }, session);
+    };
+    const end = (id, session) => event('Network.responseReceived', { requestId: id, status: 401,
+      response: { status: 401, headers: { Authorization: 'PRIVATE' } } }, session);
+    state = 2;
+    recorder.boundary();
+    start('private-id'); end('private-id');
+    start('worker', 'other'); end('worker', 'other');
+    start('crossing');
+    assert.equal(recorder.networkRows({}).handoffHttp, undefined);
+    state = 'stopped'; recorder.boundary();
+    state = 3; recorder.boundary(); start('still-stopped'); end('still-stopped'); end('crossing');
+    state = 'readable'; recorder.boundary();
+    const result = recorder.networkRows({});
+    assert.deepEqual(result.handoffHttp.rows, [{ method: 'POST', status: 401 }]);
+    assert.equal(result.handoffHttp.discarded, 1);
+    assert.deepEqual(result.rows ?? [], []);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE|private-id|secret.test/);
+    assert.equal(recorder.networkRows({ since: 0 }).handoffHttp, undefined);
+    state = 4; recorder.boundary();
+    for (let i = 0; i < 34; i++) start('bounded-' + i);
+    start('bounded-33');
+    for (let i = 0; i < 34; i++) end('bounded-' + i);
+    start('failed');
+    event(engine === 'cdp' ? 'Network.loadingFailed' : 'Network.requestFailed', { requestId: 'failed' });
+    state = 'readable'; recorder.boundary();
+    const bounded = recorder.networkRows({}).handoffHttp;
+    assert.equal(bounded.rows.length, 32);
+    assert.deepEqual(bounded.rows.at(-1), { method: 'POST', failed: true });
+    assert.equal(bounded.discarded, 6);
+    assert.equal(new DevToolsRecorder(() => 'automation', () => undefined).networkRows({}).handoffHttp, undefined);
+  }
+});

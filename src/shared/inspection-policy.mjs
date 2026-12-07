@@ -11,3 +11,11 @@ export function inspectionPolicy(env = process.env) {
 }
 
 export const inspectionRegistration = inspectionPolicy();
+
+export function handoffHttpPolicy(env = process.env) {
+  const option = env.WB_HANDOFF_HTTP ?? '';
+  if (!['', '0', '1'].includes(option)) throw new Error('WB_HANDOFF_HTTP must be 0 or 1');
+  return option === '1';
+}
+
+export const handoffHttpEnabled = handoffHttpPolicy();

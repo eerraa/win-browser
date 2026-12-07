@@ -1,3 +1,4 @@
+import { handoffHttpEnabled } from '../../shared/inspection-policy.mjs';
 import { app, BrowserWindow, nativeTheme, WebContentsView } from 'electron';
 import { placeHiddenWindow } from './window-placement.mjs';
 import { addressURL, fail, freshId } from '../../shared/contract.mjs';
@@ -17,7 +18,7 @@ const STRINGS = {
     address: 'Address', addressHint: 'Enter an http(s) address',
     secure: 'Secure connection (HTTPS)', insecure: 'Not secure (HTTP)',
     returnControl: CONTROL_STRINGS.en.returnAgent, resume: CONTROL_STRINGS.en.resumeAgent, stopAgent: CONTROL_STRINGS.en.stop,
-    chipAgent: CONTROL_STRINGS.en.automation, chipElevated: CONTROL_STRINGS.en.elevated, chipUser: CONTROL_STRINGS.en.native,
+    chipAgent: CONTROL_STRINGS.en.automation, chipElevated: CONTROL_STRINGS.en.elevated, chipUser: handoffHttpEnabled ? CONTROL_STRINGS.en.handoffHttp : CONTROL_STRINGS.en.native,
     chipSwitching: CONTROL_STRINGS.en.draining, chipReturning: CONTROL_STRINGS.en.returning,
     chipStopped: CONTROL_STRINGS.en.stopped, chipPaused: CONTROL_STRINGS.en.paused,
     chipReturnFailed: CONTROL_STRINGS.en.returnFailed,
@@ -46,7 +47,7 @@ const STRINGS = {
     address: '주소', addressHint: 'http(s) 주소 입력',
     secure: '보안 연결(HTTPS)', insecure: '보안 연결 아님(HTTP)',
     returnControl: CONTROL_STRINGS.ko.returnAgent, resume: CONTROL_STRINGS.ko.resumeAgent, stopAgent: CONTROL_STRINGS.ko.stop,
-    chipAgent: CONTROL_STRINGS.ko.automation, chipElevated: CONTROL_STRINGS.ko.elevated, chipUser: CONTROL_STRINGS.ko.native,
+    chipAgent: CONTROL_STRINGS.ko.automation, chipElevated: CONTROL_STRINGS.ko.elevated, chipUser: handoffHttpEnabled ? CONTROL_STRINGS.ko.handoffHttp : CONTROL_STRINGS.ko.native,
     chipSwitching: CONTROL_STRINGS.ko.draining, chipReturning: CONTROL_STRINGS.ko.returning,
     chipStopped: CONTROL_STRINGS.ko.stopped, chipPaused: CONTROL_STRINGS.ko.paused,
     chipReturnFailed: CONTROL_STRINGS.ko.returnFailed,

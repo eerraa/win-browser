@@ -7,6 +7,7 @@ import { header, HTTP_PROTOCOLS, exportUrl, exportHttp, evidenceHeaders, oauthOf
 import { CdpRecorder } from './cdp-recorder.mjs';
 import { CamoufoxRecorder } from './camoufox-recorder.mjs';
 import { parseFilter, collapse, page } from './query.mjs';
+import { HandoffHttp } from './handoff-http.mjs';
 import { PrivacyWindows } from './privacy.mjs';
 
 const L = DEVTOOLS_LIMITS;
@@ -86,8 +87,10 @@ export class DevToolsRecorder {
   #evictedUntil = null;
 
   #onInspectionComplete;
+  #handoffHttp;
 
-  constructor(mode, targetType, shared, onInspectionComplete, correlationHeaders) {
+  constructor(mode, targetType, shared, onInspectionComplete, correlationHeaders, handoffState) {
+    if (handoffState) this.#handoffHttp = new HandoffHttp(handoffState);
     this.#onInspectionComplete = onInspectionComplete;
     this.mode = mode;
     this.targetType = targetType;
@@ -131,10 +134,12 @@ export class DevToolsRecorder {
   }
 
   record(method, params, sessionId) {
+    this.#handoffHttp?.record(method, params, sessionId, 'cdp');
     this.#cdp.record(method, params, sessionId);
   }
 
   recordJuggler(method, params = {}, sessionId) {
+    this.#handoffHttp?.record(method, params, sessionId, 'juggler');
     this.#camoufox.recordJuggler(method, params, sessionId);
   }
 
@@ -179,6 +184,7 @@ export class DevToolsRecorder {
     return count;
   }
   boundary() {
+    this.#handoffHttp?.boundary();
     const page = this.#windows.update();
     if (page !== this.#pageAllowed) this.#humanTransition(page);
     const sharedWasAllowed = this.#sharedAllowed;
@@ -314,7 +320,7 @@ export class DevToolsRecorder {
         modifiedBy: entry.modifiedBy, replayOf: entry.replayOf, mt: entry.mt, sz: entry.sz, ms: entry.ms, err: entry.err, c: entry.c,
         st: ['run', 'incomplete'].includes(entry.st) ? entry.st : undefined, in: entry.in,
       })),
-      next, omitted, withheld: this.#withheld.network || undefined, dropped: this.#dropped.network || undefined,
+      next, omitted, handoffHttp: filter || since !== undefined ? undefined : this.#handoffHttp?.view(), withheld: this.#withheld.network || undefined, dropped: this.#dropped.network || undefined,
     });
   }
   #entry(id) {

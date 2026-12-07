@@ -11,12 +11,13 @@ procedure changes.
 
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
-| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 48 | `node_modules` | no |
-| `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 285 | `node_modules` | no |
+| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 49 | `node_modules` | no |
+| `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 286 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
-| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 33 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
+| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 34 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
+- For handoff HTTP metadata, release a fixture request from the server after native handoff. Check the returned method/status and omission of the private URL. The packaged Camoufox test reads the toolbar indicator, triggers Stop and checks the second server-observed request is absent after return.
 - The live runner executes one file at a time. The sessions, security and geometry harnesses operate on the same Windows desktop and exercise foreground focus and trusted input.
 - The live fixture traffic test drops the cancellation acknowledgement at the RDP client and checks the failed and successful toolbar returns. The packaged fixture traffic test hands off a sibling tab while a request is held and checks the page result and fixture request count.
 - A pinned-engine test verifies timer release with no host release command and checks the request-specific receipt. Closing a tab with a held response removes the hook from the destroyed target before the timer expires. For response breakpoints, check the page is waiting for headers after one server receipt. Packaged MCP checks the original status, the snapshot’s rule ID and disposition, release on toolbar Stop and sibling handoff, and the final receipt count.

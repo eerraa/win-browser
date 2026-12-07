@@ -116,11 +116,61 @@ async function withFixtureToolbar(context, tabId, run) {
       button.click();
       return true;
     })()`);
-    await run(clickToolbar);
+    const toolbarStatus = () => rdp.chromeEval(`(() => {
+      const bar = Services.wm.getMostRecentWindow('navigator:browser')?.document.getElementById('wb-agent-nav-bar');
+      return bar?._wbTabId === ${JSON.stringify(tabId)} ? bar._wbStatus.textContent : '';
+    })()`);
+    await run(clickToolbar, toolbarStatus);
   } finally {
     rdp.close();
   }
 }
+
+test('packaged human-control capture displays the indicator and returns only observed method and status', { timeout: 60000 }, async t => {
+  const gates = new Map();
+  const seen = new Set();
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/gate-')) {
+      gates.set(req.url, () => res.end());
+      return;
+    }
+    if (req.url.startsWith('/PRIVATE-')) {
+      seen.add(req.url);
+      res.writeHead(req.url.endsWith('first') ? 418 : 409);
+      res.end();
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html');
+    res.end(`<!doctype html><title>Handoff fixture</title><script>
+      for (const stage of ['first','second']) fetch('/gate-' + stage).then(() => fetch('/PRIVATE-' + stage, {method:'POST'}));
+    </script>`);
+  });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const context = await connectionEnvironment(t);
+  context.env.WB_HANDOFF_HTTP = '1';
+  const connection = await plainClient(t, context);
+  const tabId = tabOf(await connection.call({ action: 'open', url: `http://127.0.0.1:${server.address().port}/` }));
+  await until(() => gates.size === 2, 'both fixture gates');
+  assert.match(textOf(await connection.call({ action: 'handoff', tabId })), /mode native-handoff/);
+  const state = async () => dataOf(await connection.call({ action: 'list_tabs' })).tabs.find(tab => tab.tabId === tabId);
+  await withFixtureToolbar(context, tabId, async (clickToolbar, toolbarStatus) => {
+    await until(async () => /HTTP/.test(await toolbarStatus()), 'capture indicator in selected tab');
+    gates.get('/gate-first')();
+    await until(() => seen.has('/PRIVATE-first'), 'handoff request');
+    await delay(250);
+    await until(() => clickToolbar('stop'), 'toolbar Stop');
+    await until(async () => (await state()).paused === 'explicit-stop', 'Stop takes effect');
+    await until(async () => { const status = await toolbarStatus(); return status && !status.includes('HTTP'); }, 'capture indicator removed');
+    gates.get('/gate-second')();
+    await until(() => seen.has('/PRIVATE-second'), 'stopped request');
+    await until(() => clickToolbar('resume'), 'toolbar return');
+    await until(async () => { const tab = await state(); return tab.mode === 'automation' && !tab.paused; }, 'trusted return');
+  });
+  const result = await connection.call({ action: 'network', tabId });
+  assert.doesNotMatch(textOf(result), /PRIVATE-/);
+  assert.deepEqual((dataOf(result).handoffHttp.rows ?? []).filter(row => row.method === 'POST'), [{ method: 'POST', status: 418 }]);
+});
 
 test('packaged fixture traffic stays opt-in and confined to one temporary tab', { timeout: 60000 }, async t => {
   const site = await trafficFixture();
@@ -300,7 +350,9 @@ for (const engine of ['camoufox', 'electron']) {
     assert.ok(enabled.descriptor.inputSchema.properties.inspection);
     const site = await inspectionFixture();
     t.after(() => site.close());
-    const tabId = tabOf(await enabled.call({ action: 'open', url: site.url + '/' }));
+    const opened = await enabled.call({ action: 'open', url: site.url + '/' });
+    assert.equal(opened.isError, false, textOf(opened));
+    const tabId = tabOf(opened);
     const id = await verifyInspection(async args => {
       const result = await enabled.call({ action: 'network', tabId, ...args });
       assert.equal(result.isError, false, textOf(result));

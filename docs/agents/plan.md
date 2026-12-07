@@ -20,7 +20,7 @@ they map to are named per phase.
 | ID | Scope | Fiddler work it covers | Starts after | Changes |
 | --- | --- | --- | --- | --- |
 | F4 | Remaining full-fidelity inspection: wire-complete headers and arbitrary entity bytes; unmasked cookie/token values require a separate credential-access design. R28 covers engine-source comparison, original sample reads, masked projections, bounded message decoding and search. Binary WebSocket messages and schema-aware decoding need engine or schema evidence | Inspectors, Filters, Find, Compare, Sanitization | now | `src/browser/devtools/{recorder,evidence,query}.mjs`, `src/browser/common/redact.mjs`, masking rules in `contracts.md` |
-| F3 | Recording during human control by registration opt-in, shown in the toolbar while it is on | Login traffic capture | F4, which decides what such records may show | `src/browser/electron/presentation.mjs`, `src/browser/camoufox/presentation.mjs`, `src/browser/devtools/privacy.mjs`, `contracts.md` privacy and handoff rules, AC8 |
+| F3 | Method/status pairs during native handoff are available by registration opt-in with a toolbar indicator. Full login transaction inspection remains open | Login traffic capture | F4, which decides what such records may show | `src/browser/electron/presentation.mjs`, `src/browser/camoufox/presentation.mjs`, `src/browser/devtools/privacy.mjs`, `contracts.md` privacy and handoff rules, AC8 |
 | F2 | Capture outside the owned browser: local MITM proxy (explicit, system, terminal, remote device, reverse proxy), local root CA installed as a user step, per-process capture, the user's usual browser | Capture modes, HTTPS decryption | now | a proxy process in `architecture.md`, packaging and notices, a decision, live and package tests |
 | F5 | Save and share: raw session save and reopen, .saz and HAR import and export, password protection, a shared report service with users and rights, an end-user capture tool built on F2. HAR 1.2 metadata import and masked HAR export. Case HTTP marks and comments, selected HTTP counts, duration summaries and waterfalls are available in sealed case reports | Snapshots, sharing, Reporter, statistics | F2 | `src/browser/analysis/export.mjs`, `src/shared/analysis/case-report.mjs`, packaging |
 | P2 | Verify the packaged snapshot and case evidence workflow, including socket histories, literal search, cookie attributes, correlation policy and report waterfalls | WebSocket inspector, Find | any time | R25 files |
@@ -32,8 +32,7 @@ is hosted.
 
 ## X1 macOS and Linux
 
-The package and its verification are Windows-only today because these parts are
-Windows-specific; each needs a counterpart verified on the target system:
+The Windows package is the reference. Linux x86_64 validation uses WSL2 Ubuntu. No macOS verification host is available for this release:
 
 | Part | Windows today | Needed |
 | --- | --- | --- |

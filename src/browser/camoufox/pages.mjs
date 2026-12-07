@@ -1,5 +1,6 @@
 import { captureInspectionResponse } from '../devtools/inspection.mjs';
-import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
+import { handoffHttpMode } from '../devtools/handoff-http.mjs';
+import { handoffHttpEnabled, inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import path from 'node:path';
 import { bounded, pause } from '../../shared/async.mjs';
 import { DevToolsRecorder } from '../devtools/recorder.mjs';
@@ -176,6 +177,7 @@ export class PageRegistry {
         : typeof sid === 'string' && sid.startsWith('rdp:shared_worker') ? 'shared_worker'
           : typeof sid === 'string' && (sid.startsWith('worker:') || sid.startsWith('rdp:worker')) ? 'worker' : 'iframe'),
       profile.devtoolsPrivacy, inspectionRegistration.enabled ? entry => captureInspectionResponse(p, entry) : undefined, this.host.policy.correlationHeaders,
+      handoffHttpEnabled ? () => handoffHttpMode(p, p.visible && runtime.activeTabId === p.id && runtime.toolbar?.mounted) : undefined,
     );
     p.driver = new CamoufoxFrameDriver({
       page: p, process: runtime.proc, sessionId, rdp: runtime.rdp,

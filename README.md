@@ -257,6 +257,8 @@ Electron supports the tab-based HTTP report and reports investigation as
 
 ---
 
+Set `WB_HANDOFF_HTTP=1` on a registration to record up to 32 HTTP outcomes per tab while the person has control. The toolbar shows the setting. After returning control, call `browse` with `{"action":"network","tabId":"t1"}` to see the original observed method and status (or failure) in `handoffHttp`. Stop suspends this collection. URLs, credentials and bodies from handoff stay private.
+
 Set `WB_INSPECTION=1` on a registration to inspect masked traffic. List `browse` network rows, then pass `{"action":"network","tabId":"t1","id":"n1","inspection":{"op":"read","view":"hex"}}`. Use `side:"request"` for submitted data, `op:"compare",otherId:"n2"` for two rows, or omit the outer id and use `{"op":"search","header":"content-type","body":"example"}` for literal matches. Pass the returned `nextBefore` as `before` for older rows. Hex labels identify entity bytes or projected UTF-8. Binary codecs expose structure. Comparison checks the original header values and body from two records in this tab. A token rotation can give `verdict:"different"` even when `visibleVerdict:"visible-equal"`. Inspect `source.headers.changedNames` and `source.body` for the evidence. Use `view:"source"` for unchanged original text or `view:"source-hex"` for its verified bytes. A decoded CDP string has no original hex. Protected values and opaque binaries can be compared by their private fingerprints.
 
 Use `WB_MASK_FIELDS=x-customer,account` on the MCP registration to mask additional HTTP headers and JSON fields. Unstructured bodies are withheld when field rules are set.

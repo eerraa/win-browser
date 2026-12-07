@@ -1,6 +1,7 @@
 export const CONTROL_STRINGS = Object.freeze({
   en: Object.freeze({
     lang: 'en',
+    handoffHttp: 'You have control · HTTP method/status capture enabled',
     automation: 'Agent active',
     elevated: 'Elevated active',
     native: 'You have control',
@@ -35,6 +36,7 @@ export const CONTROL_STRINGS = Object.freeze({
   }),
   ko: Object.freeze({
     lang: 'ko',
+    handoffHttp: '직접 조작 · HTTP 메서드/상태 기록 설정됨',
     automation: '에이전트 자동화 중',
     elevated: '권한 상승 자동화 중',
     native: '직접 조작 중',

@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { fail } from '../../shared/contract.mjs';
+import { handoffHttpEnabled } from '../../shared/inspection-policy.mjs';
 import { CONTROL_STRINGS, controlStrings } from '../../shared/ui-strings.mjs';
 
 const STRINGS = CONTROL_STRINGS;
@@ -562,6 +563,7 @@ export class ChromeToolbarClient extends EventEmitter {
     this.locale = locale;
   }
 
+  get mounted() { return this.active && this.#installed && this.#eventClients.size > 0; }
   get active() { return !this.headless && !this.#closed; }
 
   #broadcast(payload) {
@@ -838,7 +840,7 @@ export class CamoufoxPresentation {
     this.onSync();
   }
 
-  barEntry({ title = '', url = '', browsingContextId = null } = {}) {
+  barEntry({ title = '', url = '', browsingContextId = null, captureStopped = false } = {}) {
     const s = this.strings;
     const elevated = this.isElevated();
     let status = elevated ? s.elevated : s.automation;
@@ -847,7 +849,7 @@ export class CamoufoxPresentation {
     let stopEnabled = true;
 
     if (this.mode === 'native-handoff') {
-      status = s.native;
+      status = captureStopped && handoffHttpEnabled ? s.stopped : handoffHttpEnabled ? s.handoffHttp : s.native;
       primaryText = s.returnAgent;
       primaryAction = 'resume';
     } else if (this.mode === 'returning') {
