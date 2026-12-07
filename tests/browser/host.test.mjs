@@ -2209,12 +2209,14 @@ test('agent windows open inactive; an agent handoff only flashes; focus emulatio
   const emulation = [];
   send = async (method, params) => { if (method === 'Emulation.setFocusEmulationEnabled') emulation.push(params.enabled); return {}; };
   try {
-    assert.equal(tab.frame.placements, 1);
+    assert.equal(tab.frame.inactiveShows, 1);
+    assert.equal(tab.frame.placements ?? 0, process.platform === 'win32' ? 1 : 0);
     assert.equal(tab.frame.isFocused(), false, 'opening never activates the window');
     await call({ action: 'hide', tabId });
     await call({ action: 'show', tabId });
     await call({ action: 'show', tabId });
-    assert.equal(tab.frame.placements, 2, 'only hidden windows are placed');
+    assert.equal(tab.frame.inactiveShows, 2, 'an already visible window is left alone');
+    assert.equal(tab.frame.placements ?? 0, process.platform === 'win32' ? 2 : 0);
     assert.equal(tab.frame.isFocused(), false, 'show never activates the window');
     await call({ action: 'handoff', tabId });
     assert.equal((await call({ action: 'list_tabs' })).tabs[0].mode, 'native-handoff');
@@ -2515,7 +2517,12 @@ test('uploads take local files only: network and device paths are refused before
     }
     assert.deepEqual(applied, []);
     const indirect = `${dataDir}\\sub\\..\\upload.txt`;
-    assert.equal((await call({ action: 'upload', tabId, ref, files: [indirect] })).disposition, 'executed');
+    if (process.platform === 'linux') {
+      await assert.rejects(call({ action: 'upload', tabId, ref, files: [`${dataDir}/sub/../upload.txt`] }),
+        { code: 'INVALID_UPLOAD_FILE' });
+    }
+    const selected = process.platform === 'win32' ? indirect : file;
+    assert.equal((await call({ action: 'upload', tabId, ref, files: [selected] })).disposition, 'executed');
     assert.deepEqual(applied, [[await realpath(file)]]);
   } finally {
     send = async () => ({}); page.nodes = [];

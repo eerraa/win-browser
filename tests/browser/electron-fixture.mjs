@@ -127,7 +127,11 @@ export class BrowserWindow extends EventEmitter {
   isFocused() { return !!this.activated; }
   flashFrame(flag) { this.flashing = flag; }
   show() { this.visible = true; this.activated = true; this.emit('show'); }
-  showInactive() { this.visible = true; this.emit('show'); }
+  showInactive() {
+    this.inactiveShows = (this.inactiveShows ?? 0) + 1;
+    this.visible = true;
+    this.emit('show');
+  }
   hide() { this.visible = false; this.emit('hide'); }
   loadURL(url) { return this.webContents.loadURL(url); }
   destroy() {
