@@ -7,7 +7,7 @@ import { fail, validateArgs } from '../shared/contract.mjs';
 import { analysisEnabled, authorityMode, automationMode, engineMode, pluginData } from '../shared/paths.mjs';
 import { analysisResult, analysisTool, browserTool, connectionInstructions, errorResult, toolResult } from './tool.mjs';
 
-const VERSION = '0.8.2';
+const VERSION = '0.9.0';
 
 async function main() {
   const root = path.resolve(path.dirname(process.argv[1]), '..');

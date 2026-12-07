@@ -47,11 +47,11 @@ flowchart LR
 
 ### 1. Windows x64 패키지 다운로드 및 해시 확인
 
-[GitHub Releases](https://github.com/eerraa/win-browser/releases/latest)에서 `win-browser-v0.8.1-windows-x64.zip`과 `.sha256` 파일을 내려받아 검증한 뒤 원하는 경로(예: `C:\Tools\win-browser`)에 압축을 풉니다.
+[GitHub Releases](https://github.com/eerraa/win-browser/releases/latest)에서 `win-browser-v0.9.0-windows-x64.zip`과 `.sha256` 파일을 내려받아 검증한 뒤 원하는 경로(예: `C:\Tools\win-browser`)에 압축을 풉니다.
 
 ```powershell
-(Get-FileHash .\win-browser-v0.8.1-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-Get-Content .\win-browser-v0.8.1-windows-x64.zip.sha256
+(Get-FileHash .\win-browser-v0.9.0-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+Get-Content .\win-browser-v0.9.0-windows-x64.zip.sha256
 ```
 
 ### 2. 고정 Camoufox 158 런타임 1회 설치
