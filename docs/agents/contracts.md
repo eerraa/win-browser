@@ -175,6 +175,8 @@ A Camoufox registration with `WB_TRAFFIC_FIXTURE` admits one exact canonical HTT
 
 An original completed fixture GET with a server-declared `X-WB-Fixture-Data: replayable` response can be sent once from its network ID. Require a current same-document record with no recorded authorization, cookie or body, exclude cached and synthetic sources, use an isolated browser GET with credentials omitted, redirects refused and a selected text or JSON Accept header. Consume the source before dispatch and correlate the new `replayOf` with a single-use request marker. The tab budget is 16 sends.
 
+Download throttling binds the pinned DevTools throttle manager to a single intercepted data channel. The byte rate applies to that transfer alone and ends on completion, disarm or a privacy boundary.
+
 A request breakpoint signals its rule ID and leaves the action lane available. One explicit resolution continues, closes or fulfils it. An expired breakpoint cancels the request. A delayed request waits at most three seconds within the rule lifetime. Script runs and armed breakpoints exclude each other.
 
 Stop, handoff, navigation, visibility loss and close retire the rule. Before disabling interception, cancel requests held by Firefox in the same browser task. A failed cancellation keeps the rule retired. Resume requires a fresh arm. Mark attempted effects in network evidence, including an uncertain acknowledgement. A simulated session cannot confirm a server fault. The existing temporary-session publication rule applies.

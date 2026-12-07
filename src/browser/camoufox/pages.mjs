@@ -128,6 +128,9 @@ export class PageRegistry {
           p.trafficWorkerSeen = true;
           this.connection.traffic.invalidate(p);
         }
+        if ((method === 'Network.requestFinished' || method === 'Network.requestFailed') && p.trafficRule?.throttled === params.requestId) {
+          this.connection.traffic.invalidate(p);
+        }
         const modifiedBy = method === 'Network.requestWillBeSent' ? this.connection.traffic.request(p, params) : undefined;
         const source = method === 'Network.requestWillBeSent' && fixtureSource(p, params, this.connection.traffic.endpoint);
         p.driver.onMessage(method, modifiedBy || source ? { ...params, ...source, modifiedBy } : params);

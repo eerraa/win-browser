@@ -5,6 +5,10 @@ export async function trafficFixture() {
   let received = 0;
   const server = http.createServer((req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    if (req.url === '/payload' || req.url === '/other-payload') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(Buffer.alloc(128 * 1024, 65));
+      return;
+    }
     if (req.url === '/sample') {
       received++;
       res.writeHead(200, { 'Content-Type': 'text/plain', 'X-WB-Fixture-Data': 'replayable' }).end('original sample');

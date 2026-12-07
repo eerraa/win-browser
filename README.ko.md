@@ -164,6 +164,8 @@ MCP 도구 `browse`가 33개 action을 제공합니다.
 
 Camoufox 등록에 `WB_TRAFFIC_FIXTURE`를 지정합니다. 값은 `http://127.0.0.1:8080/sample`처럼 포트와 데이터 경로를 포함한 주소입니다. 임시 세션에서 같은 출처의 페이지를 열고 `traffic`에 `{"action":"arm","tabId":"t1","body":"점검 중"}`을 보내면 해당 탭의 다음 GET fetch 또는 XHR 한 건에 대체 응답을 전달합니다. `browse network`에서 `modifiedBy`를 확인할 수 있습니다. 규칙은 30초 뒤 또는 Stop·제어권 인계 시 해제됩니다. 지연은 `effect:"delay"`와 `delayMs`(1~3000), 연결 취소는 `effect:"close"`, 요청 중단점은 `effect:"break"`로 지정합니다. 중단점 신호가 오면 `action:"resolve"`에 탭 ID, 규칙 ID와 `effect:"continue"`, `"close"`, `"fulfill"` 중 하나를 보냅니다.
 
+다운로드 한 건을 제한하려면 `effect:"throttle"`과 `bytesPerSecond`(16384~16777216)를 지정합니다. 같은 탭의 다른 요청은 원래 속도를 유지합니다.
+
 공개 테스트 응답에 서버가 `X-WB-Fixture-Data: replayable`을 보낸 경우 `traffic`에 `{"action":"send","tabId":"t1","from":"n2","accept":"application/json"}`을 보내면 인증 정보 없이 GET 한 건을 전송합니다. 새 기록의 `replayOf`가 출처를 가리킵니다.
 
 ## DevTools 분석 켜기

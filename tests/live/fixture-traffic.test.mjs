@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { bounded } from '../../src/shared/async.mjs';
 import { camoufoxExecutable } from '../../src/shared/paths.mjs';
-import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
+import net from 'node:net';
+import { once } from 'node:events';
+import { FirefoxRdpClient, FirefoxRdpTransport } from '../../src/browser/camoufox/rdp.mjs';
 import { cancelPageInterception } from '../../src/browser/camoufox/traffic-fence.mjs';
 import { CamoufoxHost } from '../../src/browser/camoufox/host.mjs';
 import { CamoufoxProcess } from '../../src/browser/camoufox/juggler.mjs';
@@ -116,6 +118,34 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
   await waitReady(target);
   await waitText(target, 'cancelled');
   assert.equal(site.received, 2);
+
+  const transport = new FirefoxRdpTransport(net.createConnection({ host: '127.0.0.1', port: browserProcess.rdpPort }));
+  try {
+    await bounded(once(transport, 'greeting'), 3000, 'fixture RDP greeting');
+    const { tabs } = await transport.request('root', 'listTabs');
+    const actor = tabs.find(tab => tab.url === url + '/target').actor;
+    const { actor: watcher } = await transport.request(actor, 'getWatcher', { isServerTargetSwitchingEnabled: true });
+    await transport.request(watcher, 'watchResources', { resourceTypes: ['network-event'] });
+    const { network } = await transport.request(watcher, 'getNetworkParentActor');
+    const measure = async (tab, resource) => {
+      const expression = `(async () => { const t = performance.now(); const r = await fetch(${JSON.stringify(resource)}); const bytes = await r.arrayBuffer(); return { bytes: bytes.byteLength, ms: performance.now() - t }; })()`;
+      const { value } = await browse({ action: 'evaluate', tabId: tab.tabId, expression });
+      assert.equal(value.bytes, 128 * 1024);
+      return value.ms;
+    };
+    await transport.request(network.actor, 'setNetworkThrottling', { options: { latency: 0, downloadThroughput: 65536, uploadThroughput: 65536 } });
+    const configured = await transport.request(network.actor, 'getNetworkThrottling');
+    assert.equal(configured.state.downloadThroughput, 65536);
+    const targetMs = await measure(target, '/payload');
+    const siblingMs = await measure(control, '/payload');
+    const otherPathMs = await measure(target, '/other-payload');
+    await transport.request(network.actor, 'clearNetworkThrottling');
+    const restoredMs = await measure(target, '/payload');
+    console.log('Fixture 128 KiB, ms', { targetMs, siblingMs, otherPathMs, restoredMs });
+    assert.ok(Math.min(targetMs, otherPathMs) > 750 && Math.max(siblingMs, restoredMs) < Math.min(targetMs, otherPathMs) / 2);
+  } finally {
+    transport.close();
+  }
 });
 
 test('fixture traffic through the host marks only the synthetic response and expires across Stop', { timeout: 60000 }, async t => {
@@ -193,4 +223,49 @@ test('fixture traffic through the host marks only the synthetic response and exp
   await assert.rejects(traffic({ ...resolution, ruleId: stopped.ruleId }), { code: 'AUTOMATION_PAUSED' });
   await browse({ action: 'handoff', tabId: a.tabId });
   assert.equal(site.received, 5);
+});
+
+test('registered fixture bandwidth limits only the selected data request', { timeout: 45000 }, async t => {
+  const site = await trafficFixture();
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'wb-cfx-live-'));
+  const host = new CamoufoxHost({ dataDir, executablePath: camoufoxExecutable(process.cwd()).executablePath,
+    headless: true, trafficEndpoint: new URL('/payload', site.origin), onRevokeConnection() {} });
+  t.after(async () => {
+    try { await host.close(); } finally {
+      await site.close();
+      await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+  const caller = { sessionId: 'fixture', callId: 'rate', signal: new AbortController().signal, assertLive() {} };
+  const browse = args => host.execute(args, caller);
+  const { sessionId } = await browse({ action: 'create_session', name: 'bandwidth' });
+  const { tabId } = await browse({ action: 'open', sessionId, url: site.origin });
+  const control = await browse({ action: 'open', sessionId, url: site.origin });
+  const measure = id => browse({ action: 'evaluate', tabId: id, expression:
+    `Promise.all(['/payload','/other-payload'].map(async url => {
+      const t = performance.now(); const body = await (await fetch(url)).arrayBuffer();
+      return { ms: performance.now() - t, bytes: body.byteLength };
+    }))` });
+  const { ruleId } = await host.traffic({ action: 'arm', tabId, effect: 'throttle', bytesPerSecond: 65536 }, caller);
+  const [target, sibling] = await Promise.all([measure(tabId), measure(control.tabId)]);
+  const restored = await measure(tabId);
+  const [limited, other] = target.value;
+  const times = { limited, other, sibling: sibling.value, restored: restored.value };
+  console.log('Fixture channel bandwidth', times);
+  for (const measurement of [limited, other, ...sibling.value, ...restored.value]) assert.equal(measurement.bytes, 128 * 1024);
+  assert.ok(limited.ms > 750 && [other, ...sibling.value, ...restored.value].every(item => item.ms < limited.ms / 2));
+  const rows = (await browse({ action: 'network', tabId })).rows.filter(row => row.modifiedBy?.ruleId === ruleId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].modifiedBy.outcome, 'throttled');
+  await host.traffic({ action: 'arm', tabId, effect: 'throttle', bytesPerSecond: 16384 }, caller);
+  const inFlight = measure(tabId).catch(() => null);
+  await bounded((async () => {
+    while (!(await browse({ action: 'network', tabId })).rows.some(row => row.modifiedBy?.bytesPerSecond === 16384)) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  })(), 3000, 'active fixture transfer');
+  const since = performance.now();
+  await browse({ action: 'handoff', tabId });
+  await inFlight;
+  assert.ok(performance.now() - since < 4000, 'handoff releases the active 8-second transfer');
 });

@@ -1,7 +1,7 @@
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { validateTraffic } from '../../shared/fixture-traffic.mjs';
 import { sendFixture } from './fixture-replay.mjs';
-import { cancelPageInterception } from './traffic-fence.mjs';
+import { cancelPageInterception, throttleFixtureDownload } from './traffic-fence.mjs';
 
 export class FixtureTraffic {
   #sequence = 0;
@@ -117,7 +117,14 @@ export class FixtureTraffic {
     page.profile.simulatedTraffic = true;
     rule.held = params.requestId;
     rule.mark = { ruleId: rule.id, effect: rule.args.effect, outcome: 'held' };
-    if (rule.args.effect === 'break') {
+    if (rule.args.effect === 'throttle') {
+      rule.throttled = rule.held;
+      rule.held = null;
+      rule.mark.bytesPerSecond = rule.args.bytesPerSecond;
+      rule.mark.outcome = 'dispatched';
+      throttleFixtureDownload(page.runtime.rdp, page.targetId, params.requestId, this.endpoint.href, rule.args.bytesPerSecond)
+        .then(() => { rule.mark.outcome = 'throttled'; }, () => { rule.mark.outcome = 'uncertain'; this.invalidate(page); });
+    } else if (rule.args.effect === 'break') {
       this.registry.signal(page, { kind: 'state', state: 'fixture request held ' + rule.id });
       page.settleInterrupt?.('fixture-breakpoint');
     } else if (rule.args.effect === 'delay') {

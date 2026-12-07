@@ -12,7 +12,7 @@ export function fixtureEndpoint(env = process.env) {
   return url;
 }
 
-const effects = ['fulfill', 'close', 'delay', 'break'];
+const effects = ['fulfill', 'close', 'delay', 'break', 'throttle'];
 export const trafficTool = {
   name: 'traffic',
   description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A breakpoint signals its ruleId; resolve once to continue, close or fulfill. Stop and handoff discard rules and cancel held requests. Read modifiedBy in browse network. Send one credential-free GET from an eligible network record using from and optional accept; the fixture response must have opted in with X-WB-Fixture-Data: replayable.',
@@ -20,6 +20,7 @@ export const trafficTool = {
     properties: { action: { type: 'string', enum: ['arm', 'resolve', 'disarm', 'send'] }, tabId: { type: 'string' },
       effect: { type: 'string', enum: [...effects, 'continue'] }, ruleId: { type: 'string' },
       from: { type: 'string' }, accept: { type: 'string', enum: ['text/plain', 'application/json'] },
+      bytesPerSecond: { type: 'integer', minimum: 16384, maximum: 16777216 },
       delayMs: { type: 'integer', minimum: 1, maximum: 3000 },
       body: { type: 'string', maxLength: 8192 }, mime: { type: 'string', enum: ['text/plain', 'application/json'] },
       status: { type: 'integer', minimum: 200, maximum: 599 } } },
@@ -46,6 +47,12 @@ export function validateTraffic(args) {
     } else if (action !== 'arm' || !effects.includes(effect)) invalid();
     allowed.add('effect');
     result.effect = effect;
+    if (effect === 'throttle') {
+      const rate = args.bytesPerSecond;
+      if (!Number.isInteger(rate) || rate < 16384 || rate > 16777216) invalid();
+      allowed.add('bytesPerSecond');
+      result.bytesPerSecond = rate;
+    }
     if (effect === 'delay') {
       if (!Number.isInteger(delayMs) || delayMs < 1 || delayMs > 3000) invalid();
       allowed.add('delayMs');
