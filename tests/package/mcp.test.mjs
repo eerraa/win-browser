@@ -171,7 +171,7 @@ test('packaged reverse HTTP capture forwards external client bytes and reports c
   });
   await new Promise(resolve => target.listen(0, '127.0.0.1', resolve));
   t.after(() => { target.closeAllConnections(); target.close(); });
-  const child = spawn(executable, ['--reverse-http', '0', String(target.address().port)], { stdio: 'pipe', windowsHide: true });
+  const child = spawn(executable, ['--local-http-proxy', '0', String(target.address().port)], { stdio: 'pipe', windowsHide: true });
   const ended = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
   t.after(() => { child.stdin.end(); if (child.exitCode === null) child.kill(); });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -193,7 +193,18 @@ test('packaged reverse HTTP capture forwards external client bytes and reports c
   const event = await next();
   assert.deepEqual(event, { method: 'POST', status: 201, complete: true, requestBodyBytes: 7, responseBodyBytes: 7, elapsedMs: event.elapsedMs });
   assert.ok(Number.isInteger(event.elapsedMs) && event.elapsedMs >= 0);
-  assert.equal(received, 1);
+  const upstreamHost = '127.0.0.1:' + target.address().port;
+  const forwarded = await new Promise((resolve, reject) => {
+    const req = http.request(listening, { path: 'http://' + upstreamHost + '/test?hidden=SAMPLE',
+      method: 'POST', headers: { host: upstreamHost } }, resolve);
+    req.on('error', reject);
+    req.end(body);
+  });
+  const explicitBody = [];
+  for await (const chunk of forwarded) explicitBody.push(chunk);
+  assert.deepEqual(Buffer.concat(explicitBody), body);
+  assert.equal((await next()).complete, true);
+  assert.equal(received, 2);
   await new Promise(resolve => target.close(resolve));
   assert.equal((await fetch(listening)).status, 502);
   const failed = await next();

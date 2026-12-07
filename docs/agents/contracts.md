@@ -283,7 +283,7 @@ Reasons: D4, D6, D10.
 
 ## External HTTP reverse proxy
 
-The operator starts a standalone listener on IPv4 loopback with a fixed IPv4 loopback destination. Clients explicitly address the listener. Origin-form HTTP requests preserve entity bytes, use the destination Host and remove hop-by-hop headers. Both endpoints use HTTP/1 framing. CONNECT, protocol upgrades, foreign Host and cross-site browser requests are refused. No redirects or retries are initiated by the proxy. A request already forwarded may have taken effect if the client disconnects.
+The operator starts a standalone listener on IPv4 loopback with a fixed IPv4 loopback destination. Clients explicitly address the listener. The `--local-http-proxy` alias also accepts absolute-form HTTP requests addressed to the configured upstream; the authority in Host and the request target must agree. Strip just the authority prefix to preserve the original path and query bytes. Origin-form HTTP requests preserve entity bytes, use the destination Host and remove hop-by-hop headers. Both endpoints use HTTP/1 framing. CONNECT, protocol upgrades, foreign Host and cross-site browser requests are refused. No redirects or retries are initiated by the proxy. A request already forwarded may have taken effect if the client disconnects.
 
 Each accepted request writes one JSON outcome with method, upstream status or null, completion, observed entity-byte counts and elapsed milliseconds. A generated 502 has no upstream status. Logging excludes URLs, field values and bodies. The process admits up to 64 concurrent connections. When output is backpressured it returns 503 to new requests until the reader catches up. End standard input or stop the launcher to close the listener and its active connections.
 

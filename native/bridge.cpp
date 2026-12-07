@@ -60,7 +60,7 @@ int wmain(int argc, wchar_t** argv) {
   const bool setupCamoufox = !std::wcscmp(argv[1], L"--setup-camoufox");
   const bool reports = !std::wcscmp(argv[1], L"--serve-reports");
   const bool archive = !std::wcscmp(argv[1], L"--archive");
-  const bool reverseHttp = !std::wcscmp(argv[1], L"--reverse-http");
+  const bool reverseHttp = !std::wcscmp(argv[1], L"--reverse-http") || !std::wcscmp(argv[1], L"--local-http-proxy");
   const bool mcpMode = !std::wcscmp(argv[1], L"--mcp");
   const wchar_t* script = browserElectron ? L"companion.cjs"
     : browserCamoufox ? L"companion-camoufox.cjs"

@@ -31,3 +31,29 @@ test('local reverse capture marks a truncated upstream reply incomplete and resp
   assert.deepEqual([event.complete, event.status, event.responseBodyBytes], [false, 200, 3]);
   assert.equal(received, 1);
 });
+
+test('explicit proxy accepts only absolute requests to its configured upstream and preserves the request target', async t => {
+  const target = http.createServer((req, res) => res.end(req.url));
+  const start = async server => {
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    return server.address().port;
+  };
+  const upstreamPort = await start(target);
+  const proxyPort = await start(reverseHttpServer(upstreamPort, () => {}));
+  const host = '127.0.0.1:' + upstreamPort;
+  const read = async (url, authority) => {
+    const response = await new Promise((resolve, reject) => {
+      const req = http.get({ hostname: '127.0.0.1', port: proxyPort, path: url, headers: { host: authority } }, resolve);
+      req.on('error', reject);
+    });
+    let text = '';
+    for await (const chunk of response) text += chunk;
+    return [response.statusCode, text];
+  };
+  const path = '/a/../b?q=%2f&x=2';
+  assert.deepEqual(await read('http://' + host + path, host), [200, path]);
+  assert.deepEqual(await read('http://example.invalid/a', host), [403, '']);
+  assert.deepEqual(await read('http://' + host + path, 'example.invalid'), [403, '']);
+});

@@ -13,10 +13,18 @@ function endToEnd(headers) {
 export function reverseHttpServer(upstreamPort, record, canRecord = () => true) {
   const server = http.createServer((request, response) => {
     const listener = '127.0.0.1:' + server.address().port;
-    if (request.headers.host !== listener || !methods.has(request.method)
-      || !request.url.startsWith('/') || request.url.startsWith('//')
+    const destination = '127.0.0.1:' + upstreamPort;
+    const host = request.headers.host;
+    let target = request.url;
+    if (host !== listener) {
+      const allowed = host === destination || (upstreamPort === 80 && host === '127.0.0.1');
+      const prefix = 'http://' + host;
+      if (!allowed || !target.startsWith(prefix + '/')) target = '';
+      else target = target.slice(prefix.length);
+    }
+    if (!methods.has(request.method) || !target.startsWith('/') || target.startsWith('//') || target.includes('#')
       || request.headers['sec-fetch-site'] === 'cross-site'
-      || (request.headers.origin && request.headers.origin !== 'http://' + listener)) {
+      || (request.headers.origin && request.headers.origin !== 'http://' + host)) {
       response.writeHead(403, { connection: 'close' }).end();
       return;
     }
@@ -27,7 +35,7 @@ export function reverseHttpServer(upstreamPort, record, canRecord = () => true) 
     const start = performance.now();
     let sent = 0, received = 0, status = null;
     const upstream = http.request({ hostname: '127.0.0.1', port: upstreamPort, method: request.method,
-      path: request.url, agent: false, headers: { ...endToEnd(request.headersDistinct), host: '127.0.0.1:' + upstreamPort } });
+      path: target, agent: false, headers: { ...endToEnd(request.headersDistinct), host: destination } });
     function failed() {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) response.destroy();
