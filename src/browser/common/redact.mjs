@@ -181,3 +181,7 @@ export function redactBody(text, max) {
     return redactText(/content-disposition:/i.test(head) ? redactMultipart(head) : head);
   });
 }
+
+export function containsVisible(text, term) {
+  return String(text).toLowerCase().split(/\[redacted\]|…\(\+\d+\)/).some(part => part.includes(term.toLowerCase()));
+}

@@ -175,6 +175,13 @@ test('investigation preserves masked structural evidence and separates missing m
   f.finish('before');
   const a = await f.capture({ bodies: true });
   const before = f.list(a.snapshotId).rows[0].id;
+  const search = text => f.list(a.snapshotId, 'network', { filter: { text } });
+  assert.deepEqual(search('NoRmAl').rows.map(row => row.id), [before]);
+  assert.equal(search('details').total, 1);
+  assert.equal(search('Content-TYPE').total, 1);
+  assert.equal(search('SECRET_JSON').total, 0);
+  assert.equal(search('[redacted]').total, 0);
+  assert.equal(search('normal').searchScope, 'retained-masked-evidence');
   body.value = 'text';
   delete body.deep;
   f.prepare('after', { post: { details: [1, 2], secret: 'SECRET_JSON' }, status: 422 });

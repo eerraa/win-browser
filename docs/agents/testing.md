@@ -205,7 +205,7 @@ from evidence and comparisons and unknown in the HAR.
 | Layer | Checks |
 | --- | --- |
 | Core units | `tests/shared/contract.test.mjs`: action shapes, capability refusals, instruction budget, R23 registrations |
-| Browser units | `tests/browser/investigation.test.mjs`: normalized cursors, immutable evidence after recorder eviction, byte budgets, masked comparisons, Firefox stack normalization, late-event attribution, unchanged `browse` rows, map bounds, linked-path refusals; body and file work cancelled and snapshot publication blocked across privacy, navigation and eviction boundaries and for temporary sessions |
+| Browser units | `tests/browser/investigation.test.mjs`: masked snapshot text search, normalized cursors, immutable evidence after recorder eviction, byte budgets, masked comparisons, Firefox stack normalization, late-event attribution, unchanged `browse` rows, map bounds, linked-path refusals; body and file work cancelled and snapshot publication blocked across privacy, navigation and eviction boundaries and for temporary sessions |
 | Live Camoufox | `tests/live/investigation.test.mjs`: exact original coordinates, zero source-map network requests, distinct missing and ambiguous sources; snapshot creation interrupted by toolbar Stop and `browse` handoff, then toolbar Resume re-reads completed evidence |
 | Live Electron | `tests/live/analysis.test.mjs`: the HTTP bundle and capability behavior |
 | Fresh packaged MCP | `tests/package/mcp.test.mjs`: browser interaction, compare, source resolution, evidence retrieval and selected publication over stdio; opted-out discovery, a second connection, Stop and handoff refusals (clicked on the fixture's real toolbar), the Electron capability refusal beside R23 export |

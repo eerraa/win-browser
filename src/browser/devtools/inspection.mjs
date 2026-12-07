@@ -1,5 +1,6 @@
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { bounded } from '../../shared/async.mjs';
+import { containsVisible } from '../common/redact.mjs';
 import { inspectEntity, inspectResponse, responseEntity } from './inspection-entity.mjs';
 import { DEVTOOLS_LIMITS as L } from './limits.mjs';
 
@@ -49,10 +50,6 @@ function socketBody(entry, side, codec) {
   if (!latest) return { status: 'unavailable' };
   const body = codec && latest.text !== undefined ? inspectEntity({ text: latest.text, codec }) : latest;
   return { ...body, scope: 'latest-retained-frame', dropped: entry.ws.dropped };
-}
-
-function containsVisible(text, term) {
-  return String(text).toLowerCase().split(/\[redacted\]|…\(\+\d+\)/).some(part => part.includes(term.toLowerCase()));
 }
 
 function matchesHeader(headers, term) {

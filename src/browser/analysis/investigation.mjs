@@ -5,7 +5,7 @@ import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { compareRecords, recordCompareInput } from '../../shared/analysis/compare.mjs';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
 import { generatedScriptBytes, responseBody } from '../devtools/reads.mjs';
-import { redactClip } from '../common/redact.mjs';
+import { containsVisible, redactClip } from '../common/redact.mjs';
 import { resolveOperatorMap } from './source-maps.mjs';
 
 const jsonType = type => type === 'application/json' || /^application\/[^/]+\+json$/.test(type);
@@ -221,9 +221,21 @@ export function compareInputs(snapshot, row) {
   return recordCompareInput(records.get(row.id), records);
 }
 
+function containsEvidence(value, term) {
+  if (value == null) return false;
+  if (Array.isArray(value)) return value.some(item => containsEvidence(item, term));
+  if (typeof value === 'object') return Object.entries(value)
+    .some(([key, item]) => item != null && (containsVisible(key, term) || containsEvidence(item, term)));
+  return containsVisible(value, term);
+}
+
 function matchesFilter(filter, kind, row) {
   if (kind === 'console') return (!filter.level || filter.level === row.level)
-    && (!filter.text || row.message.toLowerCase().includes(filter.text));
+    && (!filter.text || containsEvidence([row.message, row.location, row.frames.map(frame =>
+      [frame.generated, frame.functionName, frame.mapping?.original])], filter.text));
+  if (filter.text && !containsEvidence([row.url, row.method, row.status, row.type, row.resource,
+    row.requestHeaders, row.responseHeaders, row.setCookieAttributes, row.correlation, row.errorSignals,
+    row.requestJson?.body, row.responseJson?.body], filter.text)) return false;
   if (filter.method && filter.method !== row.method.toUpperCase()) return false;
   if (filter.type && filter.type !== row.resource) return false;
   if (filter.path && !new URL(row.url).pathname.toLowerCase().includes(filter.path)) return false;
@@ -436,6 +448,7 @@ export class Investigation {
       rows.push(row);
     }
     return { snapshotId: snapshot.id, kind: args.kind, rows, total: matches.length,
+      ...(args.filter.text ? { searchScope: 'retained-masked-evidence' } : {}),
       next: index < matches.length ? this.#cursor(args, index) : null };
   }
 

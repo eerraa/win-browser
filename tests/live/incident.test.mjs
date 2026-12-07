@@ -82,6 +82,9 @@ test('real Camoufox cases correlate a withheld sign-in, compare tabs, reproduce 
   assert.deepEqual(comparison.errorCodes.after, ['ORDERS_SCOPE']);
   const detail = await analyze({ action: 'get', snapshotId: failing.snapshotId, id: bad.id });
   assert.deepEqual(detail.setCookieAttributes, { rows: [{ path: true, httponly: true, samesite: 'lax' }], omitted: 0 });
+  const searched = await analyze({ action: 'list', snapshotId: failing.snapshotId, kind: 'network', filter: { text: 'orders_scope' } });
+  assert.ok(searched.rows.some(row => row.id === bad.id));
+  assert.equal(searched.searchScope, 'retained-masked-evidence');
   assert.equal(detail.correlation.response['x-request-id'], site.log().find(line => line.errorCode === 'ORDERS_SCOPE').requestId);
   await browse({ action: 'close_tab', tabId: t1 });
   assert.equal((await analyze({ action: 'get', caseId: incident.caseId, id: ok.id })).status, 200);

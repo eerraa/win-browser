@@ -200,6 +200,7 @@ stay on disk after disconnect, and browser uploads refuse them.
    you want to compare. Both switches are optional. A snapshot holds up to 200
    terminal HTTP records and 200 console records from the tab.
 2. Use `list` with `snapshotId` and `kind:"network"` or `kind:"console"`.
+   Add `filter:{"text":"example"}` to find a literal in captured fields and masked JSON, or in console messages and frame locations.
    Take an evidence ID from the result. Use `get` to read the record again
    or request its masked JSON body or shape. Use `compare` with two
    `{snapshotId,id}` selectors from the same tab and session. Console detail

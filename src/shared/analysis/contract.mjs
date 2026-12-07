@@ -23,7 +23,7 @@ const catalog = Object.freeze({
   status: 'Report the engine, companion state, capabilities and the local clock.',
   report: 'op:"export" with tabId publishes a local HTTP report; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. op:"verify" and op:"open" read a report by reportId, including reports a person copied to analysis-library.',
   snapshot: 'Copy owned Camoufox network and console evidence. bodies:true adds masked JSON and error bodies, sources:true resolves local source maps. caseId keeps the snapshot in a case; run marks a reproduction attempt.',
-  list: 'Page through network or console evidence in a snapshot. Network filters: path, method, status, type, correlation, errorCode. Console filters: text, level.',
+  list: 'Page through network or console evidence in a snapshot. Search masked fields and captured JSON with filter.text. Network filters also include path, method, status, type, correlation, errorCode. Console also accepts level.',
   get: 'Read evidence by id from a snapshot, a case or a report. HTTP views: detail, requestShape, responseShape, requestBody, responseBody.',
   compare: 'Compare two HTTP records. With caseId the records may come from different tabs and sessions, and scope:"snapshots" compares two whole snapshots.',
   source: 'Read the frozen mapping status and positions for a stackFrame from console detail. contextLines adds a masked excerpt when the map has one.',
@@ -58,7 +58,7 @@ const selector = object({ snapshotId: id, id }, ['snapshotId', 'id']);
 const filters = {
   network: object({ path: string(512), method: string(20, { pattern: '^[a-zA-Z0-9!#$%&\x27*+.^_`|~-]+$' }),
     status: { anyOf: [int(100, 599), string(3, { pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' })] }, type: string(64),
-    correlation: string(256), errorCode: string(64) }),
+    correlation: string(256), errorCode: string(64), text: string(512) }),
   console: object({ text: string(512), level: select('error', 'warn', 'warning', 'info', 'log', 'debug') }),
 };
 const run = object({ variant: select('baseline', 'fault', 'fixed'), attempt: int(1, 20),
@@ -184,6 +184,6 @@ export function validateAnalysisArgs(args) {
   return { ...args, limit: args.limit ?? 30, filter: args.kind === 'network'
     ? { path: filter.path?.toLowerCase(), method: filter.method?.toUpperCase(), status: String(filter.status ?? '').toLowerCase() || undefined,
       type: filter.type?.toLowerCase(), correlation: filter.correlation?.trim().toLowerCase() || undefined,
-      errorCode: filter.errorCode?.trim().toLowerCase() || undefined }
+      errorCode: filter.errorCode?.trim().toLowerCase() || undefined, ...(filter.text ? { text: filter.text.toLowerCase() } : {}) }
     : { text: filter.text?.toLowerCase(), level: filter.level === 'warning' ? 'warn' : filter.level } };
 }
