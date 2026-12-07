@@ -144,6 +144,8 @@ Opt-in tool `analyze`; calls and arguments: `analysisSchema`, `analysisHelp`. Re
 
 ### Cases
 
+A case view with text searches accessible snapshot evidence, retained attachment fields and results, and normalized operator log lines. It returns up to 100 references with total and omitted counts. Uncited operator lines are located by file and line. Searching does not retain new records.
+
 A case groups snapshots across tabs and sessions with evidence the browser cannot observe, keeps derived results recomputable and publishes a sealed report.
 
 An optional browser-policy.json correlationHeaders array admits up to 16 exact, case-insensitive HTTP header names. Built-ins have first use of the byte budget. An additional header can supply a 1–128 character identifier made of letters, digits, dots, underscores, colons and hyphens. Built-in credential and registration masks take precedence and a non-identifier value is unavailable. Only retained identifiers participate in matching.

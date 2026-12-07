@@ -60,7 +60,7 @@ function harness(root) {
   const caller = { sessionId: OWNER, signal: new AbortController().signal };
   const call = unchecked => {
     const args = validateAnalysisArgs(unchecked);
-    if (args.action === 'case') return cases.caseOp(args, OWNER);
+    if (args.action === 'case') return cases.caseOp(args, OWNER, owned);
     if (args.action === 'snapshot') return cases.snapshot(args, owned, caller);
     if (args.action === 'attach') return cases.attach(args, owned, OWNER);
     if (args.action === 'correlate') return cases.correlate(args, owned, OWNER);
@@ -128,6 +128,10 @@ test('a sign-in error during human control links the user report and operator lo
   await assert.rejects(h.call({ action: 'attach', caseId, view: { tabId: 't1', snap: 's8' } }), { code: 'STALE_VIEW' });
   await h.call({ action: 'attach', caseId, report: { requestId: 'req-7f3c', errorCode: 'AUTH-503' } });
   const log = await h.call({ action: 'attach', caseId, operatorLog: 'login-incident' });
+  const search = text => h.call({ action: 'case', op: 'view', caseId, text });
+  assert.ok(search('auth-503').matches.some(item => item.kind === 'operator-log' && item.file === 'login-incident'));
+  assert.ok(search('AUTH-503').matches.some(item => item.kind === 'user-report'));
+  assert.equal(search('CANARY-PASSWORD').total, 0);
   assert.deepEqual(log.lines.rejected, { 'invalid-json': 1 });
   assert.equal(log.refusedFields, 1);
   assert.equal(log.droppedFields, 1);

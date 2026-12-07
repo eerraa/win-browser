@@ -319,6 +319,9 @@ for (const engine of ['camoufox', 'electron']) {
       const { snapshotId } = await analyze({ action: 'snapshot', caseId, tabId, bodies: true });
       const { rows } = await analyze({ action: 'list', snapshotId, kind: 'network', filter: { path: '/one' } });
       const record = rows.find(row => new URL(row.url).pathname === '/one');
+      const found = await analyze({ action: 'case', op: 'view', caseId, text: '/one' });
+      assert.ok(found.matches.some(item => item.id === record.id && item.snapshotId === snapshotId));
+      assert.equal((await analyze({ action: 'case', op: 'view', caseId, text: 'PRIVATE_FIXTURE_F4' })).total, 0);
       const report = await analyze({ action: 'report', op: 'publish', caseId, findings: [
         { kind: 'observation', claim: 'The fixture returned a response', evidence: [record.id] },
       ] });

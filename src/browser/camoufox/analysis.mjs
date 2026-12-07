@@ -51,7 +51,7 @@ export class HostAnalysis {
           report => this.#investigation.selection(report, owned, caller.sessionId));
       }
       if (args.action === 'snapshot') return await this.#cases.snapshot(args, owned, caller, signal);
-      if (args.action === 'case') return this.#cases.caseOp(args, caller.sessionId);
+        if (args.action === 'case') return this.#cases.caseOp(args, caller.sessionId, owned);
       if (args.action === 'attach') return await this.#cases.attach(args, owned, caller.sessionId);
       if (args.action === 'correlate') return this.#cases.correlate(args, owned, caller.sessionId);
       if (args.action === 'reproduce') return this.#cases.reproduce(args, owned, caller.sessionId);

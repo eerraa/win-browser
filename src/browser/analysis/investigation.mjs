@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { ANALYSIS_LIMITS as A, CASE_LIMITS, INVESTIGATION_LIMITS as L } from '../../shared/analysis/contract.mjs';
 import { bounded } from '../../shared/async.mjs';
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
@@ -222,15 +223,15 @@ export function compareInputs(snapshot, row) {
   return recordCompareInput(records.get(row.id), records);
 }
 
-function containsEvidence(value, term) {
+export function containsEvidence(value, term) {
   if (value == null) return false;
   if (Array.isArray(value)) return value.some(item => containsEvidence(item, term));
   if (typeof value === 'object') return Object.entries(value)
-    .some(([key, item]) => item != null && (containsVisible(key, term) || containsEvidence(item, term)));
+    .some(([key, item]) => item != null && !inspectionRegistration.masks(key) && (containsVisible(key, term) || containsEvidence(item, term)));
   return containsVisible(value, term);
 }
 
-function matchesFilter(filter, kind, row) {
+export function matchesFilter(filter, kind, row) {
   if (kind === 'websocket') return !filter.text || containsEvidence([row.url, row.closeError, row.frames.map(frame => frame.text)], filter.text);
   if (kind === 'console') return (!filter.level || filter.level === row.level)
     && (!filter.text || containsEvidence([row.message, row.location, row.frames.map(frame =>

@@ -6,7 +6,7 @@ import { CORRELATE_ALGORITHM, PRECISION_MS, REPRODUCE_ALGORITHM, correlate, iden
 import { summarize } from '../../shared/analysis/case-report.mjs';
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { COMPARE_ALGORITHM, compareSnapshots, snapshotIndex } from '../../shared/analysis/compare.mjs';
-import { comparableRecord, consoleDetail, shape } from './investigation.mjs';
+import { comparableRecord, consoleDetail, containsEvidence, matchesFilter, shape } from './investigation.mjs';
 import { readOperatorFile } from './operator-files.mjs';
 import { redactClip, redactInvestigationText, redactText } from '../common/redact.mjs';
 
@@ -235,7 +235,31 @@ export class Cases {
     return null;
   }
 
-  caseOp(args, owner) {
+  #search(c, owned, owner, text) {
+    const sources = this.#sources(c, owned, owner);
+    const matches = [];
+    let total = 0;
+    const add = match => { total++; if (matches.length < 100) matches.push(match); };
+    for (const { snapshot } of sources) {
+      for (const kind of ['network', 'console', 'websocket']) {
+        for (const row of snapshot[kind]) {
+          if (matchesFilter({ text }, kind, row)) add({ snapshotId: snapshot.id, kind, id: row.id });
+        }
+      }
+    }
+    for (const r of c.records.values()) {
+      if (r.kind === 'operator-log') continue;
+      if (containsEvidence([r.kind, r.fields, r.lines, r.url, r.result, r.scenario, r.variant, r.summary], text)) add({ kind: r.kind, id: r.id });
+    }
+    for (const [file, log] of c.logs) {
+      for (const row of log.lines) {
+        if (containsEvidence(row.fields, text)) add({ kind: 'operator-log', file, line: row.line, id: log.ids.get(row.line) });
+      }
+    }
+    return { caseId: c.id, searchScope: 'retained-masked-evidence', matches, total, omitted: total - matches.length };
+  }
+
+  caseOp(args, owner, owned) {
     if (args.op === 'open') {
       if ([...this.#cases.values()].filter(item => item.owner === owner).length >= C.cases) {
         fail('CASE_LIMIT', 'Close a case before opening another');
@@ -247,6 +271,7 @@ export class Cases {
       return { caseId: id, title, limits: { snapshots: C.snapshotsPerCase, views: C.viewsPerCase, findings: C.findings } };
     }
     const c = this.#case(args.caseId, owner);
+    if (args.op === 'view' && args.text) return this.#search(c, owned, owner, args.text.toLowerCase());
     if (args.op === 'close') {
       for (const snapshotId of c.snapshots.keys()) this.investigation.release(snapshotId, c.id);
       this.#cases.delete(c.id);
