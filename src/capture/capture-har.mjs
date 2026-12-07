@@ -5,7 +5,7 @@ export class CaptureHar {
   #entries = [];
   #omitted = 0;
 
-  constructor(port) { this.origin = 'http://127.0.0.1:' + port; }
+  constructor(port, scheme = 'http') { this.origin = scheme + '://127.0.0.1:' + port; }
 
   record(row, { target, wall, requestVersion, responseVersion }) {
     if (this.#entries.length >= CASE_LIMITS.harEntries) { this.#omitted++; return; }
@@ -22,7 +22,7 @@ export class CaptureHar {
   }
 
   serialize() {
-    return JSON.stringify({ log: { version: '1.2', creator: { name: 'win-browser local HTTP proxy', version: '1' },
+    return JSON.stringify({ log: { version: '1.2', creator: { name: 'win-browser local capture', version: '1' },
       _coverage: { scope: 'outcomes observed before stop', omitted: this.#omitted, headers: 'omitted', bodies: 'omitted' },
       entries: this.#entries } }) + '\n';
   }

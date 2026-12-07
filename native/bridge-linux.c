@@ -45,8 +45,9 @@ static int launch(char **argv, const char *entry, int argc, const sigset_t *mask
             && setenv("LANG", "C.UTF-8", 1)) return failure("default UTF-8 locale");
         if (unsetenv("ELECTRON_RUN_AS_NODE")) return failure("environment");
     } else if (setenv("ELECTRON_RUN_AS_NODE", "1", 1)) return failure("environment");
-    char *args[7] = { "runtime/electron", (char *)entry };
-    for (int i = 2; i < argc; i++) args[i] = argv[i];
+    char *args[10] = { "runtime/electron", (char *)entry };
+    int first = !strcmp(argv[1], "--reverse-https") ? 1 : 2;
+    for (int i = first; i < argc; i++) args[i + 2 - first] = argv[i];
     if (syscall(SYS_close_range, 3U, ~0U, 0) != 0) return failure("close inherited descriptors");
     execv(args[0], args);
     return failure("runtime/electron");
@@ -121,6 +122,9 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "--setup-camoufox")) entry = "app/setup.cjs";
     if (!strcmp(argv[1], "--reverse-http") || !strcmp(argv[1], "--local-http-proxy")) {
         if (argc != 4 && argc != 5) return 64;
+        entry = "app/capture.cjs";
+    } else if (!strcmp(argv[1], "--reverse-https")) {
+        if (argc != 7 && argc != 8) return 64;
         entry = "app/capture.cjs";
     } else if (!strcmp(argv[1], "--serve-reports")) {
         if (argc != 3) return 64;

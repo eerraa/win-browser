@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
@@ -10,21 +11,24 @@ function endToEnd(headers) {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !omit.has(name)));
 }
 
-export function reverseHttpServer(upstreamPort, record, canRecord = () => true) {
-  const server = http.createServer((request, response) => {
-    const listener = '127.0.0.1:' + server.address().port;
+export function reverseHttpServer(upstreamPort, record, canRecord = () => true, tls) {
+  const scheme = tls ? 'https' : 'http';
+  const transport = tls ? https : http;
+  function forward(request, response) {
+    const listenPort = server.address().port;
+    const listener = '127.0.0.1:' + listenPort;
     const destination = '127.0.0.1:' + upstreamPort;
     const host = request.headers.host;
     let target = request.url;
-    if (host !== listener) {
-      const allowed = host === destination || (upstreamPort === 80 && host === '127.0.0.1');
+    if (host !== listener && !(listenPort === (tls ? 443 : 80) && host === '127.0.0.1')) {
+      const allowed = !tls && (host === destination || (upstreamPort === 80 && host === '127.0.0.1'));
       const prefix = 'http://' + host;
       if (!allowed || !target.startsWith(prefix + '/')) target = '';
       else target = target.slice(prefix.length);
     }
     if (!methods.has(request.method) || !target.startsWith('/') || target.startsWith('//') || target.includes('#')
       || request.headers['sec-fetch-site'] === 'cross-site'
-      || (request.headers.origin && request.headers.origin !== 'http://' + host)) {
+      || (request.headers.origin && request.headers.origin !== scheme + '://' + host)) {
       response.writeHead(403, { connection: 'close' }).end();
       return;
     }
@@ -35,7 +39,8 @@ export function reverseHttpServer(upstreamPort, record, canRecord = () => true) 
     const start = performance.now(), wall = Date.now();
     let responseVersion = null;
     let sent = 0, received = 0, status = null;
-    const upstream = http.request({ hostname: '127.0.0.1', port: upstreamPort, method: request.method,
+    const upstream = transport.request({ hostname: '127.0.0.1', port: upstreamPort, method: request.method,
+      ...(tls ? { ca: tls.ca, rejectUnauthorized: true, minVersion: 'TLSv1.2' } : {}),
       path: target, agent: false, headers: { ...endToEnd(request.headersDistinct), host: destination } });
     function failed() {
       if (response.destroyed || response.writableEnded) return;
@@ -60,7 +65,9 @@ export function reverseHttpServer(upstreamPort, record, canRecord = () => true) 
     });
     request.on('data', bytes => { sent += bytes.length; });
     request.pipe(upstream);
-  });
+  }
+  const server = tls ? https.createServer({ cert: tls.cert, key: tls.key, minVersion: 'TLSv1.2' }, forward)
+    : http.createServer(forward);
   server.maxConnections = 64;
   server.on('connect', (_request, socket) => socket.end('HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n'));
   server.on('upgrade', (_request, socket) => socket.end('HTTP/1.1 501 Not Implemented\r\nConnection: close\r\n\r\n'));

@@ -11,16 +11,17 @@ procedure changes.
 
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
-| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/{termination,reverse-http}.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter, session-archive), `tests/setup/camoufox.test.mjs` | 53 | `node_modules` | no |
+| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/{termination,reverse-http}.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter, session-archive), `tests/setup/camoufox.test.mjs` | 54 | `node_modules` | no |
 | `npm run test:browser` | the 23 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 306 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
-| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 36 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
+| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 37 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
 - Preferences tests exercise a refused save followed by a successful save to the same root. A refused write rejects its caller once and releases the queue.
 - The packaged incident workflow serves the published library report to two fixture users. Verify missing tokens, per-user summary and evidence reads, another report ID, live revocation and EOF.
 - SAZ cases cover compressed request/response start lines, origin-form targets, a missing response, ambiguous numeric IDs, encrypted input, expansion limits, whole-file provenance and an idempotent retry. The packaged incident test reads an external session by evidence ID.
 - For the reverse proxy run the packaged launcher against a local server. Compare binary request and response bytes and repeated response headers. Check the completion event, upstream refusal, EOF teardown and absence of private fields in the event.
+- The HTTPS tests use the public test-only key and certificates under `tests/fixtures/capture-test-*.pem`. Core verification rejects an unknown CA and a trusted certificate for a different name. The package test checks HTTPS forwarding, a still-negotiating connection at EOF and a projected HAR.
 - For handoff HTTP metadata, release a fixture request from the server after native handoff. Check the returned method/status and omission of the private URL. The packaged Camoufox test reads the toolbar indicator, triggers Stop and checks the second server-observed request is absent after return.
 - Linux x86_64: supply the Linux package and pinned Camoufox runtime. Run `node --test tests/native/linux/*.test.mjs` for launcher teardown and local file selection. Run the complete package suite on an isolated X11 display. It exercises procfs-based runtime inspection, a stable symlink and a local upload under a non-ASCII path.
 - For Linux live tests use an isolated X11 display with a window manager (Xvfb with Openbox on Ubuntu). The minimize and foreground scenarios require window-management events. The live harnesses use the installed Electron binary for their platform. The Win32 window-placement and physical-input helpers run on Windows.

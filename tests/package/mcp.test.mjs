@@ -6,6 +6,8 @@ import { cp, mkdtemp, readFile, readdir, realpath, stat, symlink, unlink, writeF
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -224,6 +226,67 @@ test('packaged reverse HTTP capture forwards external client bytes and reports c
   assert.deepEqual(log.entries[0]._observed, { complete: true, requestBodyBytes: 7, responseBodyBytes: 7 });
   assert.equal(log._coverage.omitted, 0);
   await assert.rejects(fetch(listening));
+});
+
+test('packaged HTTPS reverse capture uses the supplied TLS identities and publishes the local outcome', { timeout: 15000 }, async t => {
+  const fixtures = name => new URL('../fixtures/capture-test-' + name + '.pem', import.meta.url);
+  const [key, cert] = await Promise.all(['key', 'loopback'].map(name => readFile(fixtures(name))));
+  const context = await connectionEnvironment(t);
+  const keyFile = path.join(context.directory, 'fixture-key.pem');
+  const certFile = path.join(context.directory, 'fixture-cert.pem');
+  const output = path.join(context.directory, 'tls.har');
+  await Promise.all([writeFile(keyFile, key), writeFile(certFile, cert)]);
+  const binary = Buffer.from([0, 255, 128, 13, 10, 0, 3]);
+  let reached = 0;
+  const app = https.createServer({ key, cert }, async (req, res) => {
+    reached++;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    if (!binary.equals(bytes) || req.url !== '/tls?session=PRIVATE') return res.writeHead(400).end();
+    res.writeHead(201, { 'set-cookie': ['a=PRIVATE', 'b=PRIVATE'] }).end(bytes);
+  });
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => { app.closeAllConnections(); app.close(); });
+  const child = spawn(executable, ['--reverse-https', '0', String(app.address().port), certFile, keyFile, certFile, output],
+    { stdio: 'pipe', windowsHide: true });
+  const ended = new Promise((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
+  t.after(() => {
+    child.stdin.end();
+    if (child.exitCode === null) child.kill();
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await lines.next()).value);
+  const { listening } = await next();
+  assert.match(listening, /^https:\/\/127\.0\.0\.1:\d+$/);
+  const request = (url, options = {}, host) => new Promise((resolve, reject) => {
+    const req = https.request(url, { ca: cert, agent: false, ...options }, res => resolve(res));
+    if (host) req.setHeader('host', host);
+    req.on('error', reject);
+    req.end(options.method === 'POST' ? binary : undefined);
+  });
+  const rejected = await request(listening, {}, 'other.invalid');
+  assert.equal(rejected.statusCode, 403);
+  rejected.resume();
+  const reply = await request(listening + '/tls?session=PRIVATE', { method: 'POST', headers: { origin: listening } });
+  assert.equal(reply.statusCode, 201);
+  assert.deepEqual(reply.headers['set-cookie'], ['a=PRIVATE', 'b=PRIVATE']);
+  const chunks = [];
+  for await (const chunk of reply) chunks.push(chunk);
+  assert.deepEqual(Buffer.concat(chunks), binary);
+  const row = await next();
+  assert.deepEqual([row.status, row.complete, row.requestBodyBytes, row.responseBodyBytes], [201, true, binary.length, binary.length]);
+  assert.equal(reached, 1);
+  const socket = net.connect({ host: '127.0.0.1', port: Number(new URL(listening).port) });
+  t.after(() => socket.destroy());
+  const disconnected = new Promise(resolve => socket.once('close', resolve));
+  await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject); });
+  child.stdin.end();
+  await disconnected;
+  assert.equal(await ended, 0);
+  const saved = await readFile(output, 'utf8');
+  assert.doesNotMatch(saved, /PRIVATE|session=|set-cookie/);
+  assert.equal(JSON.parse(saved).log.entries[0].request.url, 'https://127.0.0.1:' + app.address().port + '/tls');
 });
 
 test('packaged human-control capture displays the indicator and returns only observed method and status', { timeout: 60000 }, async t => {
