@@ -1,18 +1,13 @@
-import { session, WebContentsView } from 'electron';
+import { session } from 'electron';
 import path from 'node:path';
 import { FenceQueue } from '../common/queue.mjs';
 import { bounded } from '../../shared/async.mjs';
-import { FrameDriver } from './frames.mjs';
 import { BrowserPermissions } from './permissions.mjs';
 import { BrowserPolicy } from '../../shared/policy.mjs';
 import { BrowserRequests } from '../common/requests.mjs';
 import { BrowserDialogs } from './dialogs.mjs';
 import { AnalysisExporter } from '../analysis/export.mjs';
-import { installPageMenu } from './consent.mjs';
-import { PagePresentation, TOOLBAR_HEIGHT } from './presentation.mjs';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
-import { DevToolsRecorder } from '../devtools/recorder.mjs';
-import { PrivacyWindows } from '../devtools/privacy.mjs';
 import {
   INSPECT_ELEMENT, inspectNode, pageRead, performanceSnapshot, responseBody, selectElement,
 } from '../devtools/reads.mjs';
@@ -20,7 +15,7 @@ import { composeModel } from '../perception/model.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { displayURL, quote } from '../perception/render.mjs';
 import { armNavigation, settle } from '../common/settle.mjs';
-import { CONTROL_SIGNALS, SignalQueue } from '../common/signals.mjs';
+import { SignalQueue } from '../common/signals.mjs';
 import { runScript } from '../runner/run.mjs';
 import { createRunnerSandbox } from './runner-sandbox.mjs';
 import {
@@ -28,35 +23,29 @@ import {
   validateArgs,
 } from '../../shared/contract.mjs';
 import {
-  assertDescribedRef, assertLiveCaller, buildDialogFirst, buildPendingUncertain, buildUnobserved,
-  canElevate, classifyRunError, clipText, drainPageSignals, failStaleRef, hostOf, lookupLiveRef,
-  MAX_SESSION_TABS, MAX_TEMPORARY_SESSIONS, MIN_POINT_OPACITY, NATIVE_REQUEST_ACK_GRACE_MS, ownerPages,
-  presentModel, releaseClosedPage, resolveFrameRef, retirePerceivedRefs, SHORT_PROBE_ACTIONS, SHORT_SETTLE,
-  tagNotDispatchedError, TILE, validateUploadFiles, waitForCondition,
+  assertDescribedRef, buildDialogFirst, buildPendingUncertain, buildUnobserved, classifyRunError, clipText,
+  drainPageSignals, failStaleRef, hostOf, lookupLiveRef, MAX_TEMPORARY_SESSIONS, MIN_POINT_OPACITY,
+  NATIVE_REQUEST_ACK_GRACE_MS, presentModel, resolveFrameRef, retirePerceivedRefs,
+  SHORT_PROBE_ACTIONS, SHORT_SETTLE, tagNotDispatchedError, TILE, waitForCondition,
 } from '../common/host-common.mjs';
 import { ProfileSessions } from './profiles.mjs';
 import { AutomationControl } from './control.mjs';
+import { PageRegistry } from './pages.mjs';
 
 export class BrowserHost {
   #connection = {
     host: this,
-    pages: new Map(),
     queue: new FenceQueue(),
     closed: false,
     analysis: undefined,
     revoking: false,
+    refs: new RefRegistry(),
     signals: new SignalQueue(),
-    assertCaller: (...args) => this.#assertCaller(...args),
     perceive: (...args) => this.#perceive(...args),
-    profilePages: (...args) => this.#profilePages(...args),
     revoke: (...args) => this.#revoke(...args),
-    signal: (...args) => this.#signal(...args),
   };
   #revokeFlight;
-  #refs = new RefRegistry();
-  #tabSequence = 0;
   #snapshotSequence = 0;
-  #firstTopLevelCued = false;
 
   constructor({ dataDir, dataRoot = null, channel = null, connectionId = null, consentHelperPath, toolbarPreloadPath, onRevokeConnection, policy = new BrowserPolicy(),
     automationMode = policy.automationMode ?? 'standard',
@@ -65,6 +54,7 @@ export class BrowserHost {
     automationPreferenceReason = null,
     runnerPreloadPath, createRunnerSandbox: sandboxFactory = createRunnerSandbox }) {
     this.#connection.profiles = new ProfileSessions(this.#connection);
+    this.#connection.registry = new PageRegistry(this.#connection);
     if (![dataDir, consentHelperPath, toolbarPreloadPath].every(value => typeof value === 'string' && path.isAbsolute(value))
       || (runnerPreloadPath !== undefined && !(typeof runnerPreloadPath === 'string' && path.isAbsolute(runnerPreloadPath)))
       || typeof onRevokeConnection !== 'function') {
@@ -88,13 +78,13 @@ export class BrowserHost {
     this.nativeRequests = new BrowserRequests();
     this.permissions = new BrowserPermissions({
       connectionId: this.connectionId, consentHelperPath, policy, nativeRequests: this.nativeRequests,
-      pageFor: wc => [...this.#connection.pages.values()].find(p => !p.closed && p.contents === wc),
+      pageFor: wc => [...this.#connection.registry.pages.values()].find(p => !p.closed && p.contents === wc),
       isClosed: () => this.#connection.closed || this.#connection.revoking,
       revoke: () => this.#revoke(),
     });
     this.dialogs = new BrowserDialogs({
-      pageForWindow: window => [...this.#connection.pages.values()].find(page => page.frame === window),
-      onReady: (page, event) => this.#nativeDialog(page, event),
+      pageForWindow: window => [...this.#connection.registry.pages.values()].find(page => page.frame === window),
+      onReady: (page, event) => this.#connection.registry.nativeDialog(page, event),
       note: (page, reason) => this.permissions.note('javascript-dialog', reason, page),
     });
   }
@@ -103,343 +93,14 @@ export class BrowserHost {
     return this.#connection.control.status();
   }
 
-  #assertCaller(caller, signal) {
-    assertLiveCaller(caller, signal, this.#connection.closed || this.#connection.revoking);
-  }
-
-  #ownerPages(owner) {
-    return ownerPages(this.#connection.pages, owner);
-  }
-
-  #owned(tabId, caller, signal, input = false, allowDisconnected = false, dialogCleanup = false) {
-    this.#assertCaller(caller, signal);
-    const p = this.#connection.pages.get(tabId);
-    if (!p || p.closed || p.contents.isDestroyed()) fail('CLOSED_TAB', 'Unknown or closed tab');
-    if (p.owner !== caller.sessionId) fail('FOREIGN_TAB', 'Tab is owned by another session');
-    if (p.profile.state !== 'open') fail('CLOSED_SESSION', 'Browser session is closing or closed');
-    if (input && p.paused) fail('AUTOMATION_PAUSED', `Automation paused: ${p.paused}; only the person can resume it from the browser window`, { paused: p.paused });
-    if (input && !p.visible) fail('PAGE_HIDDEN', 'Page is hidden; show and observe before input');
-    if (input && !p.connected && !allowDisconnected) fail('DEBUGGER_DISCONNECTED', 'Browser disconnected; observe or explicitly navigate before new input');
-    if (input && !dialogCleanup) p.driver.assertNoDialogCleanup();
-    if (input) p.presentation.assertAutomation(p.actorGeneration ?? p.presentation.generation);
-    return p;
-  }
-
-  #signal(p, signal) {
-    if (p.closed && signal.kind !== 'closed') return;
-    if (!CONTROL_SIGNALS.has(signal.kind) && p.presentation?.mode !== 'automation') return;
-    this.#connection.signals.push(p.owner, { tabId: p.id, ...signal });
-  }
-
   endSession(sessionId) {
-    this.#connection.signals.end(sessionId);
-  }
-
-  #profilePages(p) {
-    return [...this.#connection.pages.values()].filter(q => q.profile === p.profile && !q.closed);
-  }
-
-  async #humanDialog(p, accept) {
-    if (p.closed || this.#connection.closed || this.#connection.revoking || !p.dialog || p.dialog.attempted) return;
-    const record = p.dialog;
-    if (p.presentation.mode !== 'native-handoff' && !this.dialogs.ready(p, record)) return;
-    record.attempted = true;
-    try {
-      await bounded(p.presentation.mode === 'native-handoff'
-        ? p.driver.send('Page.handleJavaScriptDialog', { accept }, record.sessionId, null)
-        : this.dialogs.answer(p, record, accept), 15000, 'Trusted dialog response');
-      if (p.dialog === record) p.dialog = null;
-      this.#connection.control.invalidate(p, 'human-dialog-response');
-    } catch {
-      p.presentation.clear('dialogUncertain');
-    }
-  }
-
-  #nativeDialog(p, dialogRecord) {
-    const actor = this.permissions.actor(p);
-    if (!actor || p.paused || p.presentation.mode !== 'automation') return;
-    const generation = p.presentation.generation;
-    let record;
-    record = this.nativeRequests.create({
-      page: p, caller: actor.caller, signal: actor.signal, kind: 'javascript-dialog',
-      context: { type: dialogRecord.type, message: dialogRecord.message },
-      options: [
-        { label: 'Accept', metadata: { accept: true }, value: true },
-        { label: 'Dismiss', metadata: { accept: false }, value: false },
-      ],
-      isCurrent: () => !p.closed && p.connected && !p.paused
-        && (p.dialog === dialogRecord || record?.state === 'responding')
-        && (!dialogRecord.attempted || record?.state === 'responding')
-        && (record?.state === 'responding' || this.dialogs.ready(p, dialogRecord))
-        && p.presentation.mode === 'automation' && p.presentation.generation === generation,
-      validate: (response, accept) => {
-        if (response.files !== undefined || (response.text !== undefined && dialogRecord.type !== 'prompt')) {
-          fail('INVALID_NATIVE_RESPONSE', 'Dialog accepts an offered decision; text is only valid for prompts');
-        }
-        if (response.cancel) return { accept: false };
-        if (typeof accept !== 'boolean') fail('INVALID_NATIVE_RESPONSE', 'Choose a current dialog option');
-        return { accept, promptText: response.text ?? '' };
-      },
-      respond: async (response, caller, signal) => {
-        this.#owned(p.id, caller, signal, true, false, true);
-        if (p.dialog !== dialogRecord || dialogRecord.attempted) fail('DIALOG_UNCERTAIN', 'Dialog response already dispatched or closed');
-        dialogRecord.attempted = true;
-        await bounded(this.dialogs.answer(p, dialogRecord, response.accept),
-          15000, 'Dialog response', signal);
-        await this.#connection.queue.run(p.id, () => p.driver.waitForIdle(signal), signal);
-        if (p.dialog === dialogRecord) p.dialog = null;
-        this.#connection.control.invalidate(p, 'dialog-handled');
-        return { requestRef: record.requestRef, kind: record.kind, resolution: 'resolved' };
-      },
-      withdraw: () => this.dialogs.withdraw(p),
-    });
-    dialogRecord.nativeRequest = record;
-    return record;
-  }
-
-  #nativeFilePicker(p, params, sessionId) {
-    const actor = this.permissions.actor(p);
-    const frame = p.driver.frames.get(params.frameId);
-    if (!actor || p.paused || p.presentation.mode !== 'automation' || !frame
-      || frame.sessionId !== sessionId || !Number.isInteger(params.backendNodeId)
-      || !['selectSingle', 'selectMultiple'].includes(params.mode)) {
-      this.permissions.note('file-picker', 'Intercepted picker lacks a current owned document/input', p);
-      return;
-    }
-    const generation = p.presentation.generation;
-    const documentId = this.permissions.document(p, p.contents.mainFrame);
-    let record;
-    const current = () => !p.closed && p.connected && !p.paused && p.visible
-      && p.presentation.mode === 'automation' && p.presentation.generation === generation
-      && p.driver.frames.get(frame.id)?.documentId === frame.documentId
-      && p.permissionDocuments.get(`${p.contents.mainFrame.processId}:${p.contents.mainFrame.routingId}`) === documentId;
-    record = this.nativeRequests.create({
-      page: p, caller: actor.caller, signal: actor.signal, kind: 'file-picker',
-      context: { frameId: frame.id, mode: params.mode, disclosure: 'Selecting files exposes their contents to this website' },
-      options: [],
-      isCurrent: current,
-      validate: async response => {
-        if (response.optionRef !== undefined || response.text !== undefined) fail('INVALID_NATIVE_RESPONSE', 'File picker accepts explicit file paths or cancel');
-        if (response.cancel) return [];
-        return this.#validateFiles(response.files, params.mode === 'selectMultiple');
-      },
-      respond: async (files, caller, signal) => {
-        if (!files.length) return { requestRef: record.requestRef, kind: record.kind, resolution: 'cancelled' };
-        const guard = () => this.#owned(p.id, caller, signal, true);
-        const resolved = await p.driver.nativeResponse('DOM.resolveNode', {
-          backendNodeId: params.backendNodeId, executionContextId: frame.contextId,
-        }, sessionId, guard);
-        const objectId = resolved.object?.objectId;
-        if (!objectId) fail('STALE_NATIVE_REQUEST', 'Original file input no longer exists');
-        try {
-          const checked = await p.driver.nativeResponse('Runtime.callFunctionOn', {
-            objectId, functionDeclaration: 'function(){return this.isConnected&&!this.disabled&&this.tagName==="INPUT"&&this.type==="file"}',
-            returnByValue: true,
-          }, sessionId, guard);
-          if (checked.exceptionDetails || checked.result?.value !== true || !current()
-            || !this.nativeRequests.isResponding(record)) fail('STALE_NATIVE_REQUEST', 'Original file input/document changed');
-          this.#owned(p.id, caller, signal, true);
-          await bounded(p.driver.nativeResponse('DOM.setFileInputFiles', { files, objectId }, sessionId,
-            () => this.#owned(p.id, caller, signal, true)), 15000, 'File picker response', signal);
-          this.#connection.control.invalidate(p, 'file-picker-responded');
-          return { requestRef: record.requestRef, kind: record.kind, resolution: files.length ? 'selected' : 'cancelled' };
-        } finally { await p.driver.release(frame, objectId); }
-      },
-      withdraw: () => {},
-    });
-  }
-
-  #validateFiles(files, multiple) {
-    return validateUploadFiles(files, multiple, { dataRoot: this.dataRoot, connectionDataDir: this.dataDir });
-  }
-
-  async #createPage(caller, signal, sessionId) {
-    const owner = caller.sessionId;
-    const profile = await this.#connection.profiles.profile(owner, sessionId);
-    this.#assertCaller(caller, signal);
-    if (profile.state !== 'open') fail('CLOSED_SESSION', 'Browser session closed before page creation');
-    if (profile.temporary) this.#connection.profiles.assertSessionCreation(caller, signal);
-    if (this.#ownerPages(owner).length >= MAX_SESSION_TABS) {
-      fail('TAB_LIMIT', `A caller has at most ${MAX_SESSION_TABS} open tabs across all browser sessions`);
-    }
-    const view = new WebContentsView({ webPreferences: this.#guestPreferences(profile) });
-    const p = this.#registerPage(owner, profile, view, null, { width: 1120, height: 820 });
-    try {
-      await bounded(p.ready, 20000, 'Browser page startup', signal);
-      this.#owned(p.id, caller, signal);
-      if (profile.temporary) this.#connection.profiles.assertSessionCreation(caller, signal);
-      return p;
-    } catch (error) {
-      if (!p.frame.isDestroyed()) p.frame.destroy();
-      throw error;
-    }
-  }
-
-  #guestPreferences(profile) {
-    return {
-      session: profile.browserSession, nodeIntegration: false, nodeIntegrationInSubFrames: false,
-      nodeIntegrationInWorker: false, contextIsolation: true, sandbox: true, webSecurity: true,
-      allowRunningInsecureContent: false, navigateOnDragDrop: false, webviewTag: false,
-      backgroundThrottling: false, focusOnNavigation: false, preload: undefined,
-    };
-  }
-
-  #registerPage(owner, profile, view, parent, size) {
-    const p = {
-      id: `t${++this.#tabSequence}`, owner, profile, view, contents: view.webContents, closed: false, connected: true, visible: false,
-      paused: parent?.paused ?? null, model: null, base: null, shot: null, cursor: null,
-      dialog: null, downloads: [], permissionDocuments: new Map(), returnAttempt: 0, returnFailure: null, detachedWhilePrivate: false,
-    };
-    profile.devtoolsPrivacy ??= new PrivacyWindows(() => [...this.#connection.pages.values()]
-      .every(q => q.closed || q.profile !== profile || (q.presentation?.mode ?? 'automation') === 'automation'));
-    p.devtools = new DevToolsRecorder(() => p.presentation?.mode ?? 'automation',
-      sessionId => p.driver?.targets.get(sessionId)?.type, profile.devtoolsPrivacy);
-    this.#connection.pages.set(p.id, p);
-    const inheritedActor = parent && this.permissions.actor(parent);
-    if (inheritedActor) this.permissions.bindActor(p, inheritedActor.caller, inheritedActor.signal);
-    const wc = p.contents;
-    const humanActions = {
-      stop: () => this.#connection.control.pause(p, 'explicit-stop'),
-      resume: () => this.#connection.control.resume(p),
-      resumeAll: () => this.#connection.control.resumeAll(p.owner),
-      resumeTab: targetId => this.#connection.control.resumeTabById(p.owner, targetId),
-      handoff: () => this.#connection.control.handoff(p, 'human-handoff', { source: 'human' }),
-      elevate: () => this.#connection.control.setAutomationModeFromToolbar('elevated'),
-      revertStandard: () => this.#connection.control.revertToStandard(),
-      acceptDialog: () => this.#humanDialog(p, true),
-      dismissDialog: () => this.#humanDialog(p, false),
-      confirmRevoke: () => this.#connection.control.confirmAndRevoke(p),
-      revoke: () => { this.#revoke().catch(() => {}); },
-      openDevTools: () => this.#connection.control.openDevTools(p),
-    };
-    p.presentation = new PagePresentation(view, {
-      interrupt: reason => this.#connection.control.pause(p, reason),
-      handoff: reason => { void this.#connection.control.handoff(p, reason, { source: 'shield' }); },
-      invalidate: reason => this.#connection.control.invalidate(p, reason),
-      guardNativeInput: () => p.driver.assertNoDialogCleanup(),
-      paused: () => p.paused,
-      elevated: () => this.#connection.control.automationMode === 'elevated',
-      canElevate: () => this.#connection.control.canElevate(),
-      pendingReturns: () => this.#connection.control.pendingReturnsFor(p),
-      returnFailure: () => p.returnFailure,
-      visibility: visible => {
-        if (p.visible !== visible) { p.visible = visible; this.#connection.control.invalidate(p, 'logical-visibility'); }
-      },
-    }, { preloadPath: this.toolbarPreloadPath, actions: humanActions,
-      browserSession: { id: profile.id, name: profile.name, temporary: profile.temporary }, ...size });
-    p.frame = p.presentation.frame;
-    const inheritedManual = parent && parent.presentation.mode !== 'automation';
-    if (inheritedManual) { p.paused ||= 'inherited-native-handoff'; p.presentation.beginDrain(); }
-    const pageMenu = installPageMenu(p.frame, humanActions);
-    p.devtoolsMenuItem = pageMenu.items.find(item => item.id === 'open-devtools');
-    p.elevateMenuItem = pageMenu.items.find(item => item.id === 'elevate-automation');
-    p.revertStandardMenuItem = pageMenu.items.find(item => item.id === 'revert-standard');
-    if (p.elevateMenuItem) p.elevateMenuItem.enabled = this.#connection.control.canElevate();
-    if (p.revertStandardMenuItem) p.revertStandardMenuItem.enabled = this.#connection.control.automationMode === 'elevated';
-    wc.on('devtools-opened', () => {
-      p.devtoolsShown = true;
-      const requested = p.devtoolsRequested;
-      p.devtoolsRequested = false;
-      if (p.presentation.mode === 'native-handoff') return;
-      wc.closeDevTools();
-      if (p.presentation.mode === 'automation' && !requested) p.presentation.failClosed('devtools-outside-handoff');
-    });
-    p.frame.on('closed', () => {
-      if (!p.closed && !p.closedByAgent) this.#signal(p, { kind: 'closed' });
-      p.closed = true;
-      this.#refs.retireTab(p.id);
-      if (!wc.isDestroyed() && wc.isDevToolsOpened()) wc.closeDevTools();
-      p.presentation.close();
-      this.permissions.withdraw(p);
-      this.dialogs.destroyed(p);
-      this.#connection.control.invalidate(p, 'closed');
-      this.#connection.queue.abort(p.id, new BrowserHostError('CLOSED_TAB', 'Tab closed'));
-      releaseClosedPage(p);
-      this.#connection.control.refreshAllToolbars();
-    });
-    wc.on('render-process-gone', () => {
-      p.connected = false;
-      this.permissions.withdraw(p);
-      this.dialogs.destroyed(p);
-      this.#connection.control.invalidate(p, 'renderer-disconnected');
-      this.#connection.queue.abort(p.id, new BrowserHostError('RENDERER_GONE', 'Renderer disconnected; input disposition may be uncertain'));
-    });
-    wc.on('did-start-navigation', details => {
-      this.#connection.control.invalidate(p, details.isSameDocument ? 'same-document-navigation' : 'navigation');
-      if (!details.isSameDocument) {
-        if (details.isMainFrame) this.permissions.withdraw(p);
-        else if (details.frame) this.permissions.withdraw(p, details.frame.processId, details.frame.routingId);
-        else this.permissions.prune(p);
-      }
-    });
-    wc.on('did-navigate', (_event, url) => this.#signal(p, { kind: 'navigated', url: url ?? wc.getURL(), title: wc.getTitle() }));
-    wc.on('will-frame-navigate', event => {
-      try { if (event.url !== 'about:blank') pageURL(event.url); } catch { event.preventDefault(); this.#connection.control.invalidate(p, 'unsafe-navigation-blocked'); }
-    });
-    wc.on('will-attach-webview', event => event.preventDefault());
-    wc.on('select-bluetooth-device', (event, _devices, callback) => {
-      event.preventDefault();
-      this.permissions.note('bluetooth', 'Unverifiable requester frame; Bluetooth is unsupported', p);
-      callback('');
-    });
-    wc.setWindowOpenHandler(details => {
-      try { if (details.url !== 'about:blank') pageURL(details.url); } catch { return { action: 'deny' }; }
-      if (p.closed || profile.state !== 'open' || this.#connection.closed || this.#connection.revoking) return { action: 'deny' };
-      return { action: 'allow', outlivesOpener: false, createWindow: options => {
-        if (p.closed || profile.state !== 'open' || this.#connection.closed || this.#connection.revoking) throw new Error('Popup owner closed before creation');
-        const popupView = new WebContentsView({ webContents: options.webContents });
-        popupView.webContents.setBackgroundThrottling(false);
-        const popup = this.#registerPage(owner, profile, popupView, p, {
-          width: options.width,
-          height: Number.isFinite(options.height) ? options.height + TOOLBAR_HEIGHT : undefined,
-          useContentSize: true,
-        });
-        popup.ready.catch(() => this.#connection.control.invalidate(p, 'popup-failed'));
-        this.#signal(p, { kind: 'popup', popupTabId: popup.id, title: '', url: details.url });
-        p.settleInterrupt?.('popup');
-        return popup.contents;
-      } };
-    });
-    p.driver = new FrameDriver(p, reason => this.#connection.control.invalidate(p, reason));
-    p.onNativePicker = (params, sessionId) => this.#nativeFilePicker(p, params, sessionId);
-    p.onNativeDialog = record => {
-      this.#connection.analysis.invalidate(p);
-      this.#signal(p, { kind: 'dialog', type: record.type, message: record.message });
-      p.settleInterrupt?.('dialog');
-      return this.dialogs.opened(p, record);
-    };
-    p.onTrustedInput = () => {
-      if (p.closed || p.presentation.mode !== 'automation') return;
-      p.presentation.failClosed('unexpected-page-input');
-    };
-    p.onNativeDialogClosed = record => {
-      this.dialogs.closed(p, record);
-      if (record?.nativeRequest?.state === 'pending') this.nativeRequests.withdraw(record.nativeRequest, 'Native dialog closed');
-    };
-    p.ready = (async () => {
-      if (!parent) await wc.loadURL('about:blank');
-      await p.driver.start();
-      if (p.closed || parent?.closed || profile.state !== 'open') fail('CLOSED_TAB', 'Tab or browser session closed during startup');
-      if (this.#connection.closed || this.#connection.revoking) fail('CONNECTION_CLOSED', 'Connection closed during startup');
-      const shouldCue = !parent && !this.#firstTopLevelCued;
-      if (shouldCue) this.#firstTopLevelCued = true;
-      await p.presentation.start({ cueTaskbar: shouldCue });
-      if (parent?.closed || profile.state !== 'open' || this.#connection.closed || this.#connection.revoking) { p.frame.destroy(); return; }
-    })().catch(error => { if (!p.frame.isDestroyed()) p.frame.destroy(); throw error; });
-    if (parent) {
-      p.ready.then(async () => {
-        if (!inheritedManual && parent.presentation.mode === 'automation') return;
-        await parent.manualFlight;
-        await this.#connection.control.handoff(p, parent.paused || 'inherited-native-handoff', { source: 'inherited' });
-      }).catch(() => {});
-    }
-    return p;
+    return this.#connection.registry.endSession(sessionId);
   }
 
   async execute(unchecked, caller, requestSignal) {
     try {
       const result = await this.#execute(validateArgs(unchecked), caller, requestSignal);
-      const p = this.#connection.pages.get(result.tabId ?? unchecked.tabId);
+      const p = this.#connection.registry.pages.get(result.tabId ?? unchecked.tabId);
       return p ? { ...result, sessionId: p.profile.id, sessionName: p.profile.name } : result;
     } catch (error) {
       tagNotDispatchedError(error, unchecked);
@@ -448,11 +109,11 @@ export class BrowserHost {
   }
 
   analyze(args, caller, signal) {
-    return this.#connection.analysis.export(args, caller, signal, tabId => this.#owned(tabId, caller, signal));
+    return this.#connection.analysis.export(args, caller, signal, tabId => this.#connection.registry.owned(tabId, caller, signal));
   }
 
   async #execute(args, caller, requestSignal) {
-    this.#assertCaller(caller, requestSignal);
+    this.#connection.registry.assertCaller(caller, requestSignal);
     const signal = requestSignal ? AbortSignal.any([caller.signal, requestSignal]) : caller.signal;
     if (args.action === 'status') return this.status();
     if (args.action === 'revoke') return this.#revoke();
@@ -478,7 +139,7 @@ export class BrowserHost {
     }
     if (args.action === 'list_sessions') {
       await this.#connection.profiles.profile(caller.sessionId);
-      this.#assertCaller(caller, signal);
+      this.#connection.registry.assertCaller(caller, signal);
       return { sessions: [...this.#connection.profiles.sessions.values()].filter(p => p.owner === caller.sessionId && p.state !== 'closed')
         .map(p => this.#connection.profiles.sessionInfo(p)) };
     }
@@ -486,13 +147,13 @@ export class BrowserHost {
       const profile = this.#connection.profiles.selectedSession(caller.sessionId, args.sessionId);
       if (!profile.temporary) fail('DEFAULT_SESSION', 'The default browser session stays for the connection; close its individual tabs instead');
       if (!profile.closeFlight) {
-        const blocked = this.#profilePages({ profile }).find(p => p.paused || p.presentation.mode !== 'automation');
+        const blocked = this.#connection.registry.profilePages({ profile }).find(p => p.paused || p.presentation.mode !== 'automation');
         if (blocked) fail('AUTOMATION_PAUSED', 'Only the person can resume a paused or private tab before its browser session is closed', { tabId: blocked.id });
       }
       return this.#connection.profiles.disposeSession(profile);
     }
     if (args.action === 'list_tabs') return {
-      tabs: this.#ownerPages(caller.sessionId).map(p => ({
+      tabs: this.#connection.registry.ownerPages(caller.sessionId).map(p => ({
         tabId: p.id, sessionId: p.profile.id, sessionName: p.profile.name,
         automationMode: this.#connection.control.automationMode,
         url: p.presentation.mode === 'automation' ? p.contents.getURL() : null,
@@ -505,10 +166,10 @@ export class BrowserHost {
     if (args.action === 'run') return this.#runScript(args, caller, signal);
     let p;
     if (args.action === 'open') {
-      p = await this.#createPage(caller, signal, args.sessionId);
-      try { this.#owned(p.id, caller, signal); }
+      p = await this.#connection.registry.createPage(caller, signal, args.sessionId);
+      try { this.#connection.registry.owned(p.id, caller, signal); }
       catch (error) { p.frame.destroy(); throw error; }
-    } else p = this.#owned(args.tabId, caller, signal, inputActions.has(args.action), args.action === 'navigate',
+    } else p = this.#connection.registry.owned(args.tabId, caller, signal, inputActions.has(args.action), args.action === 'navigate',
       ['handle_dialog', 'respond'].includes(args.action));
     if (args.action === 'close_tab') {
       p.closedByAgent = true;
@@ -535,7 +196,7 @@ export class BrowserHost {
     }
     if (['observe', 'read', 'downloads', 'requests'].includes(args.action) || devtoolsActions.has(args.action)) {
       await p.ready;
-      this.#owned(p.id, caller, signal);
+      this.#connection.registry.owned(p.id, caller, signal);
       p.presentation.assertObservable();
     }
     if (args.action === 'permissions') return this.permissions.status(p);
@@ -546,7 +207,7 @@ export class BrowserHost {
       let dispatched = false;
       try {
         const request = await bounded(this.nativeRequests.respond(p, caller, args.requestRef, args.response, () => {
-          this.#owned(p.id, caller, signal, true, false, true);
+          this.#connection.registry.owned(p.id, caller, signal, true, false, true);
           dispatched = true;
         }, signal), 15000, 'Native response', signal);
         return { tabId: p.id, disposition: 'executed', request, pendingRequests: this.nativeRequests.list(p, caller?.requestOwner?.caller ?? caller) };
@@ -562,7 +223,7 @@ export class BrowserHost {
     if (args.action === 'handle_dialog') {
       if (!p.dialog) fail('NO_DIALOG', 'No pending dialog');
       if (p.dialog.attempted) fail('DIALOG_UNCERTAIN', 'Dialog response was already dispatched; never replay an uncertain response');
-      this.#owned(p.id, caller, signal, true, false, true);
+      this.#connection.registry.owned(p.id, caller, signal, true, false, true);
       if (!this.dialogs.ready(p, p.dialog)) fail('NATIVE_DIALOG_NOT_READY', 'Native dialog association is not ready; inspect requests');
       const dialogRecord = p.dialog;
       dialogRecord.attempted = true;
@@ -590,7 +251,7 @@ export class BrowserHost {
   }
 
   async #runScript(args, caller, signal) {
-    if (args.tabId !== undefined) await this.#owned(args.tabId, caller, signal, true).ready;
+    if (args.tabId !== undefined) await this.#connection.registry.owned(args.tabId, caller, signal, true).ready;
     const runCaller = { sessionId: caller.sessionId, callId: caller.callId, signal, assertLive: () => caller.assertLive(),
       requestOwner: { caller, signal } };
     return runScript({
@@ -598,12 +259,12 @@ export class BrowserHost {
       execute: (stepArgs, stepCaller) => this.execute(stepArgs, stepCaller),
       createSandbox: options => this.createRunnerSandbox({ ...options, preloadPath: this.runnerPreloadPath }),
       tabState: tabId => {
-        const p = this.#connection.pages.get(tabId);
+        const p = this.#connection.registry.pages.get(tabId);
         return p && !p.closed && p.owner === caller.sessionId ? { paused: p.paused, mode: p.presentation.mode } : null;
       },
       finalView: async (tabId, viewSignal) => {
         const both = AbortSignal.any([signal, viewSignal]);
-        const p = this.#owned(tabId, caller, both);
+        const p = this.#connection.registry.owned(tabId, caller, both);
         if (p.dialog) return this.#dialogFirst(p, caller, 'observe').text;
         const canReuse = p.model && p.modelFresh
           && p.modelFresh.generation === p.presentation.generation
@@ -612,7 +273,7 @@ export class BrowserHost {
           && p.connected && p.presentation.mode === 'automation';
         if (canReuse) {
           const result = await this.#connection.queue.run(p.id, async laneSignal => {
-            this.#owned(p.id, caller, laneSignal);
+            this.#connection.registry.owned(p.id, caller, laneSignal);
             p.presentation.assertObservable();
             const stillFresh = p.model && p.modelFresh
               && p.modelFresh.generation === p.presentation.generation
@@ -642,7 +303,7 @@ export class BrowserHost {
       ? await responseBody(p.driver, p.devtools.bodyTarget(args.id), args.limit ?? DEVTOOLS_LIMITS.chars, signal)
       : args.action === 'console' ? await pageRead(p.driver, { expression: args.expression, frameId, limit: args.limit }, signal)
         : await performanceSnapshot(p.driver, signal);
-    this.#owned(p.id, caller, signal);
+    this.#connection.registry.owned(p.id, caller, signal);
     p.presentation.assertObservable();
     if (p.presentation.generation !== generation) fail('PRESENTATION_CHANGED', 'Presentation changed during the DevTools read; read again');
     return { tabId: p.id, ...result };
@@ -651,7 +312,7 @@ export class BrowserHost {
   async #assertNoSensitive(p, frame) {
     if (!frame) fail('STALE_FRAME', 'The frame is not available; observe again');
     const refuse = reason => fail('SENSITIVE_PRESENT', reason, { requestedInputDispatched: false });
-    const pages = [...this.#connection.pages.values()].filter(q => !q.closed && q.profile === p.profile);
+    const pages = [...this.#connection.registry.pages.values()].filter(q => !q.closed && q.profile === p.profile);
     if (pages.some(q => (q.presentation?.mode ?? 'automation') !== 'automation')) {
       refuse('A window of this profile is under the person\'s control; page code is not run until control returns');
     }
@@ -675,7 +336,7 @@ export class BrowserHost {
     try {
       const node = await p.driver.callOn(frame, objectId, INSPECT_ELEMENT, [args.values ?? []]);
       const css = await inspectNode(p.driver, p.devtools, frame, objectId);
-      this.#owned(p.id, caller, signal);
+      this.#connection.registry.owned(p.id, caller, signal);
       return { tabId: p.id, ...located, ...node, ...css };
     } finally { await p.driver.release(frame, objectId); }
   }
@@ -700,11 +361,11 @@ export class BrowserHost {
     };
     const actual = this.#connection.queue.run(p.id, async laneSignal => {
       await p.ready;
-      this.#owned(p.id, caller, laneSignal, mutation, args.action === 'navigate');
+      this.#connection.registry.owned(p.id, caller, laneSignal, mutation, args.action === 'navigate');
       await p.driver.waitForIdle(laneSignal);
       p.actorGeneration = p.presentation.generation;
       p.driver.actorSignal = laneSignal;
-      p.driver.beforeInputDispatch = () => this.#owned(p.id, caller, laneSignal, true);
+      p.driver.beforeInputDispatch = () => this.#connection.registry.owned(p.id, caller, laneSignal, true);
       p.driver.beforeCleanupDispatch = () => p.presentation.assertShielded();
       this.permissions.bindActor(p, caller.requestOwner?.caller ?? caller, caller.requestOwner?.signal ?? signal);
       let armed;
@@ -719,7 +380,7 @@ export class BrowserHost {
         p.nativeRequestOpened = requested;
         state.wall = Date.now();
         if (args.action === 'open' || args.action === 'navigate') {
-          this.#owned(p.id, caller, laneSignal, true, args.action === 'navigate');
+          this.#connection.registry.owned(p.id, caller, laneSignal, true, args.action === 'navigate');
           armed = this.#arm(p);
           markSent();
           state.load = p.contents.loadURL(pageURL(args.url)).then(() => null, error => error);
@@ -728,7 +389,7 @@ export class BrowserHost {
           const frame = args.frame ? this.#frameOf(p, args.frame) : await this.#rootFrame(p);
           const contextId = await p.driver.evaluationContext(frame, args.world);
           await this.#assertNoSensitive(p, frame);
-          this.#owned(p.id, caller, laneSignal, true);
+          this.#connection.registry.owned(p.id, caller, laneSignal, true);
           state.frameId = frame.id;
           armed = this.#arm(p);
           try {
@@ -741,14 +402,14 @@ export class BrowserHost {
         } else if (args.action === 'scroll' && !args.ref && !args.target && !args.point) {
           const frame = await this.#rootFrame(p);
           await p.driver.inputReady(frame, laneSignal);
-          this.#owned(p.id, caller, laneSignal, true);
+          this.#connection.registry.owned(p.id, caller, laneSignal, true);
           state.frameId = frame.id;
           armed = this.#arm(p);
           const dx = args.deltaX ?? 0, dy = args.deltaY ?? 0;
           const scroller = await p.driver.evaluate(frame, 'document.scrollingElement || document.documentElement', false);
           if (!scroller.objectId) fail('INVALID_SCROLL_TARGET', 'No connected native scrolling container');
           try {
-            this.#owned(p.id, caller, laneSignal, true);
+            this.#connection.registry.owned(p.id, caller, laneSignal, true);
             await p.driver.callOn(frame, scroller.objectId, `function(x,y){
               if(!this.isConnected)throw new Error('Scroller replaced');
               this.scrollBy({left:x,top:y,behavior:'instant'});
@@ -907,14 +568,14 @@ export class BrowserHost {
 
   #wait(p, wait, caller, signal) {
     return waitForCondition(p, wait, caller, signal, {
-      assertOwned: () => this.#owned(p.id, caller, signal),
+      assertOwned: () => this.#connection.registry.owned(p.id, caller, signal),
       getUrl: () => p.contents.getURL(),
       textIncludes: query => p.driver.textIncludes(query),
     });
   }
 
   async #perceive(p, caller, signal, returning = false) {
-    if (caller) this.#owned(p.id, caller, signal);
+    if (caller) this.#connection.registry.owned(p.id, caller, signal);
     else if (p.closed || this.#connection.closed || this.#connection.revoking) fail('CONNECTION_CLOSED', 'Page closed during trusted return');
     signal?.throwIfAborted();
     p.presentation.assertObservable(returning);
@@ -924,11 +585,11 @@ export class BrowserHost {
     try { model = composeModel(frames); } catch (error) {
       fail(error.code ?? 'ROOT_UNAVAILABLE', 'The page root document could not be read; observe again (no input was replayed)');
     }
-    if (caller) this.#owned(p.id, caller, signal);
+    if (caller) this.#connection.registry.owned(p.id, caller, signal);
     signal?.throwIfAborted();
     p.presentation.assertObservable(returning);
     if (p.presentation.generation !== generation) fail('PRESENTATION_CHANGED', 'Presentation changed during observation');
-    retirePerceivedRefs(p, model, generation, { refs: this.#refs });
+    retirePerceivedRefs(p, model, generation, { refs: this.#connection.refs });
     p.model = model;
     p.modelFresh = { generation, url: p.contents.getURL(), at: Date.now() };
     return model;
@@ -936,7 +597,7 @@ export class BrowserHost {
 
   #present(p, model, caller, result, options = {}) {
     return presentModel(p, model, caller, result, options, {
-      refs: this.#refs, signals: this.#connection.signals, nativeRequests: this.nativeRequests, pages: this.#connection.pages,
+      refs: this.#connection.refs, signals: this.#connection.signals, nativeRequests: this.nativeRequests, pages: this.#connection.registry.pages,
       nextSnapshotId: () => `s${++this.#snapshotSequence}`,
       takeScreenshot: (tab, tabModel, snapId) => this.#screenshot(tab, tabModel, snapId),
     });
@@ -972,15 +633,15 @@ export class BrowserHost {
   }
 
   #liveRef(p, ref) {
-    return lookupLiveRef(p, ref, { refs: this.#refs, pages: this.#connection.pages });
+    return lookupLiveRef(p, ref, { refs: this.#connection.refs, pages: this.#connection.registry.pages });
   }
 
   #staleRef(p, entry, reason) {
-    return failStaleRef(p, entry, reason, { refs: this.#refs });
+    return failStaleRef(p, entry, reason, { refs: this.#connection.refs });
   }
 
   #frameOf(p, ref) {
-    return resolveFrameRef(p, ref, { refs: this.#refs, pages: this.#connection.pages });
+    return resolveFrameRef(p, ref, { refs: this.#connection.refs, pages: this.#connection.registry.pages });
   }
 
   async #targetEntry(p, target, caller, signal) {
@@ -1001,7 +662,7 @@ export class BrowserHost {
       matches = selected;
     }
     const generation = p.presentation.generation;
-    const refFor = item => this.#refs.ref({ tabId: p.id, frameId: item.frameId, documentId: item.documentId, id: item.id,
+    const refFor = item => this.#connection.refs.ref({ tabId: p.id, frameId: item.frameId, documentId: item.documentId, id: item.id,
       role: item.role, name: item.name, generation });
     if (matches.length !== 1) {
       const shown = (matches.length ? matches : []).slice(0, 10);
@@ -1009,12 +670,12 @@ export class BrowserHost {
         matches.length ? `${matches.length} elements match; act on one ref` : 'No element matches; observe or use find',
         { candidates: shown.map(item => `${refFor(item)} ${item.role}${item.name ? ` ${quote(clipText(item.name, 60))}` : ''}`) });
     }
-    return this.#refs.lookup(refFor(matches[0]));
+    return this.#connection.refs.lookup(refFor(matches[0]));
   }
 
   async #validate(p, args, caller, signal, onPreparation = () => {}) {
     const input = !['read', 'inspect'].includes(args.action);
-    this.#owned(p.id, caller, signal, input);
+    this.#connection.registry.owned(p.id, caller, signal, input);
     const entry = args.ref ? this.#liveRef(p, args.ref) : await this.#targetEntry(p, args.target, caller, signal);
     await p.driver.refresh();
     const frame = p.driver.frames.get(entry.frameId);
@@ -1022,12 +683,12 @@ export class BrowserHost {
     if (input) await p.driver.inputReady(frame, signal);
     if (!input) {
       const described = await p.driver.describe(frame, entry.id, entry.documentId);
-      assertDescribedRef(p, entry, described, { refs: this.#refs });
+      assertDescribedRef(p, entry, described, { refs: this.#connection.refs });
       const objectId = await p.driver.resolveObject(frame, entry.id, entry.documentId);
       return { frame, entry, ref: entry.ref, objectId };
     }
     const inspected = await p.driver.inspectTarget(frame, entry.id, entry.documentId);
-    assertDescribedRef(p, entry, inspected, { refs: this.#refs });
+    assertDescribedRef(p, entry, inspected, { refs: this.#connection.refs });
     const item = p.model?.byKey.get(`${entry.frameId}:${entry.documentId}:${entry.id}`);
     const now = inspected.view ?? await p.driver.inView(frame, entry.id, entry.documentId);
     const needsScroll = !now.inView || (frame.parentId && !item?.inView);
@@ -1045,9 +706,9 @@ export class BrowserHost {
           objectId = null;
         }
       }
-      this.#owned(p.id, caller, signal, true);
+      this.#connection.registry.owned(p.id, caller, signal, true);
       const point = await p.driver.pointFor(frame, entry.id, entry.documentId, signal);
-      this.#owned(p.id, caller, signal, true);
+      this.#connection.registry.owned(p.id, caller, signal, true);
       return { frame, entry, ref: entry.ref, objectId, point, info: inspected.info ?? null };
     } catch (error) {
       if (objectId) await p.driver.release(frame, objectId).catch(() => {});
@@ -1056,7 +717,7 @@ export class BrowserHost {
   }
 
   async #validatePoint(p, args, caller, signal) {
-    this.#owned(p.id, caller, signal, true);
+    this.#connection.registry.owned(p.id, caller, signal, true);
     const shot = p.shot;
     const { x, y, snapshotId } = args.point;
     if (!shot) fail('POINTS_UNAVAILABLE', 'Points need the latest snapshot taken with screenshot:true (with points in its view line)');
@@ -1086,7 +747,7 @@ export class BrowserHost {
     if (!last || chain.opacity < MIN_POINT_OPACITY || !last.visible) {
       fail('POINT_HIDDEN_TARGET', `The point hits ${last ? where(last) : 'nothing'}, which is transparent or hidden; act on a ref instead`);
     }
-    this.#owned(p.id, caller, signal, true);
+    this.#connection.registry.owned(p.id, caller, signal, true);
     return { frame: root, point: { x, y } };
   }
 
@@ -1098,7 +759,7 @@ export class BrowserHost {
       const credits = [];
       try {
         return await p.driver.send(method, params, sessionId, undefined, () => {
-          this.#owned(p.id, caller, signal, true);
+          this.#connection.registry.owned(p.id, caller, signal, true);
           onDispatch();
           markSent();
           credits.push(p.driver.expectInput('value'));
@@ -1157,7 +818,7 @@ export class BrowserHost {
       })()`, false);
       if (!scroller.objectId) fail('INVALID_SCROLL_TARGET', 'No connected native scrolling container');
       try {
-        this.#owned(p.id, caller, signal, true);
+        this.#connection.registry.owned(p.id, caller, signal, true);
         await p.driver.callOn(scrollFrame, scroller.objectId, `function(x,y){
           if(!this.isConnected)throw new Error('Scroller replaced');
           this.scrollBy({left:x,top:y,behavior:'instant'});
@@ -1176,14 +837,14 @@ export class BrowserHost {
       if (!info.connected || info.disabled || info.readOnly) fail('NOT_ACTIONABLE', 'Target is replaced, disabled or readonly');
       if (args.action === 'upload') {
         if (info.tag !== 'INPUT' || info.type !== 'file' || (!info.multiple && args.files.length !== 1)) fail('INVALID_UPLOAD_TARGET', 'Upload requires a matching explicit file input');
-        const files = await this.#validateFiles(args.files, info.multiple);
-        this.#owned(p.id, caller, signal, true);
+        const files = await this.#connection.registry.validateFiles(args.files, info.multiple);
+        this.#connection.registry.owned(p.id, caller, signal, true);
         await dispatch('DOM.setFileInputFiles', { files, objectId }, frame.sessionId);
       } else if (args.action === 'select') {
         if (info.tag !== 'SELECT' || (!info.multiple && args.values.length !== 1)) fail('INVALID_SELECT_TARGET', 'Target must be a select with matching multiplicity');
         const valid = await p.driver.callOn(frame, objectId, 'function(values){return values.every(v=>Array.from(this.options).some(o=>o.value===v&&!o.disabled))}', [args.values]);
         if (!valid) fail('INVALID_OPTION', 'An exact enabled option is missing');
-        this.#owned(p.id, caller, signal, true);
+        this.#connection.registry.owned(p.id, caller, signal, true);
         await p.driver.callOn(frame, objectId, `function(values){
           if(!this.isConnected||this.disabled)throw new Error('changed');
           for(const option of this.options)option.selected=values.includes(option.value);
@@ -1208,7 +869,7 @@ export class BrowserHost {
           const stillLive = await p.driver.callOn(frame, objectId, 'function(){return this.isConnected&&!this.disabled&&!this.readOnly'
             + '&&this.getRootNode().activeElement===this&&this.ownerDocument.hasFocus()}');
           if (!stillLive) fail('TARGET_CHANGED', 'Target changed or lost focus after focus; no text was replayed');
-          this.#owned(p.id, caller, signal, true);
+          this.#connection.registry.owned(p.id, caller, signal, true);
         };
         const key = async ({ text, ...data }) => {
           await ensureEditable();
@@ -1242,7 +903,7 @@ export class BrowserHost {
     if (this.#revokeFlight) return this.#revokeFlight;
     this.#connection.revoking = true;
     this.#connection.analysis.close();
-    for (const p of this.#connection.pages.values()) this.#connection.control.pause(p, 'permission-revocation');
+    for (const p of this.#connection.registry.pages.values()) this.#connection.control.pause(p, 'permission-revocation');
     this.permissions.close();
     const disposition = {
       connectionId: this.connectionId, disposition: 'terminating-revocation',
@@ -1260,7 +921,7 @@ export class BrowserHost {
     this.#connection.closed = true;
     const analysisClosed = this.#connection.analysis.close();
     this.permissions.close();
-    for (const p of this.#connection.pages.values()) {
+    for (const p of this.#connection.registry.pages.values()) {
       this.#connection.queue.abort(p.id, new BrowserHostError('CONNECTION_CLOSED', 'Browser connection closed'));
       if (!p.frame.isDestroyed()) p.frame.destroy();
     }

@@ -53,8 +53,8 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | --- | --- | --- |
 | `src/mcp/` | MCP stdio server, `browse`/`analyze` schemas, result text, gateway | `shared/` only, so the MCP bundle carries no engine code |
 | `src/companion/` | named-pipe RPC server and one entry per engine | `browser/`, `shared/` |
-| `src/browser/electron/` | Electron host (profiles, control), CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
-| `src/browser/camoufox/` | Camoufox host (profiles, control), Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
+| `src/browser/electron/` | Electron host (profiles, control, pages), CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
+| `src/browser/camoufox/` | Camoufox host (profiles, control, pages), Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
 | `src/browser/common/` | engine-neutral host helpers, lanes, settle, signals, native requests, redaction | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
 | `src/browser/perception/` | walker source and the pure text projection | `common/redact.mjs` only |
 | `src/browser/devtools/` | DevTools recording and reads for both engines | `common/`, `shared/` |
@@ -88,6 +88,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | `host.mjs` | Connection composition and `browse` dispatch | `BrowserHost` |
 | `profiles.mjs` | Profile binding, session lifecycle, runtime ownership and cleanup | `ProfileSessions` |
 | `control.mjs` | Toolbar actions, automation mode, Stop, handoff and return | `AutomationControl` |
+| `pages.mjs` | Page ownership, creation, protocol events and native requests | `PageRegistry` |
 | `frames.mjs` | CDP attach, frame tree (at most `FRAME_CAP` frames; setup failures become unavailable frames), walker installation, per-frame snapshots, quiet probes outside the execution fence, targeting and hit chain, dispatch guard, sensitive checks, paint-holding wait, native mode with focus emulation, page-world contexts, DevTools event forwarding | `FrameDriver`: `snapshot`, `quiet`, `describe`, `inspectTarget`, `resolveObject`, `inView`, `pointFor`, `hitChain`, `armGuard`, `disarmGuard`, `sensitivePresent`, `privatize`, `inputReady`, `setNativeMode`, `evaluateUser`, `devtoolsCommand`, `devtoolsFlush`; `FRAME_CAP`, `INPUT_BINDING` |
 | `cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
 | `presentation.mjs` | one window per page (toolbar, page view, shield), mode machine, toolbar IPC, en/ko strings, occlusion | `PagePresentation`, `TOOLBAR_HEIGHT`, `STRINGS` |
@@ -107,6 +108,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | `host.mjs` | Connection composition and `browse` dispatch | `CamoufoxHost` |
 | `profiles.mjs` | Profile binding, session lifecycle, runtime ownership and cleanup | `ProfileSessions` |
 | `control.mjs` | Toolbar actions, automation mode, Stop, handoff and return | `AutomationControl` |
+| `pages.mjs` | Page ownership, creation, protocol events and native requests | `PageRegistry` |
 | `juggler.mjs` | NUL-delimited Juggler pipe transport and process lifecycle (`-wait-for-browser`, `CAMOU_CONFIG_*`, `CAMOU_PREFS_*`, ephemeral loopback RDP port) | `CamoufoxProcess`, `JugglerTransport`, `chunkCamouEnv`, `defaultCamouConfig`, `defaultCamouPrefs` |
 | `driver.mjs` | frame driver over Juggler and RDP with the `FrameDriver` seam of `electron/frames.mjs`: isolated walker, eval and DevTools worlds, trusted-input binding, iframe owner mapping, per-frame snapshots, points, hit chain, dispatch guard, element inspection, performance, dialogs | `CamoufoxFrameDriver`, `FRAME_CAP`, `INPUT_BINDING` |
 | `rdp.mjs` | local Firefox RDP client: `console` expressions, page-world evaluate, `inspect` rules and listeners, worker and service-worker network events, lazy headers and bodies, `chromeEval` for the toolbar | `FirefoxRdpTransport`, `FirefoxRdpClient` |
@@ -199,20 +201,20 @@ Files are under `src/browser/electron/`.
 
 | Concern | Hook | File |
 | --- | --- | --- |
-| Page creation | `WebContentsView` with the caller's `session.fromPath(profiles/<hash>)` or an owned temporary `session.fromPartition` | `host.mjs` `#createPage`, `profiles.mjs` `profile` and `newProfile` |
+| Page creation | `WebContentsView` with the caller's `session.fromPath(profiles/<hash>)` or an owned temporary `session.fromPartition` | `pages.mjs` `createPage`, `profiles.mjs` `profile` and `newProfile` |
 | Temporary session cleanup | `clearData`, `clearAuthCache`, `clearCodeCaches`, `clearHostResolverCache`, `closeAllConnections` after its contents are destroyed | `profiles.mjs` `disposeSession` |
-| Popups | `setWindowOpenHandler` → `createWindow` adopts Chromium's contents | `host.mjs` `#registerPage` |
-| Navigation guard | page `will-frame-navigate` → `pageURL`; chrome documents block all navigation | `host.mjs`, `presentation.mjs` |
+| Popups | `setWindowOpenHandler` → `createWindow` adopts Chromium's contents | `pages.mjs` `registerPage` |
+| Navigation guard | page `will-frame-navigate` → `pageURL`; chrome documents block all navigation | `pages.mjs`, `presentation.mjs` |
 | Downloads | `will-download` → `downloads/<hash>/<uuid>-<name>` | `profiles.mjs` `newProfile` |
 | CDP | `webContents.debugger` 1.3: `Page.javascriptDialogOpening/Closed`, `Page.fileChooserOpened`, `Input.*`, `DOM.*`, `Runtime.*` | `frames.mjs` |
 | CDP DevTools recording | page and iframe sessions at the start of `enable` (before `Runtime.enable`), workers after their startup release: `Network.enable` with the buffers in `DEVTOOLS_LIMITS`, `Log.enable`, `Performance.enable` (main), `Runtime.enable` (workers); `Runtime.discardConsoleEntries` every `DEVTOOLS_LIMITS.discardEvery` console events; one `Runtime.getIsolateId` round trip per session (`devtoolsFlush`) before a return | `frames.mjs` `#record`, `devtoolsFlush`, `onMessage`; `src/browser/devtools/recorder.mjs` |
 | CDP DevTools reads | `Runtime.evaluate` (`throwOnSideEffect`), `Network.getResponseBody`, `Performance.getMetrics`, `Page.createIsolatedWorld`; `inspect`: `DOM.describeNode`, lazy `CSS.enable`, `DOM.getDocument`, `DOM.pushNodesByBackendIdsToFrontend`, `CSS.getMatchedStylesForNode`, `DOM.resolveNode`, `DOMDebugger.getEventListeners` | `src/browser/devtools/reads.mjs` through `FrameDriver.devtoolsCommand`/`send` |
 | Human DevTools | `openDevTools({mode:'detach'})`, `closeDevTools`, `isDevToolsOpened`, `devtools-opened`, `devtools-closed` | `control.mjs` (human DevTools), page registration (event guards) |
 | Permissions | `setPermissionCheckHandler`, `setPermissionRequestHandler`, `select-hid-device`, `select-usb-device`, `<kind>-device-removed`, `setDevicePermissionHandler(null)` | `permissions.mjs` |
-| Refused APIs | `setDisplayMediaRequestHandler`, `select-serial-port`, `select-bluetooth-device` | `permissions.mjs`, `host.mjs` |
+| Refused APIs | `setDisplayMediaRequestHandler`, `select-serial-port`, `select-bluetooth-device` | `permissions.mjs`, `pages.mjs` |
 | JS dialogs | wrapped `dialog.showMessageBox` | `dialogs.mjs` |
 | Human input | shield and page `before-input-event`, `before-mouse-event` | `presentation.mjs` |
-| Window state | frame `hide`, `minimize`, `show`, `restore`, `resize`; `render-process-gone` | `presentation.mjs`, `host.mjs` |
+| Window state | frame `hide`, `minimize`, `show`, `restore`, `resize`; `render-process-gone` | `presentation.mjs`, `pages.mjs` |
 
 ## Engine facts
 
@@ -227,7 +229,7 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient` | Watch only `frame` targets: `watchTargets('worker')` pauses new dedicated workers. Parent-process `watchResources('network-event')` still reports worker and service-worker requests, with `innerWindowId: null`. |
 | `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient.eagerRead` | Firefox eager evaluation returns `{type:'undefined'}` without an exception when it aborts on a side effect, so an `undefined` result is probed before it is reported. |
 | `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient.pageEvaluate` | Camoufox isolates Juggler `Runtime.evaluate` worlds from page globals, so `world:"page"` goes through the RDP console actor. |
-| `src/browser/camoufox/host.mjs` | `#createPage` | The RDP watcher attaches before the first navigation, otherwise worker network and eager console reads miss the first load. |
+| `src/browser/camoufox/pages.mjs` | `createPage` | The RDP watcher attaches before the first navigation, otherwise worker network and eager console reads miss the first load. |
 | `src/browser/camoufox/profiles.mjs` | `bindPersistentProfile` | The per-slug reservation and capacity check run synchronously before any `await`, so concurrent binds cannot race past the cap. |
 | `src/browser/camoufox/profiles.mjs` | `closeProfileSession` | A persistent profile's `.lock` is released only after the process exit is confirmed, because Firefox allows one process per profile. |
 | `src/browser/camoufox/driver.mjs` | `CamoufoxFrameDriver` | Page-scoped Juggler events go to the recorder with an undefined session id, so main-frame records carry no `in` and child-frame records `in:'iframe'`, as on Electron. |
@@ -263,7 +265,7 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/devtools/reads.mjs` | `pageRead` | V8 `throwOnSideEffect` is best effort, not a boundary; an evaluation past its timeout ends with the protocol error `Execution was terminated`, not `exceptionDetails`. One object group per read keeps a concurrent read's objects alive. |
 | `src/browser/electron/host.mjs` | `#perform` scroll | A synthetic wheel targets whatever is under the point and its acknowledgement races layout, so scroll moves the verified overflow container directly. |
 | `src/browser/electron/host.mjs` | `#perform` keys | A key that produces a character is sent as `keyDown`, so Chromium also inserts the character (forms submit, textareas break lines); other keys are `rawKeyDown`. |
-| `src/browser/electron/host.mjs` | `#registerPage` popups | `createWindow` keeps Chromium's opener, session and POST navigation; the adopted view's initial document is never replaced. |
+| `src/browser/electron/pages.mjs` | `#registerPage` popups | `createWindow` keeps Chromium's opener, session and POST navigation; the adopted view's initial document is never replaced. |
 | `src/browser/electron/permissions.mjs` | `BrowserPermissions` | Devices are never custom-granted because that callback does not identify the frame; Chromium's chooser callback keeps the per-origin grant. HID removal supplies `{frame, device}`, USB removal `(device, webContents)`. |
 | `src/browser/electron/presentation.mjs` | occlusion switch | `CalculateNativeWinOcclusion` must be disabled before `app.ready`, the only time the switch applies. |
 | `src/browser/electron/dialogs.mjs` | `BrowserDialogs` | The real dialog close event, not the message-box promise, is the cleanup fence; cancellation or timeout cannot release it. |
@@ -276,7 +278,7 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/electron/frames.mjs` | `evaluate` | `Runtime.evaluate` never sets `userGesture:true`, so walker and agent evaluations never gain user activation and browser activation requirements stay intact. |
 | `src/browser/electron/frames.mjs` | `send` | `mouseReleased` and `keyUp` go straight to `debugger.sendCommand`, outside the execution fence and the aborted actor signal, so a held press is still released after Stop; the lane awaits that reply. |
 | `src/browser/electron/host.mjs` | `#execute` (`handle_dialog`) | `handle_dialog` answers outside the tab's `FenceQueue` lane, because the lane is parked on the input or evaluation that the dialog blocks and would never admit it. |
-| `src/browser/electron/host.mjs` | `#guestPreferences` | `focusOnNavigation:false` keeps a navigation from moving OS keyboard focus into the shielded page view. |
+| `src/browser/electron/pages.mjs` | `#guestPreferences` | `focusOnNavigation:false` keeps a navigation from moving OS keyboard focus into the shielded page view. |
 | `src/browser/electron/presentation.mjs` | `PagePresentation` | CDP key dispatch emits no page `before-input-event` while CDP mouse dispatch does emit `before-mouse-event`, so only page keyboard events fail closed outside native-handoff. |
 | `src/browser/electron/presentation.mjs` | `PagePresentation.close` | WebContentsViews are not destroyed with their BrowserWindow, so `close()` closes the shield and page webContents itself to release both renderers. |
 | `src/browser/electron/runner-sandbox.mjs` | `createRunnerSandbox` (`destroy`) | Runs share one partition and can share a renderer process, so `destroy` calls `forcefullyCrashRenderer` only when no other live run uses that OS process, then destroys the window. |
@@ -336,8 +338,8 @@ Where the code enforces `contracts.md` rules.
 
 ## Page model
 
-`BrowserHost#registerPage` (`src/browser/electron/host.mjs`) creates `p`:
-`{ id (t<n>), owner (sessionId), profile, view, contents, presentation, frame, driver, devtools (DevToolsRecorder), devtoolsMenuItem, devtoolsOpening, devtoolsShown, paused (reason or null), actorGeneration (presentation generation an admitted lane operation runs under; input admission checks it), privateSince (handoff start, for privatize at return), model (latest composed model), base (the agent's last view: lines, refs, snapshotId, root document, generation, scroll; the next diff base), shot (latest screenshot-bearing snapshot for points), cursor (DevTools signal cursor), dialog, downloads[], connected, visible, ready, manualFlight, returnController, settleInterrupt, onTrustedInput }`. `CamoufoxHost#registerPage` builds the same shape over `CamoufoxFrameDriver` and `CamoufoxPresentation`.
+`PageRegistry.registerPage` (`src/browser/electron/pages.mjs`) creates `p`:
+`{ id (t<n>), owner (sessionId), profile, view, contents, presentation, frame, driver, devtools (DevToolsRecorder), devtoolsMenuItem, devtoolsOpening, devtoolsShown, paused (reason or null), actorGeneration (presentation generation an admitted lane operation runs under; input admission checks it), privateSince (handoff start, for privatize at return), model (latest composed model), base (the agent's last view: lines, refs, snapshotId, root document, generation, scroll; the next diff base), shot (latest screenshot-bearing snapshot for points), cursor (DevTools signal cursor), dialog, downloads[], connected, visible, ready, manualFlight, returnController, settleInterrupt, onTrustedInput }`. The Camoufox `PageRegistry.registerPage` builds the same shape over `CamoufoxFrameDriver` and `CamoufoxPresentation`.
 
 - Connection-wide: `#refs` (`RefRegistry`), `#signals` (`SignalQueue`), `t<n>` and `s<n>` sequences.
 - Browser sessions: `#profiles` caches each caller's default profile; `#sessions` maps `ctx<n>` to `{id, owner, name, temporary, state, ready, browserSession, downloadDir, downloads, devtoolsPrivacy, closeFlight}`. `owner` is the authenticated caller, independent of the public session id. `#newProfile` allocates once, `#selectedSession` checks ownership, `#disposeSession` retires the profile before cleanup.

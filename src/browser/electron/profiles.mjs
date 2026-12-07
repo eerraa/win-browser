@@ -18,12 +18,12 @@ export class ProfileSessions {
   sessionInfo(profile) {
     return { sessionId: profile.id, name: profile.name, temporary: profile.temporary,
       isolated: true, isDefault: !profile.temporary, state: profile.state,
-      tabCount: this.connection.profilePages({ profile }).length };
+      tabCount: this.connection.registry.profilePages({ profile }).length };
   }
 
   assertSessionCreation(caller, signal) {
-    this.connection.assertCaller(caller, signal);
-    const blocked = [...this.connection.pages.values()].find(p => !p.closed && p.owner === caller.sessionId
+    this.connection.registry.assertCaller(caller, signal);
+    const blocked = [...this.connection.registry.pages.values()].find(p => !p.closed && p.owner === caller.sessionId
       && (p.paused || p.presentation.mode !== 'automation'));
     if (blocked) fail('AUTOMATION_PAUSED', 'A tab is paused or under human control; only the person can resume it before creating or opening a temporary session',
       { tabId: blocked.id, paused: blocked.paused });
@@ -65,7 +65,7 @@ export class ProfileSessions {
       Object.assign(profile, { browserSession, downloadDir });
       this.host.permissions.install(browserSession);
       browserSession.on('will-download', (event, item, wc) => {
-        const p = [...this.connection.pages.values()].find(page => !page.closed && page.contents === wc);
+        const p = [...this.connection.registry.pages.values()].find(page => !page.closed && page.contents === wc);
         if (!p || profile.state !== 'open' || this.connection.closed || this.connection.revoking) { event.preventDefault(); return; }
         profile.downloads.add(item);
         const filename = path.basename(item.getFilename()).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 120) || 'download';
@@ -75,14 +75,14 @@ export class ProfileSessions {
         const hidden = p.presentation?.mode !== 'automation';
         if (!hidden) {
           p.downloads.push(entry);
-          this.connection.signal(p, { kind: 'download', id: entry.id, name: filename, state: 'started', bytes: entry.totalBytes });
+          this.connection.registry.signal(p, { kind: 'download', id: entry.id, name: filename, state: 'started', bytes: entry.totalBytes });
         }
         item.on('updated', (_e, state) => { entry.state = state; entry.receivedBytes = item.getReceivedBytes(); });
         item.once('done', (_e, state) => {
           profile.downloads.delete(item);
           entry.state = state;
           entry.receivedBytes = item.getReceivedBytes();
-          if (!hidden) this.connection.signal(p, { kind: 'download', id: entry.id, name: filename, state, bytes: entry.receivedBytes });
+          if (!hidden) this.connection.registry.signal(p, { kind: 'download', id: entry.id, name: filename, state, bytes: entry.receivedBytes });
         });
       });
       if (profile.state === 'opening') profile.state = 'open';
@@ -94,7 +94,7 @@ export class ProfileSessions {
   disposeSession(profile) {
     if (profile.closeFlight) return profile.closeFlight;
     profile.state = 'closing';
-    const pages = this.connection.profilePages({ profile });
+    const pages = this.connection.registry.profilePages({ profile });
     const closedTabIds = pages.map(p => p.id);
     const failures = [];
     const stage = async (name, operation) => {

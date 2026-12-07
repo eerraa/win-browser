@@ -16,8 +16,8 @@ export class AutomationControl extends AutomationMode {
       engine: 'electron',
       connectionId: this.host.connectionId,
       automationMode: this.automationMode,
-      tabCount: [...this.connection.pages.values()].filter(p => !p.closed).length,
-      pausedCount: [...this.connection.pages.values()].filter(p => !p.closed && p.paused).length,
+      tabCount: [...this.connection.registry.pages.values()].filter(p => !p.closed).length,
+      pausedCount: [...this.connection.registry.pages.values()].filter(p => !p.closed && p.paused).length,
       capabilities: electronCapabilities({
         policy: this.host.policy,
         automationMode: this.automationMode,
@@ -33,7 +33,7 @@ export class AutomationControl extends AutomationMode {
   }
 
   refreshAllToolbars() {
-    for (const q of this.connection.pages.values()) {
+    for (const q of this.connection.registry.pages.values()) {
       if (q.closed) continue;
       if (q.elevateMenuItem) q.elevateMenuItem.enabled = this.canElevate();
       if (q.revertStandardMenuItem) q.revertStandardMenuItem.enabled = this.automationMode === 'elevated';
@@ -47,8 +47,8 @@ export class AutomationControl extends AutomationMode {
 
   refreshAfterElevation() {
     this.refreshAllToolbars();
-    for (const q of this.connection.pages.values()) {
-      if (!q.closed) this.connection.signal(q, { kind: 'state', state: 'automation mode elevated by person' });
+    for (const q of this.connection.registry.pages.values()) {
+      if (!q.closed) this.connection.registry.signal(q, { kind: 'state', state: 'automation mode elevated by person' });
     }
   }
 
@@ -66,14 +66,14 @@ export class AutomationControl extends AutomationMode {
       saveUserPreferences(this.host.dataRoot, { automationMode: 'standard' }).catch(() => {});
     }
     this.refreshAllToolbars();
-    for (const q of this.connection.pages.values()) {
-      if (!q.closed) this.connection.signal(q, { kind: 'state', state: 'automation mode reverted to standard by person' });
+    for (const q of this.connection.registry.pages.values()) {
+      if (!q.closed) this.connection.registry.signal(q, { kind: 'state', state: 'automation mode reverted to standard by person' });
     }
   }
 
   pendingReturnsFor(page) {
     const out = [];
-    for (const q of this.connection.pages.values()) {
+    for (const q of this.connection.registry.pages.values()) {
       if (q.closed || q.owner !== page.owner) continue;
       if (q.presentation?.mode === 'native-handoff' || Boolean(q.returnFailure)) {
         out.push({ id: q.id, self: q.id === page.id });
@@ -83,14 +83,14 @@ export class AutomationControl extends AutomationMode {
   }
 
   async resumeAll(owner) {
-    const targets = [...this.connection.pages.values()].filter(
+    const targets = [...this.connection.registry.pages.values()].filter(
       q => !q.closed && q.owner === owner && (q.presentation?.mode === 'native-handoff' || Boolean(q.returnFailure)),
     );
     await Promise.all(targets.map(q => this.resume(q)));
   }
 
   async resumeTabById(owner, tabId) {
-    const q = this.connection.pages.get(tabId);
+    const q = this.connection.registry.pages.get(tabId);
     if (!q || q.closed || q.owner !== owner) return;
     await this.resume(q);
   }
@@ -130,7 +130,7 @@ export class AutomationControl extends AutomationMode {
     this.connection.queue.abort(p.id, new BrowserHostError('AUTOMATION_PAUSED', `Automation paused: ${reason}`, { paused: reason }));
     p.presentation.refresh();
     if (p.presentation.mode !== 'automation') this.#beginPrivate(p);
-    this.connection.signal(p, { kind: 'state', state: reason === 'explicit-stop' ? 'stopped' : `paused: ${reason} (only the person can resume)` });
+    this.connection.registry.signal(p, { kind: 'state', state: reason === 'explicit-stop' ? 'stopped' : `paused: ${reason} (only the person can resume)` });
   }
 
   #beginPrivate(p) {
@@ -180,7 +180,7 @@ export class AutomationControl extends AutomationMode {
       p.presentation.enterNative(generation, { activate: p.manualActivate });
       this.#devtoolsMode(p);
       this.refreshAllToolbars();
-      this.connection.signal(p, { kind: 'state', state: 'handoff' });
+      this.connection.registry.signal(p, { kind: 'state', state: 'handoff' });
     }).catch(() => {
       if (!p.closed && !this.connection.closed && !this.connection.revoking && p.paused !== 'explicit-stop' && p.presentation.mode === 'draining') {
         p.presentation.clear('drainFailed');
@@ -244,7 +244,7 @@ export class AutomationControl extends AutomationMode {
             await step('privacy', () => p.driver.privatize(p.privateSince, !!p.detachedWhilePrivate));
           }
           await step('observation', () => this.connection.perceive(p, null, signal, true));
-          await step('devtools-flush', () => Promise.all(this.connection.profilePages(p).map(q => q.driver?.devtoolsFlush())));
+          await step('devtools-flush', () => Promise.all(this.connection.registry.profilePages(p).map(q => q.driver?.devtoolsFlush())));
           stage = 'commit';
           p.presentation.finishReturn(generation);
           p.privateSince = undefined;
@@ -252,7 +252,7 @@ export class AutomationControl extends AutomationMode {
           p.paused = null;
           this.#devtoolsMode(p);
           this.refreshAllToolbars();
-          this.connection.signal(p, { kind: 'state', state: 'returned' });
+          this.connection.registry.signal(p, { kind: 'state', state: 'returned' });
         } finally { p.driver.actorSignal = undefined; }
       }, controller.signal);
       await bounded(returning, RETURN_TIMEOUT_MS, 'Human return', undefined,
@@ -275,7 +275,7 @@ export class AutomationControl extends AutomationMode {
   }
 
   #devtoolsMode(p) {
-    for (const q of this.connection.profilePages(p)) q.devtools?.boundary();
+    for (const q of this.connection.registry.profilePages(p)) q.devtools?.boundary();
     p.devtools?.boundary();
     const handoff = p.presentation?.mode === 'native-handoff';
     if (p.devtoolsMenuItem) p.devtoolsMenuItem.enabled = handoff;

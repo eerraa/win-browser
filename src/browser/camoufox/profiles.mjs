@@ -59,7 +59,7 @@ export class ProfileSessions {
     if (!coord || coord.closing || coord.activeOps > 0) return false;
     const rt = profile.runtime;
     if (!rt || rt.closed) return false;
-    if ([...this.connection.pages.values()].some(p => !p.closed && p.profile === profile)) return false;
+    if ([...this.connection.registry.pages.values()].some(p => !p.closed && p.profile === profile)) return false;
     if (rt.attachWaiters.size > 0 || rt.bufferedAttaches.size > 0) return false;
     if ([...rt.downloadsByUuid.values()].some(d => d.item?.state === 'progressing')) return false;
     return true;
@@ -119,7 +119,7 @@ export class ProfileSessions {
         return fn(cur);
       }
       if (profile?.isDefault && profile.state === 'open' && !this.connection.closed && !this.connection.revoking) {
-        const liveOnProfile = [...this.connection.pages.values()].filter(p => !p.closed && p.profile === profile);
+        const liveOnProfile = [...this.connection.registry.pages.values()].filter(p => !p.closed && p.profile === profile);
         if (liveOnProfile.length === 0) {
           const freshRt = await this.#ensureDefaultRuntime();
           const dlRes = await freshRt.proc.send('Browser.setDownloadOptions', {
@@ -264,10 +264,10 @@ export class ProfileSessions {
           enableRdp: this.host.enableRdp, locale: this.host.locale,
         });
       runtime.proc = proc;
-      proc.on('message', (method, params, sessionId) => this.connection.onJugglerMessage(runtime, method, params, sessionId));
+      proc.on('message', (method, params, sessionId) => this.connection.registry.onJugglerMessage(runtime, method, params, sessionId));
       proc.on('close', () => {
         runtime.closed = true;
-        for (const p of this.connection.pages.values()) {
+        for (const p of this.connection.registry.pages.values()) {
           if (!p.closed && p.runtime === runtime) {
             p.connected = false;
             this.connection.control.pause(p, 'presentation-lost');
@@ -392,7 +392,7 @@ export class ProfileSessions {
   }
 
   assertSessionMutationAllowed(owner, targetProfile = null) {
-    const pages = targetProfile ? this.connection.ownerPages(owner).filter(p => p.profile === targetProfile) : this.connection.ownerPages(owner);
+    const pages = targetProfile ? this.connection.registry.ownerPages(owner).filter(p => p.profile === targetProfile) : this.connection.registry.ownerPages(owner);
     const blocked = pages.find(p => p.paused || p.presentation.mode !== 'automation');
     if (blocked) {
       fail('AUTOMATION_PAUSED', `Cannot change browser sessions while ${blocked.id} is paused or under human control (${blocked.paused ?? blocked.presentation.mode})`);
@@ -438,7 +438,7 @@ export class ProfileSessions {
       downloadSetupError: dlRes?.error ?? null,
       activeDownloads: new Set(),
       closeFlight: null,
-      devtoolsPrivacy: new PrivacyWindows(() => this.connection.ownerPages(owner).filter(p => p.profile === profile)
+      devtoolsPrivacy: new PrivacyWindows(() => this.connection.registry.ownerPages(owner).filter(p => p.profile === profile)
         .every(p => p.presentation.mode === 'automation')),
     };
     this.sessions.set(id, profile);
@@ -586,7 +586,7 @@ export class ProfileSessions {
       isolated: true,
       isDefault: profile.isDefault,
       state: profile.state,
-      tabCount: [...this.connection.pages.values()].filter(p => !p.closed && p.profile === profile).length,
+      tabCount: [...this.connection.registry.pages.values()].filter(p => !p.closed && p.profile === profile).length,
     };
   }
 
@@ -608,7 +608,7 @@ export class ProfileSessions {
       coord.closing = true;
       this.#cancelProfileIdle(coord);
     }
-    const pages = this.connection.ownerPages(caller.sessionId).filter(q => q.profile === profile);
+    const pages = this.connection.registry.ownerPages(caller.sessionId).filter(q => q.profile === profile);
     const closedTabIds = pages.map(q => q.id);
 
     const runClose = async () => {
@@ -620,7 +620,7 @@ export class ProfileSessions {
           try { await rt.proc.send('Page.close', {}, p.sessionId, { timeoutMs: 5000 }); }
           catch (err) { failures.push({ stage: `tab ${p.id}`, reason: err.message }); }
         }
-        this.connection.closePageRecord(p);
+        this.connection.registry.closePageRecord(p);
       }
       if (rt?.proc && !rt.proc.closed) {
         for (const dl of profile.activeDownloads) {

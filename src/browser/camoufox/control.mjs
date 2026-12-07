@@ -18,8 +18,8 @@ export class AutomationControl extends AutomationMode {
       connectionId: this.host.connectionId,
       automationMode: this.automationMode,
       profilePersistence: this.connection.profiles.defaultProfilePersistence,
-      tabCount: [...this.connection.pages.values()].filter(p => !p.closed).length,
-      pausedCount: [...this.connection.pages.values()].filter(p => !p.closed && p.paused).length,
+      tabCount: [...this.connection.registry.pages.values()].filter(p => !p.closed).length,
+      pausedCount: [...this.connection.registry.pages.values()].filter(p => !p.closed && p.paused).length,
       capabilities: camoufoxCapabilities({
         policy: this.host.policy,
         automationMode: this.automationMode,
@@ -53,7 +53,7 @@ export class AutomationControl extends AutomationMode {
     const canElevate = this.canElevate();
     for (const runtime of targets) {
       if (!runtime || runtime.closed || !runtime.toolbar) continue;
-      const tabs = [...this.connection.pages.values()]
+      const tabs = [...this.connection.registry.pages.values()]
         .filter(p => !p.closed && p.runtime === runtime)
         .map(p => p.presentation.barEntry({
           title: p.currentTitle,
@@ -66,7 +66,7 @@ export class AutomationControl extends AutomationMode {
       const payload = !tabs.length
         ? { elevated, canElevate, profileLabel, profilePersistent, activeId: '', tabs: [], visible: false, browserPid }
         : (() => {
-          const activePage = runtime.activeTabId ? this.connection.pages.get(runtime.activeTabId) : null;
+          const activePage = runtime.activeTabId ? this.connection.registry.pages.get(runtime.activeTabId) : null;
           if (!activePage || activePage.closed || activePage.runtime !== runtime) {
             runtime.activeTabId = tabs.at(-1).id;
           }
@@ -86,7 +86,7 @@ export class AutomationControl extends AutomationMode {
   }
 
   flashControlBar(tabId = '') {
-    const p = tabId ? this.connection.pages.get(tabId) : null;
+    const p = tabId ? this.connection.registry.pages.get(tabId) : null;
     if (p && !p.closed && p.runtime?.toolbar) {
       p.runtime.toolbar.flash(tabId);
       return;
@@ -110,7 +110,7 @@ export class AutomationControl extends AutomationMode {
       return false;
     }
     if (action === 'resume-all') {
-      for (const q of this.connection.pages.values()) {
+      for (const q of this.connection.registry.pages.values()) {
         if (!q.closed && (q.presentation.mode !== 'automation' || q.paused)) {
           this.#resume(q).catch(() => {});
         }
@@ -119,17 +119,17 @@ export class AutomationControl extends AutomationMode {
     }
     let p = null;
     if (tabId) {
-      p = this.connection.pages.get(tabId) ?? null;
+      p = this.connection.registry.pages.get(tabId) ?? null;
       if (!p || p.closed || (sourceRuntime && p.runtime !== sourceRuntime)) return false;
     } else {
       const candidateId = sourceRuntime?.activeTabId ?? this.activeTabId;
-      p = candidateId ? this.connection.pages.get(candidateId) : null;
+      p = candidateId ? this.connection.registry.pages.get(candidateId) : null;
       if (p && (p.closed || (sourceRuntime && p.runtime !== sourceRuntime))) p = null;
     }
     if (!p || p.closed) return false;
     if (action === 'stop-automation') {
       this.pause(p, 'explicit-stop');
-      this.connection.signal(p, { kind: 'state', state: 'stopped' });
+      this.connection.registry.signal(p, { kind: 'state', state: 'stopped' });
       return true;
     }
     if (action === 'take-control') {
@@ -150,9 +150,9 @@ export class AutomationControl extends AutomationMode {
     if (wasElevated) {
       this.automationMode = 'standard';
       this.automationModeSource = 'revoked-by-user';
-      for (const q of this.connection.pages.values()) {
+      for (const q of this.connection.registry.pages.values()) {
         if (q.closed) continue;
-        this.connection.signal(q, { kind: 'state', state: 'automation mode reverted to standard by person' });
+        this.connection.registry.signal(q, { kind: 'state', state: 'automation mode reverted to standard by person' });
       }
       this.syncControlBar();
     }
@@ -165,16 +165,16 @@ export class AutomationControl extends AutomationMode {
   }
 
   refreshAfterElevation() {
-    for (const q of this.connection.pages.values()) {
+    for (const q of this.connection.registry.pages.values()) {
       if (q.closed) continue;
-      this.connection.signal(q, { kind: 'state', state: 'automation mode elevated by person (saved)' });
+      this.connection.registry.signal(q, { kind: 'state', state: 'automation mode elevated by person (saved)' });
     }
     this.syncControlBar();
   }
 
   devtoolsMode(p) {
     p.profile.devtoolsPrivacy.update();
-    for (const q of this.connection.pages.values()) {
+    for (const q of this.connection.registry.pages.values()) {
       if (!q.closed && q.profile === p.profile) {
         q.devtools?.boundary();
         this.connection.investigation.invalidate(q);
@@ -226,7 +226,7 @@ export class AutomationControl extends AutomationMode {
       await p.driver.setNativeMode(true);
       p.presentation.enterNative(reason, gen);
       this.devtoolsMode(p);
-      this.connection.signal(p, { kind: 'state', state: 'handoff' });
+      this.connection.registry.signal(p, { kind: 'state', state: 'handoff' });
       if (source === 'agent') this.flashControlBar(p.id);
     } catch {
       p.presentation.failClosed(reason);
@@ -269,7 +269,7 @@ export class AutomationControl extends AutomationMode {
         p.returnFailure = null;
         p.presentation.finishReturn(gen);
         this.devtoolsMode(p);
-        this.connection.signal(p, { kind: 'state', state: 'returned' });
+        this.connection.registry.signal(p, { kind: 'state', state: 'returned' });
       }, controller.signal);
     } catch (error) {
       p.returnFailure = {

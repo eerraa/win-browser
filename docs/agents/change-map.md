@@ -34,7 +34,7 @@ steps here.
   `#elevated` revert button, shield styling), `#state` (what each mode shows, including
   `elevated`), `#isElevated`, `#toolbarAction` (accepted actions and mode guards, including
   `revert-standard`), `TOOLBAR_HEIGHT`. `E/toolbar-preload.cjs` (`render`, `send`); action names
-  match `#toolbarAction`. `E/host.mjs` `#registerPage` `humanActions`,
+  match `#toolbarAction`. `E/pages.mjs` `#registerPage` `humanActions`,
   `#setAutomationModeFromToolbar`, `#revertToStandard`. Native menu: `E/consent.mjs`
   `installPageMenu` (including `revert-standard`).
 - Camoufox: `C/presentation.mjs` `toolbarLabels`, `formatPausedStatus`, `ALLOWED_BAR_ACTIONS`,
@@ -50,11 +50,11 @@ steps here.
 
 - Electron: `E/presentation.mjs` (`beginDrain`, `enterNative`, `beginReturn`, `finishReturn`,
   `failClosed`, `shieldKeyboard`, `shieldMouse`, `nativeKeyboard`, `nativeMouse`, frame event
-  handlers); `E/control.mjs`, `E/host.mjs` (`pause`, `handoff`, `resume`, `#owned`); `E/permissions.mjs`
+  handlers); `E/control.mjs`, `E/pages.mjs` (`pause`, `handoff`, `resume`, `owned`); `E/permissions.mjs`
   `admits` (requests during native handoff).
 - Camoufox: `C/presentation.mjs` `CamoufoxPresentation` (`beginDrain`, `enterNative`,
-  `beginReturn`, `finishReturn`, `failReturn`, `pauseInAutomation`, `failClosed`); `C/control.mjs`, `C/host.mjs`
-  (`pause`, `handoff`, `#resume`, `#owned`, `onControlBarAction`).
+  `beginReturn`, `finishReturn`, `failReturn`, `pauseInAutomation`, `failClosed`); `C/control.mjs`, `C/pages.mjs`
+  (`pause`, `handoff`, `#resume`, `owned`, `onControlBarAction`).
 - Return failures (Electron): `E/control.mjs` `resume` (bounded by `RETURN_TIMEOUT_MS` from
   `src/browser/common/host-common.mjs`; stage and code metadata; reconnect before automation
   configuration, including a forced reconnect after an `automation-mode` failure; conservative
@@ -88,11 +88,11 @@ steps here.
   per-frame degradation, `snapshot`, `quiet`, `describe`, `resolveObject`, `inView`, `prepare`,
   `pointFor` with `#ownersStable`, `toRoot`, `hitChain`, `armGuard`, `sensitivePresent`,
   `privatize`, `inputReady`, `presented`, target and worker attach, `INPUT_BINDING`);
-  `E/host.mjs`, `E/control.mjs` (`#read`, `#perceive`, `#present`, `#screenshot`, `#validate`, `#validatePoint`,
-  `#perform`, `#arm`, `#afterDispatch`, `#assertNoSensitive`, `#signal`, `#beginPrivate`).
-- Camoufox: `C/driver.mjs` `CamoufoxFrameDriver` (R22); `C/host.mjs`, `C/control.mjs` (`#readLane`, `#perceive`,
+  `E/host.mjs`, `E/pages.mjs`, `E/control.mjs` (`#read`, `#perceive`, `#present`, `#screenshot`, `#validate`, `#validatePoint`,
+  `#perform`, `#arm`, `#afterDispatch`, `#assertNoSensitive`, `signal`, `#beginPrivate`).
+- Camoufox: `C/driver.mjs` `CamoufoxFrameDriver` (R22); `C/host.mjs`, `C/pages.mjs`, `C/control.mjs` (`#readLane`, `#perceive`,
   `#present`, `#screenshot`, `#validateTarget`, `#validatePoint`, `#perform`, `#arm`,
-  `#assertNoSensitive`, `#signal`, `#beginPrivate`).
+  `#assertNoSensitive`, `signal`, `#beginPrivate`).
 - Contract: `src/shared/contract.mjs` (`keys`, target fields, the words-only `find` rule in
   `validateArgs`).
 - Derived from Mixdog (R13): role, name and state helpers `src/browser/perception/semantics.mjs`;
@@ -106,12 +106,12 @@ steps here.
 
 ## R5 JS dialogs, file uploads, downloads
 
-- Dialogs: `E/dialogs.mjs` `BrowserDialogs` (Electron-pinned adapter, D5); `E/host.mjs`
-  `#nativeDialog`, `#humanDialog` and the `handle_dialog` branch of `#execute`; `E/frames.mjs`
-  `Page.javascriptDialog*` events. Camoufox: `C/host.mjs` `#nativeDialog` and the
+- Dialogs: `E/dialogs.mjs` `BrowserDialogs` (Electron-pinned adapter, D5); `E/pages.mjs`
+  `nativeDialog`, `#humanDialog` and the `handle_dialog` branch of `#execute`; `E/frames.mjs`
+  `Page.javascriptDialog*` events. Camoufox: `C/pages.mjs` `#nativeDialog` and the
   `handle_dialog` branch of `#execute`; `C/driver.mjs` `handleDialog`.
-- Uploads: `E/host.mjs` `#nativeFilePicker`, `#validateFiles`, upload in `#perform`;
-  `E/frames.mjs` `Page.fileChooserOpened`; `C/host.mjs` `#nativeFilePicker`, `#validateFiles`.
+- Uploads: `E/pages.mjs` `#nativeFilePicker`, `validateFiles`, upload in `#perform`;
+  `E/frames.mjs` `Page.fileChooserOpened`; `C/pages.mjs` `#nativeFilePicker`, `validateFiles`.
   Both hosts validate through `src/browser/common/host-common.mjs` `validateUploadFiles`.
 - Downloads: `E/profiles.mjs` `newProfile` (`will-download`); `C/profiles.mjs` `withProfileRuntime`
   (`downloadOptions`) and `#onJugglerMessage` (`Browser.downloadCreated`,
@@ -216,7 +216,7 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   `DevToolsRecorder.attach` and `record`.
 - A new regex on page text: cut the input first (`redactClip`), keep it linear, and add the input
   to the 64 KiB adversarial test in `tests/browser/devtools.test.mjs`.
-- Privacy: page windows follow the page mode; `profile.devtoolsPrivacy` (`E/host.mjs`
+- Privacy: page windows follow the page mode; `profile.devtoolsPrivacy` (`E/pages.mjs`
   `#registerPage`) covers service and shared workers. Mode transitions reach both hosts'
   `#devtoolsMode`.
 - Reads: `src/browser/devtools/reads.mjs` (`pageRead`, `responseBody`, `generatedScriptBytes`,
@@ -278,13 +278,13 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - API: R1. The public `sessionId` is a browser `ctx<n>` handle, never the authenticated caller's
   `sessionId`. Only `open` and `close_session` select a browser session; tab actions keep `tabId`
   as their sole selector.
-- Electron storage and lifecycle: `E/profiles.mjs`, `E/host.mjs` `newProfile`, `profile`, `selectedSession`,
-  `sessionInfo`, `disposeSession`, `assertSessionCreation`, `#createPage`, `#registerPage`,
+- Electron storage and lifecycle: `E/profiles.mjs`, `E/pages.mjs`, `E/host.mjs` `newProfile`, `profile`, `selectedSession`,
+  `sessionInfo`, `disposeSession`, `assertSessionCreation`, `createPage`, `#registerPage`,
   `#execute`, `close`. Preserve the default `session.fromPath` and its existing directory.
   Temporary profiles use unique non-persistent partitions; popups inherit the exact profile.
-- Camoufox storage and lifecycle: `C/profiles.mjs`, `C/host.mjs` `newProfile`, `defaultProfile`,
+- Camoufox storage and lifecycle: `C/profiles.mjs`, `C/pages.mjs` `newProfile`, `defaultProfile`,
   `bindPersistentProfile`, `selectedSession`, `sessionInfo`, `assertSessionMutationAllowed`,
-  `closeProfileSession`, `#createPage`, `#registerPage`; one Juggler `BrowserContext` per session;
+  `closeProfileSession`, `createPage`, `#registerPage`; one Juggler `BrowserContext` per session;
   named persistent profiles lock through `src/shared/profile-lock.mjs` (D32).
 - Close fences the profile synchronously, closes its pages, cancels its downloads, clears session
   data, auth, caches and connections in bounded stages and reports every failure. Re-check
@@ -392,7 +392,7 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   and context events). Extend the recorder projection and keep the raw engine identity private.
   Share body admission and redaction (`redactInvestigationText`). Keep console and network
   rendering in `browse` unchanged, including fields, cursors and masking.
-- Lifecycle: `C/host.mjs`, `C/control.mjs` (`#owned`, `devtoolsMode`, `#navigatePage`, `#closePageRecord`,
+- Lifecycle: `C/pages.mjs`, `C/control.mjs`, `C/host.mjs` (`owned`, `devtoolsMode`, `navigatePage`, `closePageRecord`,
   `invalidate`, `#revoke`) and `src/browser/analysis/investigation.mjs` `Investigation`
   (connection-scoped snapshot storage, typed query and comparisons under the evidence and
   lifetime rules in `contracts.md` Analysis, Investigations).
