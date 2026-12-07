@@ -24,6 +24,10 @@ test('delegation is explicit, strictly bounded and immutable for the connection'
   assert.equal(Object.isFrozen(policy), true);
   assert.equal(Object.isFrozen(policy.permissions), true);
   assert.equal(BrowserPolicy.manual().permits('hid'), false);
+  const extended = new BrowserPolicy({ ...delegated(), correlationHeaders: ['X-Order-ID', 'x-order-id'] });
+  assert.deepEqual(BrowserPolicy.fromSnapshot(extended.toSnapshot()).correlationHeaders, ['x-order-id']);
+  assert.equal(Object.isFrozen(extended.correlationHeaders), true);
+  assert.equal(new BrowserPolicy({ ...delegated(), correlationHeaders: ['*'] }).valid, false);
 });
 
 test('missing, malformed, broadened or fabricated policy never enables new protected grants', () => {

@@ -242,7 +242,7 @@ function matchesFilter(filter, kind, row) {
   if (filter.type && filter.type !== row.resource) return false;
   if (filter.path && !new URL(row.url).pathname.toLowerCase().includes(filter.path)) return false;
   if (filter.correlation && !Object.values({ ...row.correlation?.request, ...row.correlation?.response })
-    .some(value => typeof value === 'string' && value.toLowerCase().includes(filter.correlation))) return false;
+    .some(value => containsVisible(typeof value === 'string' ? value : value?.identifier ?? '', filter.correlation))) return false;
   if (filter.errorCode && !(row.errorSignals?.codes ?? []).some(code => String(code.value).toLowerCase() === filter.errorCode)) return false;
   if (!filter.status) return true;
   return filter.status.endsWith('xx') ? String(row.status)[0] === filter.status[0] : String(row.status) === filter.status;

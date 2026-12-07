@@ -3,8 +3,8 @@ import path from 'node:path';
 
 const supported = Object.freeze(['hid', 'usb', 'notifications', 'geolocation']);
 const delegatedFields = ['version', 'mode', 'permissions', 'origins', 'selection', 'lifetime', 'newGrants'];
-const delegatedAllowed = new Set([...delegatedFields, 'automationMode', 'engine']);
-const simpleAllowed = new Set(['version', 'mode', 'automationMode', 'engine']);
+const delegatedAllowed = new Set([...delegatedFields, 'automationMode', 'engine', 'correlationHeaders']);
+const simpleAllowed = new Set(['version', 'mode', 'automationMode', 'engine', 'correlationHeaders']);
 const automationModes = new Set(['standard', 'elevated']);
 const engines = new Set(['camoufox', 'electron']);
 
@@ -151,6 +151,7 @@ export class BrowserPolicy {
     this.explicitAutomationMode = false;
     this.engine = 'camoufox';
     this.explicitEngine = false;
+    this.correlationHeaders = Object.freeze([]);
     this.reason = problem ?? 'No browser delegation policy was supplied';
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       const fields = Object.keys(value);
@@ -158,7 +159,11 @@ export class BrowserPolicy {
       const validAutomationMode = !hasAutomationMode || automationModes.has(value.automationMode);
       const hasEngine = Object.hasOwn(value, 'engine');
       const validEngine = !hasEngine || engines.has(value.engine);
-      if (validAutomationMode && validEngine && value.version === 1 && ['manual', 'disabled'].includes(value.mode)
+      const names = value.correlationHeaders === undefined ? [] : value.correlationHeaders;
+      const validNames = Array.isArray(names) && names.length <= 16 && names.every(name =>
+        typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/i.test(name) && !Object.hasOwn(Object.prototype, name.toLowerCase()));
+      const validOptions = validAutomationMode && validEngine && validNames && value.version === 1;
+      if (validOptions && ['manual', 'disabled'].includes(value.mode)
         && fields.every(key => simpleAllowed.has(key))) {
         this.valid = true;
         this.mode = value.mode;
@@ -167,7 +172,7 @@ export class BrowserPolicy {
         this.engine = hasEngine ? value.engine : 'camoufox';
         this.explicitEngine = hasEngine;
         this.reason = value.mode === 'manual' ? 'Protected requests require native human selection' : 'Delegated protected requests are disabled';
-      } else if (validAutomationMode && validEngine && value.version === 1 && value.mode === 'delegated'
+      } else if (validOptions && value.mode === 'delegated'
         && delegatedFields.every(key => Object.hasOwn(value, key))
         && fields.every(key => delegatedAllowed.has(key))
         && Array.isArray(value.permissions) && value.permissions.length > 0
@@ -184,6 +189,7 @@ export class BrowserPolicy {
         this.explicitEngine = hasEngine;
         this.reason = 'Origin and offered-option choice delegated to live authenticated owners of their pages';
       } else this.reason = 'Malformed or unsupported browser delegation policy';
+      if (this.valid) this.correlationHeaders = Object.freeze([...new Set(names.map(name => name.toLowerCase()))]);
     }
     Object.freeze(this);
   }

@@ -3,7 +3,7 @@ import { socketEvidence } from './socket-evidence.mjs';
 import { ANALYSIS_LIMITS } from '../../shared/analysis/contract.mjs';
 import { clip, redactClip, redactInvestigationText } from '../common/redact.mjs';
 import { DEVTOOLS_LIMITS, compact, sessionKey } from './limits.mjs';
-import { header, HTTP_PROTOCOLS, exportUrl, exportHttp, evidenceHeaders, oauthOf } from './evidence.mjs';
+import { header, HTTP_PROTOCOLS, exportUrl, exportHttp, evidenceHeaders, oauthOf, mergeCorrelation } from './evidence.mjs';
 import { CdpRecorder } from './cdp-recorder.mjs';
 import { CamoufoxRecorder } from './camoufox-recorder.mjs';
 import { parseFilter, collapse, page } from './query.mjs';
@@ -87,7 +87,7 @@ export class DevToolsRecorder {
 
   #onInspectionComplete;
 
-  constructor(mode, targetType, shared, onInspectionComplete) {
+  constructor(mode, targetType, shared, onInspectionComplete, correlationHeaders) {
     this.#onInspectionComplete = onInspectionComplete;
     this.mode = mode;
     this.targetType = targetType;
@@ -96,7 +96,9 @@ export class DevToolsRecorder {
     this.sheets = new Map();
     this.css = new Set();
     this.#targets = new RecordingTargets(sessionId => this.targetType(sessionId));
+    const extra = new Set(correlationHeaders);
     const recording = {
+      mergeCorrelation: (current, side, headers) => mergeCorrelation(current, side, headers, extra),
       admit: (kind, time, sessionId) => this.#admit(kind, time, sessionId),
       admitRequest: (key, time, sessionId) => this.#admitRequest(key, time, sessionId),
       boundary: () => this.boundary(),

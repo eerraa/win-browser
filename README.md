@@ -245,6 +245,7 @@ Electron supports the tab-based HTTP report and reports investigation as
    (`snapshot` with `run`) against the scenario.
 4. `report {op:"publish",caseId,findings}` writes a sealed report. Findings are
    `observation`, `inference` (with `confidence`) or `gap` and cite evidence IDs.
+   To correlate application-specific request IDs, add e.g. `"correlationHeaders":["X-Order-ID"]` to `browser-policy.json`. Matching uses recorded identifier values and respects field masks.
    Camoufox network evidence includes observed Set-Cookie attributes such as HttpOnly and SameSite. Cookie names, values and paths stay private.
    In `report.md`, the request waterfall groups cited requests by snapshot and shows start offsets and durations in milliseconds. A question mark means the measurement is missing.
    To share a report with later connections, copy its folder to

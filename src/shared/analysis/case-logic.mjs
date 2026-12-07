@@ -21,6 +21,10 @@ export function recordIdentifiers(correlation) {
   const out = new Set();
   for (const side of ['request', 'response']) {
     for (const [name, value] of Object.entries(correlation?.[side] ?? {})) {
+      if (typeof value?.identifier === 'string') {
+        for (const item of identifiersOf(value.identifier)) out.add(item);
+        continue;
+      }
       if (!ID_HEADERS.has(name) || typeof value !== 'string') continue;
       const primary = name === 'b3' ? value.split('-')[0] : name === 'x-cloud-trace-context' ? value.split('/')[0] : value;
       for (const item of identifiersOf(primary)) out.add(item);

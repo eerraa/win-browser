@@ -146,6 +146,8 @@ Opt-in tool `analyze`; calls and arguments: `analysisSchema`, `analysisHelp`. Re
 
 A case groups snapshots across tabs and sessions with evidence the browser cannot observe, keeps derived results recomputable and publishes a sealed report.
 
+An optional browser-policy.json correlationHeaders array admits up to 16 exact, case-insensitive HTTP header names. Built-ins have first use of the byte budget. An additional header can supply a 1–128 character identifier made of letters, digits, dots, underscores, colons and hyphens. Built-in credential and registration masks take precedence and a non-identifier value is unavailable. Only retained identifiers participate in matching.
+
 The Markdown request waterfall uses only the network evidence selected for publication. Each snapshot has its own origin at the earliest known start. Numeric offsets and elapsed times are milliseconds. A missing start or duration is shown as unknown, and a measured zero duration is shown as a point.
 
 - Case snapshots sit outside the investigation LRU (`CASE_LIMITS.snapshotsPerCase`; `INVESTIGATION_LIMITS.retained`, `retainedBytes` per connection) so multi-run work keeps evidence; `CASE_LIMITS` also caps cases, views, log lines and derived results (`CASE_LIMIT`). Tab close detaches held default or named-session snapshots; temporary-session close disposes them, since it promised no trace. Detached snapshots skip page gates; open-tab ones keep them.

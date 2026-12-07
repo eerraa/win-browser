@@ -3,7 +3,7 @@ import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { retainSource, entitySource } from './inspection-source.mjs';
 import { inspectEntity, inspectHeaders, inspectRequest } from './inspection-entity.mjs';
 import { clip, redactBody, redactHeaders, redactText, redactURL } from '../common/redact.mjs';
-import { header, safeMime, SOURCE_URL_CHARS, mergeCorrelation, firefoxPosition, firefoxStack, requestJson, setCookieAttributes } from './evidence.mjs';
+import { header, safeMime, SOURCE_URL_CHARS, firefoxPosition, firefoxStack, requestJson, setCookieAttributes } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L, compact, firstLine } from './limits.mjs';
 import { CONSOLE_LEVELS, jugglerDuration, jugglerTimings, mapJugglerCause, consoleText, location } from './protocol.mjs';
 
@@ -245,7 +245,7 @@ export class CamoufoxRecorder {
         ...(inspectionRegistration.enabled ? { inspectionRequestHeaders: inspectHeaders(params.headers), inspectionBody: inspectRequest(requestMime, params.postData,
           undefined, header(headers, 'content-length'), rawPost !== undefined) } : {}),
         reqHeaders: redactHeaders(headers),
-        correlation: mergeCorrelation(undefined, 'request', headers),
+        correlation: this.#recording.mergeCorrelation(undefined, 'request', headers),
         body: rawPost === undefined ? undefined : redactBody(rawPost, L.requestBody),
         hasBody: rawPost !== undefined,
         in: this.#targets.target(sessionId, params.frameId),
@@ -282,7 +282,7 @@ export class CamoufoxRecorder {
         ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(params.headers) } : {}),
         resHeaders: redactHeaders(headers),
         setCookieAttributes: setCookieAttributes(params.headers),
-        correlation: mergeCorrelation(entry.correlation, 'response', headers),
+        correlation: this.#recording.mergeCorrelation(entry.correlation, 'response', headers),
         c: params.fromServiceWorker ? 'sw' : params.fromCache ? 'cache' : entry.c,
         ip: params.remoteIPAddress ? (params.remotePort ? `${params.remoteIPAddress}:${params.remotePort}` : params.remoteIPAddress) : entry.ip,
         timing: timing ?? entry.timing,
@@ -523,8 +523,8 @@ export class CamoufoxRecorder {
     if (reqHeaders && !e.reqHeaders) e.reqHeaders = redactHeaders(reqHeaders);
     if (resHeaders && !e.resHeaders) e.resHeaders = redactHeaders(resHeaders);
     if (cookieAttributes) e.setCookieAttributes = cookieAttributes;
-    if (reqHeaders) e.correlation = mergeCorrelation(e.correlation, 'request', reqHeaders);
-    if (resHeaders) e.correlation = mergeCorrelation(e.correlation, 'response', resHeaders);
+    if (reqHeaders) e.correlation = this.#recording.mergeCorrelation(e.correlation, 'request', reqHeaders);
+    if (resHeaders) e.correlation = this.#recording.mergeCorrelation(e.correlation, 'response', resHeaders);
     if (reqBody !== undefined && e.body === undefined) {
       e.body = redactBody(reqBody, L.requestBody);
       e.hasBody = true;

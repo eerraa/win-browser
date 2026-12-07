@@ -1,5 +1,5 @@
 import { ANALYSIS_LIMITS } from '../../shared/analysis/contract.mjs';
-import { maskCompleteJson, redactClip, redactInvestigationText, redactText } from '../common/redact.mjs';
+import { maskCompleteJson, redactClip, redactInvestigationText, redactText, sensitiveField, sensitiveHeader } from '../common/redact.mjs';
 import { DEVTOOLS_LIMITS } from './limits.mjs';
 
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
@@ -109,13 +109,20 @@ function challengeOf(raw) {
   return out;
 }
 
-function correlationOf(headers) {
+function correlationOf(headers, extra) {
   const out = {};
   let budget = CORRELATION_BYTES;
-  for (const [rawName, raw] of Object.entries(headers ?? {})) {
+  const entries = Object.entries(headers ?? {});
+  if (extra?.size) entries.sort(([a], [b]) => Number(CORRELATION_HEADERS.has(b.toLowerCase())) - Number(CORRELATION_HEADERS.has(a.toLowerCase())));
+  for (const [rawName, raw] of entries) {
     const name = rawName.toLowerCase();
-    if (!CORRELATION_HEADERS.has(name) || Object.hasOwn(out, name)) continue;
-    const value = inspectionRegistration.masks(name) ? { status: 'masked' } : name === 'www-authenticate' ? challengeOf(raw) : redactClip(raw, 256, redactInvestigationText);
+    const builtin = CORRELATION_HEADERS.has(name);
+    if ((!builtin && !extra?.has(name)) || Object.hasOwn(out, name)) continue;
+    let value;
+    if (inspectionRegistration.masks(name) || (!builtin && (sensitiveHeader(name) || sensitiveField(name)))) value = { status: 'masked' };
+    else if (builtin) value = name === 'www-authenticate' ? challengeOf(raw) : redactClip(raw, 256, redactInvestigationText);
+    else if (typeof raw === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(raw) && redactText(raw) === raw) value = { identifier: raw };
+    else value = { status: 'unavailable' };
     const size = name.length + JSON.stringify(value).length;
     if (size > budget) continue;
     budget -= size;
@@ -124,8 +131,8 @@ function correlationOf(headers) {
   return Object.keys(out).length ? out : undefined;
 }
 
-export function mergeCorrelation(current, side, headers) {
-  const found = correlationOf(headers);
+export function mergeCorrelation(current, side, headers, extra) {
+  const found = correlationOf(headers, extra);
   return found ? { ...current, [side]: found } : current;
 }
 

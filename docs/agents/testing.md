@@ -220,7 +220,7 @@ handoff, so the failing request happens while a person is in control.
 | Layer | Checks |
 | --- | --- |
 | Core units | `tests/shared/case-report.test.mjs`: identifiers, snapshot comparison, correlation ledger, reproduction verdicts, sealing, tamper detection. `tests/shared/contract.test.mjs`: case arguments, report reads on Electron, schema size |
-| Browser units | `tests/browser/cases.test.mjs`: correlation headers past the header budget, human-control windows, the three flows on the real recorder, publication, library verification, error signals |
+| Browser units | `tests/browser/cases.test.mjs`: policy-selected identifiers and masking, correlation headers past the header budget, human-control windows, the three flows on the real recorder, publication, library verification, error signals |
 | Live Camoufox | `tests/live/incident.test.mjs`: withheld sign-in with a matched server log, cross-tab comparison kept after tab close, three confirmed faults and a recovered fixed build, published and library-verified reports, no request from analysis |
 | Fresh packaged MCP | `tests/package/mcp.test.mjs`: cold refusals, correlation, refused and accepted findings, verification in the same connection, in another connection through `analysis-library`, and on Electron without startup |
 

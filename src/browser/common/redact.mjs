@@ -10,7 +10,7 @@ const REDACT_LIMITS = Object.freeze({
 const SENSITIVE_HEADER = /^(?:cookie|set-cookie|authorization|proxy-authorization|dpop)$|token|secret|api[-_]?key|key$|session|passw|credential|csrf|xsrf|auth|signature|ticket|jwt|assertion|saml/i;
 const SENSITIVE_FIELD = /cookie|pass|pwd|^pw$|secret|token|auth|session|otp|cvv|cvc|card.?(?:num|no)|credential|api.?key|access.?key|private.?key|signature|ssn|jwt|assertion|saml|ticket|(?:^|[-_.])(?:key|code|state|sig|nonce)$|^(?:key|code|state|sig|nonce)[-_.]/i;
 export const sensitiveField = name => SENSITIVE_FIELD.test(name) || inspectionRegistration.masks(name);
-const sensitiveHeader = name => SENSITIVE_HEADER.test(name) || inspectionRegistration.masks(name);
+export const sensitiveHeader = name => SENSITIVE_HEADER.test(name) || inspectionRegistration.masks(name);
 const URL_HEADER = /^(?:location|content-location|referer)$/i;
 const SECRET_VALUE = /\b(Bearer|Basic|Digest|Negotiate)[ \t]{1,8}[\w.~+/=-]{1,4096}|(?<![\w.-])eyJ[\w-]{1,4096}\.[\w-]{1,4096}\.[\w-]{0,4096}/gi;
 const JWT_SHAPE = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;

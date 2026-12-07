@@ -1,7 +1,7 @@
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { inspectHeaders, inspectRequest } from './inspection-entity.mjs';
 import { clip, redactBody, redactHeaders, redactURL } from '../common/redact.mjs';
-import { header, mergeCorrelation, requestJson, safeMime } from './evidence.mjs';
+import { header, requestJson, safeMime } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L, firstLine, sessionKey } from './limits.mjs';
 import { LOG, RUNTIME, PERFORMANCE, CONSOLE_LEVELS, LOG_LEVELS, cdpTimings, consoleText, location, initiator } from './protocol.mjs';
 
@@ -120,7 +120,7 @@ export class CdpRecorder {
           request.postDataEntries?.length ? request.postDataEntries : undefined,
           request.postData, header(request.headers, 'content-length'), request.hasPostData) } : {}),
         reqHeaders: redactHeaders(request.headers),
-        correlation: mergeCorrelation(undefined, 'request', request.headers),
+        correlation: this.#recording.mergeCorrelation(undefined, 'request', request.headers),
         body: request.postData === undefined ? undefined : redactBody(request.postData, L.requestBody),
         hasBody: request.hasPostData, init: initiator(params.initiator), in: this.#targets.target(sessionId, params.frameId),
         shared: this.#targets.isShared(sessionId) || undefined,
@@ -176,7 +176,7 @@ export class CdpRecorder {
       s: response.status, statusText: clip(response.statusText, 100), mt: response.mimeType,
       ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(response.headers) } : {}),
       resHeaders: redactHeaders(response.headers),
-      correlation: mergeCorrelation(entry.correlation, 'response', response.headers),
+      correlation: this.#recording.mergeCorrelation(entry.correlation, 'response', response.headers),
       c: response.fromDiskCache ? 'disk' : response.fromServiceWorker ? 'sw' : response.fromPrefetchCache ? 'prefetch' : entry.c,
       proto: response.protocol, ip: response.remoteIPAddress,
       exportTimings: cdpTimings(response.timing),

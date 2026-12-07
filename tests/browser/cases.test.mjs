@@ -9,6 +9,7 @@ import { Cases } from '../../src/browser/analysis/cases.mjs';
 import { DevToolsRecorder } from '../../src/browser/devtools/recorder.mjs';
 import { Investigation } from '../../src/browser/analysis/investigation.mjs';
 import { validateAnalysisArgs } from '../../src/shared/analysis/contract.mjs';
+import { recordIdentifiers } from '../../src/shared/analysis/case-logic.mjs';
 import { readReport, verifyReport } from '../../src/shared/analysis/case-report.mjs';
 import { fail } from '../../src/shared/contract.mjs';
 import { connectionPaths } from '../../src/shared/paths.mjs';
@@ -16,10 +17,10 @@ import { isProtectedInternalPath } from '../../src/shared/preferences.mjs';
 
 const OWNER = 'owner';
 
-function tab(id, profile = { id: 'ctx1' }) {
+function tab(id, profile = { id: 'ctx1' }, correlationHeaders) {
   const page = { id, owner: OWNER, profile, connected: true, driver: {}, presentation: { mode: 'automation', generation: 1,
     assertObservable() { if (this.mode !== 'automation') fail('PRIVATE_HANDOFF', 'Private'); } } };
-  page.devtools = new DevToolsRecorder(() => page.presentation.mode, () => 'iframe');
+  page.devtools = new DevToolsRecorder(() => page.presentation.mode, () => 'iframe', undefined, undefined, correlationHeaders);
   const bodies = new Map();
   page.driver.jugglerResponseBody = async requestId => ({ base64body: Buffer.from(bodies.get(requestId) ?? '').toString('base64') });
   const record = (method, args) => page.devtools.recordJuggler(method, args);
@@ -84,9 +85,10 @@ async function dataRoot(t) {
 const jsonl = lines => lines.map(line => typeof line === 'string' ? line : JSON.stringify(line)).join('\n');
 
 test('the recorder keeps correlation headers past the header budget and reports human-control windows', () => {
-  const t1 = tab('t1');
+  const t1 = tab('t1', undefined, ['x-order-id', 'x-cookie-id']);
   t1.exchange('a', { url: 'https://app.test/api/a', status: 401, responseHeaders: { 'content-security-policy': 'x'.repeat(2500),
-    'X-Request-Id': 'req-1', 'WWW-Authenticate': 'Bearer error="invalid_token", error_description="expired"' } });
+    'X-Request-Id': 'req-1', 'WWW-Authenticate': 'Bearer error="invalid_token", error_description="expired"',
+    'X-Order-ID': 'work-193', 'X-Cookie-ID': 'secret-value' } });
   t1.handoff(() => t1.exchange('b', { url: 'https://app.test/api/b', responseHeaders: { 'x-request-id': 'req-private' } }));
   const snapshot = t1.page.devtools.investigationSnapshot({ maxRows: 200 });
   const row = snapshot.network.find(item => item.url.endsWith('/api/a'));
@@ -94,6 +96,8 @@ test('the recorder keeps correlation headers past the header budget and reports 
   assert.deepEqual(row.correlation.response['www-authenticate'], { scheme: 'Bearer', error: 'invalid_token', error_description: 'expired' });
   assert.doesNotMatch(JSON.stringify(snapshot), /req-private/);
   assert.equal(snapshot.humanControlWindows.length, 1);
+  assert.deepEqual(recordIdentifiers(row.correlation), ['req-1', 'work-193']);
+  assert.deepEqual(row.correlation.response['x-cookie-id'], { status: 'masked' });
   assert.ok(snapshot.humanControlWindows[0].withheld.network >= 1);
   assert.doesNotMatch(JSON.stringify(t1.page.devtools.networkRows({ limit: 30 })), /correlation|req-1/);
 });
