@@ -53,8 +53,8 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | --- | --- | --- |
 | `src/mcp/` | MCP stdio server, `browse`/`analyze` schemas, result text, gateway | `shared/` only, so the MCP bundle carries no engine code |
 | `src/companion/` | named-pipe RPC server and one entry per engine | `browser/`, `shared/` |
-| `src/browser/electron/` | Electron host (profiles, control, pages, actions, observation), CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
-| `src/browser/camoufox/` | Camoufox host (profiles, control, pages, actions, observation), Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
+| `src/browser/electron/` | Electron host (profiles, control, pages, actions, observation, scripts), CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
+| `src/browser/camoufox/` | Camoufox host (profiles, control, pages, actions, observation, scripts), Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
 | `src/browser/common/` | engine-neutral host helpers, lanes, settle, signals, native requests, redaction | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
 | `src/browser/perception/` | walker source and the pure text projection | `common/redact.mjs` only |
 | `src/browser/devtools/` | DevTools recording and reads for both engines | `common/`, `shared/` |
@@ -91,6 +91,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | `pages.mjs` | Page ownership, creation, protocol events and native requests | `PageRegistry` |
 | `actions.mjs` | Per-tab action lane, validation, guarded dispatch and settlement | `PageActions` |
 | `observation.mjs` | Page reads, perception, validated references and result presentation | `PageObservation` |
+| `scripts.mjs` | Script admission, sandbox selection and final views | `HostScripts` |
 | `frames.mjs` | CDP attach, frame tree (at most `FRAME_CAP` frames; setup failures become unavailable frames), walker installation, per-frame snapshots, quiet probes outside the execution fence, targeting and hit chain, dispatch guard, sensitive checks, paint-holding wait, native mode with focus emulation, page-world contexts, DevTools event forwarding | `FrameDriver`: `snapshot`, `quiet`, `describe`, `inspectTarget`, `resolveObject`, `inView`, `pointFor`, `hitChain`, `armGuard`, `disarmGuard`, `sensitivePresent`, `privatize`, `inputReady`, `setNativeMode`, `evaluateUser`, `devtoolsCommand`, `devtoolsFlush`; `FRAME_CAP`, `INPUT_BINDING` |
 | `cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
 | `presentation.mjs` | one window per page (toolbar, page view, shield), mode machine, toolbar IPC, en/ko strings, occlusion | `PagePresentation`, `TOOLBAR_HEIGHT`, `STRINGS` |
@@ -113,6 +114,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | `pages.mjs` | Page ownership, creation, protocol events and native requests | `PageRegistry` |
 | `actions.mjs` | Per-tab action lane, validation, guarded dispatch and settlement | `PageActions` |
 | `observation.mjs` | Page reads, perception, validated references and result presentation | `PageObservation` |
+| `scripts.mjs` | Script admission, sandbox selection and final views | `HostScripts` |
 | `juggler.mjs` | NUL-delimited Juggler pipe transport and process lifecycle (`-wait-for-browser`, `CAMOU_CONFIG_*`, `CAMOU_PREFS_*`, ephemeral loopback RDP port) | `CamoufoxProcess`, `JugglerTransport`, `chunkCamouEnv`, `defaultCamouConfig`, `defaultCamouPrefs` |
 | `driver.mjs` | frame driver over Juggler and RDP with the `FrameDriver` seam of `electron/frames.mjs`: isolated walker, eval and DevTools worlds, trusted-input binding, iframe owner mapping, per-frame snapshots, points, hit chain, dispatch guard, element inspection, performance, dialogs | `CamoufoxFrameDriver`, `FRAME_CAP`, `INPUT_BINDING` |
 | `rdp.mjs` | local Firefox RDP client: `console` expressions, page-world evaluate, `inspect` rules and listeners, worker and service-worker network events, lazy headers and bodies, `chromeEval` for the toolbar | `FirefoxRdpTransport`, `FirefoxRdpClient` |
@@ -124,6 +126,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 
 | Path | Role | Key symbols |
 | --- | --- | --- |
+| `script-options.mjs` | Run caller, request ownership, deadline option and tab interruption state | `hostRunOptions` |
 | `automation-mode.mjs` | Connection mode configuration and persisted trusted elevation | `AutomationMode` |
 | `host-common.mjs` | helpers and constants both hosts compose: caller checks, upload validation, signal draining, result presentation, ref lookup and retirement, waits, error tagging | `TILE`, `SHORT_SETTLE`, `NATIVE_REQUEST_ACK_GRACE_MS`, `MIN_POINT_OPACITY`, `MAX_SESSION_TABS`, `MAX_TEMPORARY_SESSIONS`, `RETURN_TIMEOUT_MS`, `canElevate`, `ownerPages`, `assertLiveCaller`, `validateUploadFiles`, `drainPageSignals`, `buildDialogFirst`, `buildPendingUncertain`, `buildUnobserved`, `lookupLiveRef`, `failStaleRef`, `resolveFrameRef`, `retirePerceivedRefs`, `presentModel`, `waitForCondition`, `tagNotDispatchedError`, `classifyRunError` |
 | `queue.mjs` | per-key FIFO lane; abort settles the caller while the operation keeps fencing | `FenceQueue` |

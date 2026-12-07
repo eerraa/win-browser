@@ -257,9 +257,9 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   sender checks) and `E/runner-preload.cjs`, copied to `app/runner-preload.cjs` by
   `scripts/build.mjs` and passed by `src/companion/main.mjs` as `runnerPreloadPath`.
 - Camoufox sandbox: `C/runner-sandbox.mjs` `createCamoufoxRunnerSandboxFactory` (R22).
-- Host: `E/host.mjs` `#runScript` (routing, final `#run` observe-after); `C/host.mjs` the `run`
-  branch of `#execute` (`runScript` with `createSandbox`). Arguments through R1
-  (`src/shared/contract.mjs` `fields.run`; `src/mcp/tool.mjs` `script`, `timeoutMs`).
+- Engine script routing: `E/scripts.mjs` and `C/scripts.mjs` select the sandbox and final views.
+  `src/browser/common/script-options.mjs` shares the run caller and tab state.
+  The host dispatches `run` to `HostScripts.runScript`. Arguments follow R1.
 - Keep: `contracts.md` Script runner; D20 and D22; every op through the same gates; nothing
   resent; the seal holds after a caught uncertain step.
 

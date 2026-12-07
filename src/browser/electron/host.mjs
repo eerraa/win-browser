@@ -7,17 +7,15 @@ import { BrowserDialogs } from './dialogs.mjs';
 import { AnalysisExporter } from '../analysis/export.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { SignalQueue } from '../common/signals.mjs';
-import { runScript } from '../runner/run.mjs';
 import { createRunnerSandbox } from './runner-sandbox.mjs';
-import {
-  BrowserHostError, devtoolsActions, fail, freshId, inputActions, RUN_BOUNDS, validateArgs,
-} from '../../shared/contract.mjs';
+import { BrowserHostError, devtoolsActions, fail, freshId, inputActions, validateArgs } from '../../shared/contract.mjs';
 import { tagNotDispatchedError } from '../common/host-common.mjs';
 import { ProfileSessions } from './profiles.mjs';
 import { AutomationControl } from './control.mjs';
 import { PageRegistry } from './pages.mjs';
 import { PageActions } from './actions.mjs';
 import { PageObservation } from './observation.mjs';
+import { HostScripts } from './scripts.mjs';
 
 export class BrowserHost {
   #connection = {
@@ -42,6 +40,7 @@ export class BrowserHost {
     this.#connection.registry = new PageRegistry(this.#connection);
     this.#connection.actions = new PageActions(this.#connection);
     this.#connection.observation = new PageObservation(this.#connection);
+    this.#connection.scripts = new HostScripts(this.#connection);
     if (![dataDir, consentHelperPath, toolbarPreloadPath].every(value => typeof value === 'string' && path.isAbsolute(value))
       || (runnerPreloadPath !== undefined && !(typeof runnerPreloadPath === 'string' && path.isAbsolute(runnerPreloadPath)))
       || typeof onRevokeConnection !== 'function') {
@@ -111,7 +110,7 @@ export class BrowserHost {
     if (args.action === 'list_sessions') return this.#connection.profiles.listSessions(caller, signal);
     if (args.action === 'close_session') return this.#connection.profiles.closeSession(args, caller);
     if (args.action === 'list_tabs') return this.#connection.registry.listTabs(caller);
-    if (args.action === 'run') return this.#runScript(args, caller, signal);
+    if (args.action === 'run') return this.#connection.scripts.runScript(args, caller, signal);
     let p;
     if (args.action === 'open') {
       p = await this.#connection.registry.createPage(caller, signal, args.sessionId);
@@ -143,46 +142,6 @@ export class BrowserHost {
       return this.#connection.observation.devtoolsRead(p, args, caller, signal);
     }
     return this.#connection.actions.run(p, args, caller, signal);
-  }
-
-  async #runScript(args, caller, signal) {
-    if (args.tabId !== undefined) await this.#connection.registry.owned(args.tabId, caller, signal, true).ready;
-    const runCaller = { sessionId: caller.sessionId, callId: caller.callId, signal, assertLive: () => caller.assertLive(),
-      requestOwner: { caller, signal } };
-    return runScript({
-      script: args.script, tabId: args.tabId, timeoutMs: args.timeoutMs ?? RUN_BOUNDS.defaultMs, caller: runCaller,
-      execute: (stepArgs, stepCaller) => this.execute(stepArgs, stepCaller),
-      createSandbox: options => this.createRunnerSandbox({ ...options, preloadPath: this.runnerPreloadPath }),
-      tabState: tabId => {
-        const p = this.#connection.registry.pages.get(tabId);
-        return p && !p.closed && p.owner === caller.sessionId ? { paused: p.paused, mode: p.presentation.mode } : null;
-      },
-      finalView: async (tabId, viewSignal) => {
-        const both = AbortSignal.any([signal, viewSignal]);
-        const p = this.#connection.registry.owned(tabId, caller, both);
-        if (p.dialog) return this.#connection.observation.dialogFirst(p, caller, 'observe').text;
-        const canReuse = p.model && p.modelFresh
-          && p.modelFresh.generation === p.presentation.generation
-          && p.modelFresh.url === p.contents.getURL()
-          && (Date.now() - p.modelFresh.at) <= 100
-          && p.connected && p.presentation.mode === 'automation';
-        if (canReuse) {
-          const result = await this.#connection.queue.run(p.id, async laneSignal => {
-            this.#connection.registry.owned(p.id, caller, laneSignal);
-            p.presentation.assertObservable();
-            const stillFresh = p.model && p.modelFresh
-              && p.modelFresh.generation === p.presentation.generation
-              && p.modelFresh.url === p.contents.getURL()
-              && (Date.now() - p.modelFresh.at) <= 100;
-            const model = stillFresh ? p.model : await this.#connection.observation.perceive(p, caller, laneSignal);
-            return this.#connection.observation.present(p, model, caller, { action: 'run', disposition: 'executed', tabId: p.id }, { snapshot: 'diff' });
-          }, both);
-          return result.text;
-        }
-        const result = await this.#connection.actions.run(p, { action: 'observe', tabId, after: 'run' }, caller, both);
-        return result.text;
-      },
-    });
   }
 
   #revoke() {

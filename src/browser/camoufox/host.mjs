@@ -8,8 +8,7 @@ import { Investigation } from '../analysis/investigation.mjs';
 import { validateAnalysisArgs } from '../../shared/analysis/contract.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { SignalQueue } from '../common/signals.mjs';
-import { runScript } from '../runner/run.mjs';
-import { BrowserHostError, devtoolsActions, fail, freshId, RUN_BOUNDS, validateArgs } from '../../shared/contract.mjs';
+import { BrowserHostError, devtoolsActions, fail, freshId, validateArgs } from '../../shared/contract.mjs';
 import { slugFromDirName } from '../../shared/profile-lock.mjs';
 import { tagNotDispatchedError } from '../common/host-common.mjs';
 import { createCamoufoxRunnerSandboxFactory } from './runner-sandbox.mjs';
@@ -18,6 +17,7 @@ import { AutomationControl } from './control.mjs';
 import { PageRegistry } from './pages.mjs';
 import { PageActions } from './actions.mjs';
 import { PageObservation } from './observation.mjs';
+import { HostScripts } from './scripts.mjs';
 
 export class CamoufoxHost {
   #connection = {
@@ -51,6 +51,7 @@ export class CamoufoxHost {
     this.#connection.registry = new PageRegistry(this.#connection);
     this.#connection.actions = new PageActions(this.#connection);
     this.#connection.observation = new PageObservation(this.#connection);
+    this.#connection.scripts = new HostScripts(this.#connection);
     if (typeof dataDir !== 'string' || !path.isAbsolute(dataDir) || typeof onRevokeConnection !== 'function') {
       throw new TypeError('Absolute dataDir and onRevokeConnection are required');
     }
@@ -183,44 +184,7 @@ export class CamoufoxHost {
 
     if (action === 'open') return this.#connection.registry.openTab(args, caller, signal);
 
-    if (action === 'run') {
-      const initialTab = args.tabId ? this.#connection.registry.owned(args.tabId, caller, signal, true) : null;
-      const runCaller = {
-        sessionId: caller.sessionId, callId: caller.callId, signal,
-        assertLive: () => caller.assertLive(),
-        requestOwner: { caller, signal },
-      };
-      return runScript({
-        script: args.script,
-        tabId: initialTab?.id,
-        timeoutMs: args.timeoutMs ?? RUN_BOUNDS.defaultMs,
-        caller: runCaller,
-        execute: (opArgs, opCaller) => this.execute(opArgs, opCaller, opCaller.signal),
-        createSandbox: this.createRunnerSandbox,
-        tabState: id => {
-          const t = this.#connection.registry.pages.get(id);
-          return t && !t.closed && t.owner === caller.sessionId ? { paused: t.paused, mode: t.presentation.mode } : null;
-        },
-        finalView: async (id, viewSignal) => {
-          const both = AbortSignal.any([signal, viewSignal]);
-          const t = this.#connection.registry.owned(id, caller, both);
-          if (t.dialog) return this.#connection.observation.dialogFirst(t, caller, 'observe').text;
-          const res = await this.#connection.queue.run(t.id, async laneSignal => {
-            this.#connection.registry.owned(t.id, caller, laneSignal);
-            t.presentation.assertObservable();
-            const liveUrl = t.driver.rootFrame()?.url || t.currentUrl;
-            const fresh = t.model && t.modelFresh
-              && t.modelFresh.generation === t.presentation.generation
-              && t.modelFresh.url === liveUrl
-              && (Date.now() - t.modelFresh.at) <= 100
-              && t.connected && t.presentation.mode === 'automation';
-            const model = fresh ? t.model : await this.#connection.observation.perceive(t, caller, laneSignal);
-            return this.#connection.observation.present(t, model, caller, { action: 'run', disposition: 'executed', tabId: t.id }, { snapshot: 'diff' });
-          }, both);
-          return res.text;
-        },
-      });
-    }
+    if (action === 'run') return this.#connection.scripts.runScript(args, caller, signal);
 
     if (devtoolsActions.has(action) && action !== 'inspect') return this.#connection.observation.devtoolsRead(args, caller, signal);
 
