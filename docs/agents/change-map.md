@@ -218,7 +218,7 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   (`parseFilter`, `collapse`, `page`); `src/browser/devtools/privacy.mjs` `PrivacyWindows`;
   `src/browser/devtools/limits.mjs` `DEVTOOLS_LIMITS`; `src/browser/common/redact.mjs`
   (`redactURL`, `redactText`, `redactHeaders`, `redactBody`). A new CDP event or domain starts in
-  `DevToolsRecorder.attach` and `record`.
+  `src/browser/devtools/cdp-recorder.mjs` `CdpRecorder.attach` and `record`.
 - A new regex on page text: cut the input first (`redactClip`), keep it linear, and add the input
   to the 64 KiB adversarial test in `tests/browser/devtools.test.mjs`.
 - Privacy windows follow page mode. `profile.devtoolsPrivacy` covers service and shared
@@ -331,10 +331,10 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - Perception and DevTools: `C/driver.mjs` `CamoufoxFrameDriver` (isolated
   worlds, `INPUT_BINDING` `__wbTrustedInput`, per-parent iframe owner resolution with
   `#ownerCache`, `DOM_PATH_EXPRESSION`, `pointFor`, `hitChain`, `armGuard`, `evaluateUser` routing
-  `world:'page'` through RDP `pageEvaluate`, `handleDialog`); `src/browser/devtools/recorder.mjs`
-  (`recordJuggler`, `recordWebSocket` with the HTTP 101 merge, `wsFrames`, `recordRdp` filtering
+  `world:'page'` through RDP `pageEvaluate`, `handleDialog`); `src/browser/devtools/camoufox-recorder.mjs`
+  (`recordJuggler`, `recordWebSocket` with the HTTP 101 merge, `recordRdp` filtering
   worker and service-worker rows with `innerWindowId === null` and indexing by `resourceId`,
-  `rdpActorForEnrichment`, `enrichRdp`); `src/browser/devtools/protocol.mjs` (`mapJugglerCause`
+  `rdpActorForEnrichment`, `enrichRdp`), `src/browser/devtools/recorder.mjs` `wsFrames`; `src/browser/devtools/protocol.mjs` (`mapJugglerCause`
   with the `ws-handshake` cause, `jugglerTimings`); `src/browser/devtools/reads.mjs`
   `responseBody`. `C/observation.mjs` `devtoolsRead` lazily enriches RDP evidence.
 - `C/pages.mjs` `onJugglerMessage`, `#registerPage` and `#createPage` handle early messages and
@@ -424,7 +424,7 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   under 6000 bytes, while validation enforces each branch. Update `src/mcp/tool.mjs`
   `analysisTool` description and keep the server instructions.
 - Recording: `src/browser/devtools/evidence.mjs` `correlationOf` through `mergeCorrelation` at the
-  recorder's request and response sites; `src/browser/devtools/recorder.mjs`
+  request and response sites in `src/browser/devtools/{cdp-recorder,camoufox-recorder}.mjs`; `src/browser/devtools/recorder.mjs`
   (`#humanTransition`, `humanControlWindows`, `coverageTimes`, `investigationSnapshot` fields);
   `src/browser/devtools/reads.mjs` `responseBody` options `errorCodes` and `excerpt`
   (`errorCodesOf`, `textExcerpt`). Keep `browse` rows unchanged.
