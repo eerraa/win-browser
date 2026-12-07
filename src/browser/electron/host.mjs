@@ -41,10 +41,12 @@ export class BrowserHost {
     this.#connection.actions = new PageActions(this.#connection);
     this.#connection.observation = new PageObservation(this.#connection);
     this.#connection.scripts = new HostScripts(this.#connection);
-    if (![dataDir, consentHelperPath, toolbarPreloadPath, placementHelperPath].every(value => typeof value === 'string' && path.isAbsolute(value))
-      || (runnerPreloadPath !== undefined && !(typeof runnerPreloadPath === 'string' && path.isAbsolute(runnerPreloadPath)))
+    const absolute = value => typeof value === 'string' && path.isAbsolute(value);
+    const nativeHelper = value => (process.platform === 'linux' && value === null) || absolute(value);
+    if (![dataDir, toolbarPreloadPath].every(absolute) || ![consentHelperPath, placementHelperPath].every(nativeHelper)
+      || (runnerPreloadPath !== undefined && !absolute(runnerPreloadPath))
       || typeof onRevokeConnection !== 'function') {
-      throw new TypeError('Absolute plugin dataDir/consentHelperPath/toolbarPreloadPath and onRevokeConnection are required');
+      throw new TypeError('Invalid browser host paths or missing connection revocation callback');
     }
     if (automationMode !== 'standard' && automationMode !== 'elevated') {
       throw new TypeError('automationMode must be standard or elevated');

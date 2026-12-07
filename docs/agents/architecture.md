@@ -430,7 +430,7 @@ Root: `WB_DATA_DIR`, an absolute directory set by the MCP host registration (`sr
 
 ## Package layout
 
-Linux x86_64 candidates use `bin/bridge`, `runtime/electron`, the platform runtime pin and the shared app bundles. Linux installs select the active version through a `current` symlink.
+Linux x86_64 candidates use `bin/bridge`, `runtime/electron`, the platform runtime pin and the shared app bundles. The Electron host accepts null native helper paths on Linux; consent verification denies and the idle query reports unknown. Linux installs select the active version through a `current` symlink.
 
 `npm run package` → `dist/win-browser-XXXXXX/win-browser/`:
 `browser-policy.json`, `bin/bridge.exe`, `bin/native-consent.exe`, `runtime/` (Electron, the bundled Node and `WB_ENGINE=electron`), `app/{mcp,companion,companion-camoufox,setup}.cjs` with maps, `app/toolbar-preload.cjs`, `app/runner-preload.cjs`, `licenses/mixdog/` (`LICENSE`, `NOTICE.md`, `provenance.json`), `licenses/camoufox/` (`NOTICE.md`, `provenance.json`), `licenses/native/`, `licenses/npm/`, `licenses/npm-packages.json`, `sources/native/*.cpp`, `LICENSE`, `README.md`, `README.ko.md`, `THIRD_PARTY_NOTICES.md`.
