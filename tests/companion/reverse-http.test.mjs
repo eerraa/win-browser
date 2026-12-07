@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
 import test from 'node:test';
+import { CaptureHar } from '../../src/capture/capture-har.mjs';
+import { importHar } from '../../src/browser/analysis/har-import.mjs';
 import { reverseHttpServer } from '../../src/capture/reverse-http.mjs';
 
 test('local reverse capture marks a truncated upstream reply incomplete and respects logging backpressure', { timeout: 5000 }, async t => {
@@ -56,4 +58,18 @@ test('explicit proxy accepts only absolute requests to its configured upstream a
   assert.deepEqual(await read('http://' + host + path, host), [200, path]);
   assert.deepEqual(await read('http://example.invalid/a', host), [403, '']);
   assert.deepEqual(await read('http://' + host + path, 'example.invalid'), [403, '']);
+});
+
+test('captured HTTP outcomes reopen as HAR metadata and report the archive cap', () => {
+  const capture = new CaptureHar(8080);
+  for (let i = 0; i <= 100; i++) capture.record({ method: 'PUT', status: null, complete: false,
+    elapsedMs: 2, requestBodyBytes: 7, responseBodyBytes: 0 }, { target: '/test?code=CANARY',
+    wall: 1, requestVersion: '1.1', responseVersion: null });
+  const text = capture.serialize();
+  assert.ok(!text.includes('CANARY'));
+  assert.equal(JSON.parse(text).log._coverage.omitted, 1);
+  const rows = importHar(text);
+  assert.equal(rows.length, 100);
+  assert.deepEqual(rows[0].fields, { method: 'PUT', url: 'http://127.0.0.1:8080/test', status: null,
+    harTimeMs: 2, requestBodyBytes: null, responseBodyBytes: null, contentBytes: null });
 });

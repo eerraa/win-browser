@@ -32,7 +32,8 @@ export function reverseHttpServer(upstreamPort, record, canRecord = () => true) 
       response.writeHead(503, { connection: 'close' }).end();
       return;
     }
-    const start = performance.now();
+    const start = performance.now(), wall = Date.now();
+    let responseVersion = null;
     let sent = 0, received = 0, status = null;
     const upstream = http.request({ hostname: '127.0.0.1', port: upstreamPort, method: request.method,
       path: target, agent: false, headers: { ...endToEnd(request.headersDistinct), host: destination } });
@@ -47,10 +48,11 @@ export function reverseHttpServer(upstreamPort, record, canRecord = () => true) 
     response.on('close', () => {
       upstream.destroy();
       record({ method: request.method, status, complete: request.complete && response.writableFinished && status !== null,
-        requestBodyBytes: sent, responseBodyBytes: received, elapsedMs: Math.round(performance.now() - start) });
+        requestBodyBytes: sent, responseBodyBytes: received, elapsedMs: Math.round(performance.now() - start) }, { target, wall, requestVersion: request.httpVersion, responseVersion });
     });
     upstream.on('response', reply => {
       status = reply.statusCode;
+      responseVersion = reply.httpVersion;
       response.writeHead(status, endToEnd(reply.headersDistinct));
       reply.on('error', failed);
       reply.on('data', bytes => { received += bytes.length; });

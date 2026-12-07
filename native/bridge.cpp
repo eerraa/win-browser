@@ -72,7 +72,7 @@ int wmain(int argc, wchar_t** argv) {
   if (!script) return 64;
   if (reports && argc != 3) return 64;
   if (archive && argc != 5) return 64;
-  if (reverseHttp && argc != 4) return 64;
+  if (reverseHttp && argc != 4 && argc != 5) return 64;
   if (!setupCamoufox && !reverseHttp && !archive && !reports && argc != 2) return 64;
   if (setupCamoufox && argc > 6) return 64;
   std::wstring root;

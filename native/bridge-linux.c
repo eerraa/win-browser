@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "--browser-electron")) entry = "app/companion.cjs";
     if (!strcmp(argv[1], "--setup-camoufox")) entry = "app/setup.cjs";
     if (!strcmp(argv[1], "--reverse-http") || !strcmp(argv[1], "--local-http-proxy")) {
-        if (argc != 4) return 64;
+        if (argc != 4 && argc != 5) return 64;
         entry = "app/capture.cjs";
     } else if (!strcmp(argv[1], "--serve-reports")) {
         if (argc != 3) return 64;

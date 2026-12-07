@@ -1,4 +1,4 @@
-import { mkdtemp, link, unlink, rmdir, writeFile } from 'node:fs/promises';
+import { publishNewFile } from './new-file.mjs';
 import path from 'node:path';
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.js/zip.js/lib/zip-core-native.js';
 import { readOperatorFile } from '../browser/analysis/operator-files.mjs';
@@ -49,13 +49,5 @@ export async function sessionFile(op, source, destination, password) {
   const { input: bytes } = await readOperatorFile(path.dirname(input), path.basename(input), op === 'seal' ? LIMIT : ZIP_LIMIT);
   if (!bytes) throw new Error('Session unavailable or over limit');
   const result = op === 'seal' ? await seal(bytes, extension, password) : await unseal(bytes, extension, password);
-  const directory = await mkdtemp(path.join(path.dirname(output), '.wb-archive-'));
-  const temporary = path.join(directory, 'payload');
-  try {
-    await writeFile(temporary, result, { mode: 0o600, flag: 'wx' });
-    await link(temporary, output);
-  } finally {
-    try { await unlink(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    await rmdir(directory);
-  }
+  await publishNewFile(output, result);
 }

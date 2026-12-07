@@ -171,7 +171,9 @@ test('packaged reverse HTTP capture forwards external client bytes and reports c
   });
   await new Promise(resolve => target.listen(0, '127.0.0.1', resolve));
   t.after(() => { target.closeAllConnections(); target.close(); });
-  const child = spawn(executable, ['--local-http-proxy', '0', String(target.address().port)], { stdio: 'pipe', windowsHide: true });
+  const context = await connectionEnvironment(t);
+  const output = path.join(context.directory, 'capture.har');
+  const child = spawn(executable, ['--local-http-proxy', '0', String(target.address().port), output], { stdio: 'pipe', windowsHide: true });
   const ended = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
   t.after(() => { child.stdin.end(); if (child.exitCode === null) child.kill(); });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -211,6 +213,13 @@ test('packaged reverse HTTP capture forwards external client bytes and reports c
   assert.deepEqual([failed.status, failed.complete], [null, false]);
   child.stdin.end();
   assert.equal(await ended, 0);
+  const saved = await readFile(output, 'utf8');
+  assert.doesNotMatch(saved, /SAMPLE|hidden=|set-cookie/);
+  const { log } = JSON.parse(saved);
+  assert.deepEqual(log.entries.map(entry => entry.response.status), [201, 201, 0]);
+  assert.equal(log.entries[0].request.url, 'http://' + upstreamHost + '/test');
+  assert.deepEqual(log.entries[0]._observed, { complete: true, requestBodyBytes: 7, responseBodyBytes: 7 });
+  assert.equal(log._coverage.omitted, 0);
   await assert.rejects(fetch(listening));
 });
 
