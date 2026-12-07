@@ -10,6 +10,8 @@ constant moves; same change as the code.
 
 ## Authority and isolation
 
+POSIX companion endpoints use a digest of data root and channel below a user-owned mode-0700 directory in the protected system temporary directory. Both endpoints validate the directory before use. The short path fits the Unix socket address limit. Windows keeps its channel-derived named pipe.
+
 Reasons: D25, D26, D30, D33, D34.
 
 - Only the plain MCP stdio connection is a caller authority: `WB_DATA_DIR` absolute, `WB_AUTHORITY` unset, empty or `connection`; anything else stops startup before a connection exists (no `MIXDOG_PLUGIN_DATA` fallback), so misconfiguration never runs weaker.

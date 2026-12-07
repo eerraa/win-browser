@@ -18,7 +18,7 @@ MCP host (any standard MCP stdio host)
      │                  └─ #nav-bar Agent Control toolbar (confirmed parent-chrome RDP bootstrap, retried until confirmed; SSE state + action POST on token-authenticated 127.0.0.1 HTTP)
      └─ gateway (WB_ENGINE=electron, for WebHID/WebUSB)
                 bin/bridge.exe --browser-electron → runtime/electron.exe app/companion.cjs          Electron main
-                   ⇅ named pipe, newline JSON (RpcPeer), one authenticated role "gateway"
+                   ⇅ local IPC (Windows named pipe or POSIX socket), newline JSON (RpcPeer), one authenticated role "gateway"
 CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/setup.cjs              ELECTRON_RUN_AS_NODE=1
 ```
 
@@ -209,7 +209,7 @@ The inspection sources have different fidelity:
 | Path | Role | Key symbols |
 | --- | --- | --- |
 | `contract.mjs` | `browse` action table, argument validation, keys, URL rules, error type | `actions`, `inputActions`, `keys`, `validateArgs`, `pageURL`, `addressURL`, `fail`, `BrowserHostError` |
-| `paths.mjs` | authority, automation and engine modes, data root, connection directory, pipe name, Camoufox binary resolution | `authorityMode`, `automationMode`, `engineMode`, `persistentProfilesEnabled`, `resolveCamoufox`, `camoufoxExecutable`, `pluginData`, `connectionPaths`, `validChannel` |
+| `paths.mjs` | authority, automation and engine modes, data root, connection directory, endpoint name (`local-endpoint.mjs` selects the transport and checks the socket directory), Camoufox binary resolution | `authorityMode`, `automationMode`, `engineMode`, `persistentProfilesEnabled`, `resolveCamoufox`, `camoufoxExecutable`, `pluginData`, `connectionPaths`, `validChannel` |
 | `policy.mjs` | `browser-policy.json` load, validation and snapshot; engine capabilities and `list_profiles` metadata | `BrowserPolicy`, `ELECTRON_LIST_PROFILES`, `camoufoxCapabilities`, `electronCapabilities` |
 | `preferences.mjs` | `<dataRoot>/user-preferences.json` atomic load and save; `automationMode` precedence `env > policy > user-preferences > standard`; protected data-root paths refused by uploads | `PREFERENCES_FILE`, `loadUserPreferences`, `saveUserPreferences`, `resolveAutomationMode`, `isProtectedInternalPath` |
 | `profile-lock.mjs` | persistent profile discovery, canonical-path guards, serialized stale-lock recovery, token-verified `.lock` (also used cold by the gateway) | `DEFAULT_PROFILES`, `resolveOwnedProfileDir`, `acquireProfileLock`, `releaseProfileLock`, `inspectProfiles` |

@@ -25,6 +25,7 @@ procedure changes.
 - Packaged inspection checks default refusal, projected and original hex, original equality across distinct records, masked-only header and body differences, search, a masked HAR on both engines and a verified masked case report on Camoufox.
 - `inspection-source` checks repeated headers, binary and decoded-text provenance, truncation and post-eviction evidence, including an interrupted capture.
 - The `inspection-masks` unit sets exact-name registration masks before importing the recorder projection modules.
+- The shared RPC tests use the production endpoint. On Unix they also check directory ownership, mode, address length and removal of the socket on close.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the
   high-bit scan fixture; it never raises a prompt or injects a key.

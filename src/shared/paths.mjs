@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { localEndpoint } from './local-endpoint.mjs';
 
 const VERSION_DIR = /^v\d+\.\d+\.\d+$/;
 
@@ -349,6 +350,6 @@ export function connectionPaths(data, channel) {
   return {
     directory,
     analysis: path.join(directory, 'analysis'),
-    pipe: `\\\\.\\pipe\\independent-browser-${digest}`,
+    pipe: localEndpoint(digest),
   };
 }

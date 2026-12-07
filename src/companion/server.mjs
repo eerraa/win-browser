@@ -4,6 +4,7 @@ import { BrowserPolicy } from '../shared/policy.mjs';
 import { loadUserPreferences } from '../shared/preferences.mjs';
 import { fixtureEndpoint } from '../shared/fixture-traffic.mjs';
 import { analysisEnabled } from '../shared/paths.mjs';
+import { prepareLocalEndpoint } from '../shared/local-endpoint.mjs';
 import { RpcPeer } from '../shared/rpc.mjs';
 
 export const CONNECTION_CALLER = 'mcp-connection';
@@ -59,6 +60,7 @@ export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazy
   }
 
   async function start() {
+    await prepareLocalEndpoint(pipe);
     if (!lazyInit) {
       const [policy, prefs] = await loadConfig();
       host = buildHost({ policy, prefs });

@@ -5,6 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
 import { RpcPeer } from '../shared/rpc.mjs';
+import { prepareLocalEndpoint } from '../shared/local-endpoint.mjs';
 import { bounded } from '../shared/async.mjs';
 import { fail, validateArgs } from '../shared/contract.mjs';
 import { inspectionRegistration } from '../shared/inspection-policy.mjs';
@@ -18,6 +19,7 @@ import { loadUserPreferences, resolveAutomationMode } from '../shared/preference
 export const CONNECTION_CALLER = 'mcp-connection';
 
 async function connect(pipe, hello) {
+  await prepareLocalEndpoint(pipe);
   const socket = net.createConnection(pipe);
   await new Promise((resolve, reject) => {
     socket.once('connect', resolve);

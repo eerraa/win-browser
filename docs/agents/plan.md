@@ -39,7 +39,7 @@ Windows-specific; each needs a counterpart verified on the target system:
 | --- | --- | --- |
 | Launcher | `native/bridge.cpp`: Job object teardown, final-path package root, `wmain` | a launcher with process-group teardown and the same package-root rule |
 | Consent and input idle | `native/consent.cpp`: `UserConsentVerifier`, `GetAsyncKeyState` | platform consent and idle queries, or the documented absence of each |
-| IPC | named pipe `\\.\pipe\independent-browser-…` (`src/shared/paths.mjs` `connectionPaths`) | a Unix domain socket with owner-only permissions |
+| IPC | named pipe `\\.\pipe\independent-browser-…` (`src/shared/paths.mjs` `connectionPaths`) | owner-only Unix socket directory implemented; verify packaged launcher/companion lifecycle on the target OS |
 | Camoufox runtime | Windows x64 pin in `third_party/camoufox/provenance.json`, `src/setup/camoufox.mjs` | per-OS pins and archive handling |
 | Package and install | `scripts/package.mjs`, `scripts/clean-package.mjs`, `scripts/install-local.mjs` (junctions) | per-OS layout and symlinked install |
 | Tests | `tests/native/`, launcher and junction tests in `tests/package/mcp.test.mjs` | per-OS equivalents |

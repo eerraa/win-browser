@@ -2,10 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import path from 'node:path';
+import { connectionPaths } from '../../src/shared/paths.mjs';
+import { prepareLocalEndpoint } from '../../src/shared/local-endpoint.mjs';
 import { RpcPeer } from '../../src/shared/rpc.mjs';
 
 async function pair(t, handler, options) {
-  const address = `\\\\.\\pipe\\independent-browser-test-${randomUUID()}`;
+  const { pipe: address } = connectionPaths(process.cwd(), randomUUID());
+  await prepareLocalEndpoint(address);
+  if (process.platform !== 'win32') {
+    const info = await lstat(path.dirname(address));
+    assert.equal(info.uid, process.getuid());
+    assert.equal(info.mode & 0o777, 0o700);
+    assert.ok(Buffer.byteLength(address) <= 103);
+  }
   let accept;
   const accepted = new Promise(resolve => { accept = resolve; });
   const server = net.createServer(socket => accept(new RpcPeer(socket, handler, options)));
@@ -24,6 +35,7 @@ async function pair(t, handler, options) {
     client.close();
     service.close();
     await new Promise(resolve => server.close(resolve));
+    if (process.platform !== 'win32') await assert.rejects(lstat(address), { code: 'ENOENT' });
   });
   return { client, service, socket };
 }
