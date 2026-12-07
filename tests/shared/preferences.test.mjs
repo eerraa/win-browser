@@ -15,6 +15,9 @@ test('user-preferences.json loads, validates strictly, persists atomically, and 
   const empty = await loadUserPreferences(root);
   assert.deepEqual(empty, { ok: true, found: false, automationMode: null, reason: null });
 
+  await mkdir(path.join(root, PREFERENCES_FILE));
+  await assert.rejects(saveUserPreferences(root, { automationMode: 'elevated' }), /non-file/);
+  await rm(path.join(root, PREFERENCES_FILE), { recursive: true });
   await saveUserPreferences(root, { automationMode: 'elevated' });
   const loaded = await loadUserPreferences(root);
   assert.deepEqual(loaded, { ok: true, found: true, automationMode: 'elevated', reason: null });

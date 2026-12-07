@@ -152,8 +152,7 @@ export async function saveUserPreferences(dataRoot, { automationMode }) {
     return { version: 1, automationMode, path: filePath };
   });
   writeQueues.set(key, next);
-  next.finally(() => { if (writeQueues.get(key) === next) writeQueues.delete(key); });
-  return next;
+  return next.finally(() => { if (writeQueues.get(key) === next) writeQueues.delete(key); });
 }
 
 export function resolveAutomationMode({ envMode = null, policy = null, prefs = null } = {}) {
