@@ -25,7 +25,7 @@ export class PageRegistry {
     assertLiveCaller(caller, signal, this.connection.closed || this.connection.revoking);
   }
 
-  ownerPages(owner) {
+  #ownerPages(owner) {
     return ownerPages(this.pages, owner);
   }
 
@@ -177,7 +177,7 @@ export class PageRegistry {
     this.assertCaller(caller, signal);
     if (profile.state !== 'open') fail('CLOSED_SESSION', 'Browser session closed before page creation');
     if (profile.temporary) this.connection.profiles.assertSessionCreation(caller, signal);
-    if (this.ownerPages(owner).length >= MAX_SESSION_TABS) {
+    if (this.#ownerPages(owner).length >= MAX_SESSION_TABS) {
       fail('TAB_LIMIT', `A caller has at most ${MAX_SESSION_TABS} open tabs across all browser sessions`);
     }
     const view = new WebContentsView({ webPreferences: this.#guestPreferences(profile) });
@@ -352,5 +352,62 @@ export class PageRegistry {
       }).catch(() => {});
     }
     return p;
+  }
+
+  listTabs(caller) {
+    return {
+      tabs: this.#ownerPages(caller.sessionId).map(p => ({
+        tabId: p.id, sessionId: p.profile.id, sessionName: p.profile.name,
+        automationMode: this.connection.control.automationMode,
+        url: p.presentation.mode === 'automation' ? p.contents.getURL() : null,
+        title: p.presentation.mode === 'automation' ? p.contents.getTitle() : null,
+        mode: p.presentation.mode, generation: p.presentation.generation,
+        paused: p.paused, visible: p.presentation.logicalVisible(), connected: p.connected, busy: this.connection.queue.isBusy(p.id),
+        returnFailure: p.returnFailure,
+      })),
+    };
+  }
+
+  closeTab(p, args) {
+    p.closedByAgent = true;
+    p.frame.destroy();
+    return this.connection.observation.plain(p, args.action, 'tab closed');
+  }
+
+  async respond(p, args, caller, signal) {
+    let dispatched = false;
+    try {
+      const request = await bounded(this.host.nativeRequests.respond(p, caller, args.requestRef, args.response, () => {
+        this.owned(p.id, caller, signal, true, false, true);
+        dispatched = true;
+      }, signal), 15000, 'Native response', signal);
+      return { tabId: p.id, disposition: 'executed', request, pendingRequests: this.host.nativeRequests.list(p, caller?.requestOwner?.caller ?? caller) };
+    } catch (error) {
+      if (!dispatched) throw error;
+      return { tabId: p.id, disposition: 'uncertain', replaySafe: false, reason: 'Native response or result failed; do not replay' };
+    }
+  }
+
+  async handleDialog(p, args, caller, signal) {
+    if (!p.dialog) fail('NO_DIALOG', 'No pending dialog');
+    if (p.dialog.attempted) fail('DIALOG_UNCERTAIN', 'Dialog response was already dispatched; never replay an uncertain response');
+    this.owned(p.id, caller, signal, true, false, true);
+    if (!this.host.dialogs.ready(p, p.dialog)) fail('NATIVE_DIALOG_NOT_READY', 'Native dialog association is not ready; inspect requests');
+    const dialogRecord = p.dialog;
+    dialogRecord.attempted = true;
+    try {
+      await bounded(this.host.dialogs.answer(p, dialogRecord, args.accept),
+        15000, 'Dialog response', signal);
+    } catch {
+      return { action: args.action, tabId: p.id, disposition: 'uncertain', replaySafe: false, code: 'DIALOG_UNCERTAIN',
+        text: 'note the dialog response may have been delivered; never repeat it; observe first' };
+    }
+    if (p.dialog === dialogRecord) p.dialog = null;
+    this.connection.control.invalidate(p, 'dialog-handled');
+    try {
+      return await this.connection.actions.run(p, { action: 'observe', tabId: p.id, after: args.action }, caller, signal);
+    } catch (error) {
+      return this.connection.observation.unobserved(p, { action: args.action }, error.code ?? 'OBSERVE_FAILED');
+    }
   }
 }

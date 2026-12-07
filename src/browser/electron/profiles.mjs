@@ -3,11 +3,11 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { bounded } from '../../shared/async.mjs';
 import { fail, freshId } from '../../shared/contract.mjs';
-import { hash } from '../common/host-common.mjs';
+import { hash, MAX_TEMPORARY_SESSIONS } from '../common/host-common.mjs';
 
 export class ProfileSessions {
   #profiles = new Map();
-  sessions = new Map();
+  #sessions = new Map();
   #sessionSequence = 0;
 
   constructor(connection) {
@@ -15,7 +15,7 @@ export class ProfileSessions {
     this.host = connection.host;
   }
 
-  sessionInfo(profile) {
+  #sessionInfo(profile) {
     return { sessionId: profile.id, name: profile.name, temporary: profile.temporary,
       isolated: true, isDefault: !profile.temporary, state: profile.state,
       tabCount: this.connection.registry.profilePages({ profile }).length };
@@ -29,8 +29,8 @@ export class ProfileSessions {
       { tabId: blocked.id, paused: blocked.paused });
   }
 
-  selectedSession(owner, id) {
-    const profile = this.sessions.get(id);
+  #selectedSession(owner, id) {
+    const profile = this.#sessions.get(id);
     if (!profile) fail('CLOSED_SESSION', 'Unknown browser session');
     if (profile.owner !== owner) fail('FOREIGN_SESSION', 'Browser session is owned by another caller');
     return profile;
@@ -38,22 +38,22 @@ export class ProfileSessions {
 
   async profile(owner, id) {
     if (id !== undefined) {
-      const profile = this.selectedSession(owner, id);
+      const profile = this.#selectedSession(owner, id);
       if (!['opening', 'open'].includes(profile.state)) fail('CLOSED_SESSION', 'Browser session is closing or closed');
       await profile.ready;
       if (profile.state !== 'open') fail('CLOSED_SESSION', 'Browser session closed during initialization');
       return profile;
     }
-    if (!this.#profiles.has(owner)) this.#profiles.set(owner, this.newProfile(owner, false).ready);
+    if (!this.#profiles.has(owner)) this.#profiles.set(owner, this.#newProfile(owner, false).ready);
     return this.#profiles.get(owner);
   }
 
-  newProfile(owner, temporary, name) {
+  #newProfile(owner, temporary, name) {
     const id = `ctx${++this.#sessionSequence}`;
     const key = temporary ? hash(`${owner}\0${id}`) : hash(owner);
     const profile = { id, owner, name: name?.trim() ?? (temporary ? `Session ${id}` : 'Default'), temporary,
       state: 'opening', downloads: new Set() };
-    this.sessions.set(id, profile);
+    this.#sessions.set(id, profile);
     profile.ready = (async () => {
       const downloadDir = path.join(this.host.dataDir, 'downloads', key);
       const directory = path.join(this.host.dataDir, 'profiles', key);
@@ -91,7 +91,7 @@ export class ProfileSessions {
     return profile;
   }
 
-  disposeSession(profile) {
+  #disposeSession(profile) {
     if (profile.closeFlight) return profile.closeFlight;
     profile.state = 'closing';
     const pages = this.connection.registry.profilePages({ profile });
@@ -120,7 +120,7 @@ export class ProfileSessions {
         await stage('connections', () => ses.closeAllConnections());
       }
       profile.state = failures.length ? 'cleanup-failed' : 'closed';
-      return { disposition: failures.length ? 'failed' : 'executed', ...this.sessionInfo(profile), closedTabIds,
+      return { disposition: failures.length ? 'failed' : 'executed', ...this.#sessionInfo(profile), closedTabIds,
         cleanupComplete: failures.length === 0,
         ...(failures.length ? { code: 'SESSION_CLEANUP_FAILED', replaySafe: false, failures } : {}) };
     })();
@@ -128,6 +128,41 @@ export class ProfileSessions {
   }
 
   closeTemporarySessions() {
-    return Promise.all([...this.sessions.values()].filter(profile => profile.temporary).map(profile => this.disposeSession(profile)));
+    return Promise.all([...this.#sessions.values()].filter(profile => profile.temporary).map(profile => this.#disposeSession(profile)));
+  }
+
+  async createSession(args, caller, signal) {
+    if (args.profile !== undefined) {
+      fail('UNSUPPORTED_ENGINE_FEATURE', 'Named persistent profiles require the Camoufox engine; Electron cannot bind a persistent profile');
+    }
+    this.assertSessionCreation(caller, signal);
+    await this.profile(caller.sessionId);
+    this.assertSessionCreation(caller, signal);
+    if ([...this.#sessions.values()].filter(p => p.owner === caller.sessionId && p.temporary).length >= MAX_TEMPORARY_SESSIONS) {
+      fail('SESSION_LIMIT', `At most ${MAX_TEMPORARY_SESSIONS} temporary sessions may be created per caller in this connection`);
+    }
+    const profile = this.#newProfile(caller.sessionId, true, args.name);
+    try {
+      await profile.ready;
+      this.assertSessionCreation(caller, signal);
+    } catch (error) { await this.#disposeSession(profile); throw error; }
+    return { disposition: 'executed', ...this.#sessionInfo(profile) };
+  }
+
+  async listSessions(caller, signal) {
+    await this.profile(caller.sessionId);
+    this.connection.registry.assertCaller(caller, signal);
+    return { sessions: [...this.#sessions.values()].filter(p => p.owner === caller.sessionId && p.state !== 'closed')
+      .map(p => this.#sessionInfo(p)) };
+  }
+
+  async closeSession(args, caller) {
+    const profile = this.#selectedSession(caller.sessionId, args.sessionId);
+    if (!profile.temporary) fail('DEFAULT_SESSION', 'The default browser session stays for the connection; close its individual tabs instead');
+    if (!profile.closeFlight) {
+      const blocked = this.connection.registry.profilePages({ profile }).find(p => p.paused || p.presentation.mode !== 'automation');
+      if (blocked) fail('AUTOMATION_PAUSED', 'Only the person can resume a paused or private tab before its browser session is closed', { tabId: blocked.id });
+    }
+    return this.#disposeSession(profile);
   }
 }

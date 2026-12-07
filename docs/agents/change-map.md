@@ -54,7 +54,7 @@ steps here.
   `admits` (requests during native handoff).
 - Camoufox: `C/presentation.mjs` `CamoufoxPresentation` (`beginDrain`, `enterNative`,
   `beginReturn`, `finishReturn`, `failReturn`, `pauseInAutomation`, `failClosed`); `C/control.mjs`, `C/pages.mjs`
-  (`pause`, `handoff`, `#resume`, `owned`, `onControlBarAction`).
+  (`pause`, `#handoff`, `#resume`, `owned`, `onControlBarAction`).
 - Return failures (Electron): `E/control.mjs` `resume` (bounded by `RETURN_TIMEOUT_MS` from
   `src/browser/common/host-common.mjs`; stage and code metadata; reconnect before automation
   configuration, including a forced reconnect after an `automation-mode` failure; conservative
@@ -88,11 +88,11 @@ steps here.
   per-frame degradation, `snapshot`, `quiet`, `describe`, `resolveObject`, `inView`, `prepare`,
   `pointFor` with `#ownersStable`, `toRoot`, `hitChain`, `armGuard`, `sensitivePresent`,
   `privatize`, `inputReady`, `presented`, target and worker attach, `INPUT_BINDING`);
-  `E/host.mjs`, `E/pages.mjs`, `E/control.mjs` (`#read`, `#perceive`, `#present`, `#screenshot`, `#validate`, `#validatePoint`,
-  `#perform`, `#arm`, `#afterDispatch`, `#assertNoSensitive`, `signal`, `#beginPrivate`).
-- Camoufox: `C/driver.mjs` `CamoufoxFrameDriver` (R22); `C/host.mjs`, `C/pages.mjs`, `C/control.mjs` (`#readLane`, `#perceive`,
-  `#present`, `#screenshot`, `#validateTarget`, `#validatePoint`, `#perform`, `#arm`,
-  `#assertNoSensitive`, `signal`, `#beginPrivate`).
+  `E/observation.mjs`, `E/actions.mjs`, `E/pages.mjs`, `E/control.mjs` (`read`, `perceive`, `present`, `#screenshot`, `validate`, `#validatePoint`,
+  `#perform`, `#arm`, `#afterDispatch`, `assertNoSensitive`, `signal`, `#beginPrivate`).
+- Camoufox: `C/driver.mjs` `CamoufoxFrameDriver` (R22); `C/observation.mjs`, `C/actions.mjs`, `C/pages.mjs`, `C/control.mjs` (`readLane`, `perceive`,
+  `present`, `#screenshot`, `#validateTarget`, `#validatePoint`, `#perform`, `#arm`,
+  `assertNoSensitive`, `signal`, `#beginPrivate`).
 - Contract: `src/shared/contract.mjs` (`keys`, target fields, the words-only `find` rule in
   `validateArgs`).
 - Derived from Mixdog (R13): role, name and state helpers `src/browser/perception/semantics.mjs`;
@@ -113,7 +113,7 @@ steps here.
 - Uploads: `E/pages.mjs` `#nativeFilePicker`, `validateFiles`, upload in `#perform`;
   `E/frames.mjs` `Page.fileChooserOpened`; `C/pages.mjs` `#nativeFilePicker`, `validateFiles`.
   Both hosts validate through `src/browser/common/host-common.mjs` `validateUploadFiles`.
-- Downloads: `E/profiles.mjs` `newProfile` (`will-download`); `C/profiles.mjs` `withProfileRuntime`
+- Downloads: `E/profiles.mjs` `#newProfile` (`will-download`); `C/profiles.mjs` `withProfileRuntime`
   (`downloadOptions`) and `#onJugglerMessage` (`Browser.downloadCreated`,
   `Browser.downloadFinished`). Request registry: `src/browser/common/requests.mjs`
   `BrowserRequests`.
@@ -140,8 +140,8 @@ steps here.
 
 ## R7 Profiles, data directories, connection lifetime
 
-- Edit: `E/profiles.mjs` `profile`, `newProfile`; `C/profiles.mjs` `defaultProfile`,
-  `bindPersistentProfile`, `withProfileRuntime`, `#retireIdleProfile`, `closeProfileSession`;
+- Edit: `E/profiles.mjs` `profile`, `#newProfile`; `C/profiles.mjs` `#defaultProfile`,
+  `#bindPersistentProfile`, `withProfileRuntime`, `#retireIdleProfile`, `#closeProfileSession`;
   `src/shared/paths.mjs` (`pluginData`, `connectionPaths`, `persistentProfilesEnabled`);
   `src/shared/profile-lock.mjs` (`resolveOwnedProfileDir`, `acquireProfileLock`,
   `releaseProfileLock`, `inspectProfiles`); `src/companion/main.mjs` (`userData`,
@@ -220,8 +220,8 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   `#registerPage`) covers service and shared workers. Mode transitions reach both hosts'
   `#devtoolsMode`.
 - Reads: `src/browser/devtools/reads.mjs` (`pageRead`, `responseBody`, `generatedScriptBytes`,
-  `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT`) → `E/host.mjs`
-  (`#devtoolsRead`, `#inspect`, routing in `#execute` and `#run`). Keep the host interface narrow;
+  `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT`) → `E/observation.mjs`
+  (`devtoolsRead`, `#inspect`, routing in `#execute` and `#run`). Keep the host interface narrow;
   formatting stays in `src/browser/devtools/`.
 - Electron CDP plumbing: `E/frames.mjs` (`#record` at the start of `enable` and after worker
   release, `devtoolsFlush`, `onMessage` forwarding and console-store discard, worker `Runtime`
@@ -278,13 +278,13 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - API: R1. The public `sessionId` is a browser `ctx<n>` handle, never the authenticated caller's
   `sessionId`. Only `open` and `close_session` select a browser session; tab actions keep `tabId`
   as their sole selector.
-- Electron storage and lifecycle: `E/profiles.mjs`, `E/pages.mjs`, `E/host.mjs` `newProfile`, `profile`, `selectedSession`,
-  `sessionInfo`, `disposeSession`, `assertSessionCreation`, `createPage`, `#registerPage`,
+- Electron storage and lifecycle: `E/profiles.mjs`, `E/pages.mjs`, `E/host.mjs` `#newProfile`, `profile`, `#selectedSession`,
+  `#sessionInfo`, `#disposeSession`, `assertSessionCreation`, `createPage`, `#registerPage`,
   `#execute`, `close`. Preserve the default `session.fromPath` and its existing directory.
   Temporary profiles use unique non-persistent partitions; popups inherit the exact profile.
-- Camoufox storage and lifecycle: `C/profiles.mjs`, `C/pages.mjs` `newProfile`, `defaultProfile`,
-  `bindPersistentProfile`, `selectedSession`, `sessionInfo`, `assertSessionMutationAllowed`,
-  `closeProfileSession`, `createPage`, `#registerPage`; one Juggler `BrowserContext` per session;
+- Camoufox storage and lifecycle: `C/profiles.mjs`, `C/pages.mjs` `#newProfile`, `#defaultProfile`,
+  `#bindPersistentProfile`, `selectedSession`, `#sessionInfo`, `assertSessionMutationAllowed`,
+  `#closeProfileSession`, `#createPage`, `#registerPage`; one Juggler `BrowserContext` per session;
   named persistent profiles lock through `src/shared/profile-lock.mjs` (D32).
 - Close fences the profile synchronously, closes its pages, cancels its downloads, clears session
   data, auth, caches and connections in bounded stages and reports every failure. Re-check

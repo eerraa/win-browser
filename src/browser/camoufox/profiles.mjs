@@ -3,7 +3,7 @@ import path from 'node:path';
 import { bounded } from '../../shared/async.mjs';
 import { PrivacyWindows } from '../devtools/privacy.mjs';
 import { fail } from '../../shared/contract.mjs';
-import { acquireProfileLock, releaseProfileLock } from '../../shared/profile-lock.mjs';
+import { acquireProfileLock, inspectProfiles, releaseProfileLock } from '../../shared/profile-lock.mjs';
 import { hash, MAX_TEMPORARY_SESSIONS } from '../common/host-common.mjs';
 import { CamoufoxProcess } from './juggler.mjs';
 import { FirefoxRdpClient } from './rdp.mjs';
@@ -18,13 +18,13 @@ function mapPermissionKind(kind) {
 
 export class ProfileSessions {
   #profiles = new Map();
-  sessions = new Map();
+  #sessions = new Map();
   runtimes = new Map();
   #runtimeStartFlights = new Map();
-  slugCoords = new Map();
+  #slugCoords = new Map();
   #profileBindFlights = new Map();
   #sessionSequence = 0;
-  permissionGrants = new Map();
+  #permissionGrants = new Map();
   defaultProfilePersistence = 'ephemeral';
   #defaultReleaseFlight = Promise.resolve();
 
@@ -36,7 +36,7 @@ export class ProfileSessions {
   #activePersistentCount() {
     const def = this.runtimes.get('default');
     const defCount = def && !def.closed && def.persistence === 'persistent' ? 1 : 0;
-    return defCount + this.slugCoords.size;
+    return defCount + this.#slugCoords.size;
   }
 
   #enqueueCoord(coord, fn) {
@@ -98,7 +98,7 @@ export class ProfileSessions {
 
   async #replayPermissionGrants(profile, runtime) {
     const grantPrefix = `${profile.owner}\0${profile.id}\0`;
-    for (const [k, state] of this.permissionGrants) {
+    for (const [k, state] of this.#permissionGrants) {
       if (state !== 'allow' || !k.startsWith(grantPrefix)) continue;
       const rest = k.slice(grantPrefix.length);
       const sep = rest.lastIndexOf('\0');
@@ -284,7 +284,7 @@ export class ProfileSessions {
               .catch(() => {})
               .then(() => releaseProfileLock(handle).catch(() => {}));
           } else {
-            for (const coord of this.slugCoords.values()) {
+            for (const coord of this.#slugCoords.values()) {
               if (coord.runtime === runtime) {
                 coord.runtime = null;
                 coord.runtimeGen++;
@@ -399,10 +399,10 @@ export class ProfileSessions {
     }
   }
 
-  async newProfile(owner, { name, temporary, runtime = null, profileSlug = null, isDefault = !temporary, coord = null }) {
+  async #newProfile(owner, { name, temporary, runtime = null, profileSlug = null, isDefault = !temporary, coord = null }) {
     const rt = runtime ?? await this.#ensureDefaultRuntime();
     if (temporary) {
-      const created = [...this.sessions.values()].filter(s => s.owner === owner && s.temporary).length;
+      const created = [...this.#sessions.values()].filter(s => s.owner === owner && s.temporary).length;
       if (created >= MAX_TEMPORARY_SESSIONS) fail('SESSION_LIMIT', `At most ${MAX_TEMPORARY_SESSIONS} temporary browser sessions may be created per caller`);
     }
     const id = `ctx${++this.#sessionSequence}`;
@@ -441,12 +441,12 @@ export class ProfileSessions {
       devtoolsPrivacy: new PrivacyWindows(() => this.connection.registry.ownerPages(owner).filter(p => p.profile === profile)
         .every(p => p.presentation.mode === 'automation')),
     };
-    this.sessions.set(id, profile);
+    this.#sessions.set(id, profile);
     if (browserContextId) rt.byBrowserContext.set(browserContextId, profile);
     return profile;
   }
 
-  async defaultProfile(owner, { strictPersistent = false } = {}) {
+  async #defaultProfile(owner, { strictPersistent = false } = {}) {
     let profile = this.#profiles.get(owner);
     if (profile) {
       if (strictPersistent && profile.persistence !== 'persistent') {
@@ -455,7 +455,7 @@ export class ProfileSessions {
       return profile;
     }
     const rt = await this.#ensureDefaultRuntime({ strictPersistent });
-    profile = await this.newProfile(owner, {
+    profile = await this.#newProfile(owner, {
       name: 'Default',
       temporary: false,
       runtime: rt,
@@ -466,16 +466,16 @@ export class ProfileSessions {
     return profile;
   }
 
-  async bindPersistentProfile(owner, slug, displayName) {
+  async #bindPersistentProfile(owner, slug, displayName) {
     if (!this.host.persistentProfilesEnabled || !this.host.profilesRoot) {
       fail('PERSISTENT_PROFILES_DISABLED', 'Named persistent profiles are disabled (remove WB_PERSISTENT_PROFILE=0)');
     }
     if (slug === this.host.defaultProfileSlug) {
-      const existingOwn = [...this.sessions.values()].find(
+      const existingOwn = [...this.#sessions.values()].find(
         s => s.owner === owner && s.state === 'open' && s.persistence === 'persistent' && s.profileSlug === slug,
       );
       if (existingOwn) return existingOwn;
-      const existingOther = [...this.sessions.values()].find(
+      const existingOther = [...this.#sessions.values()].find(
         s => s.owner !== owner && s.state === 'open' && s.persistence === 'persistent' && s.profileSlug === slug,
       );
       if (existingOther) {
@@ -483,14 +483,14 @@ export class ProfileSessions {
       }
       const flightKey = `${owner}\0${slug}`;
       if (this.#profileBindFlights.has(flightKey)) return this.#profileBindFlights.get(flightKey);
-      const flight = this.defaultProfile(owner, { strictPersistent: true }).finally(() => {
+      const flight = this.#defaultProfile(owner, { strictPersistent: true }).finally(() => {
         if (this.#profileBindFlights.get(flightKey) === flight) this.#profileBindFlights.delete(flightKey);
       });
       this.#profileBindFlights.set(flightKey, flight);
       return flight;
     }
 
-    const existingCoord = this.slugCoords.get(slug);
+    const existingCoord = this.#slugCoords.get(slug);
     if (existingCoord) {
       if (existingCoord.owner !== owner) {
         fail('PROFILE_IN_USE', `Persistent profile "${slug}" is currently in use by another caller`);
@@ -522,7 +522,7 @@ export class ProfileSessions {
       bindFlight: null,
       transition: Promise.resolve(),
     };
-    this.slugCoords.set(slug, coord);
+    this.#slugCoords.set(slug, coord);
 
     const flight = this.#enqueueCoord(coord, async () => {
       let rt = null;
@@ -531,7 +531,7 @@ export class ProfileSessions {
         coord.lockHandle = rt.lockHandle;
         coord.runtime = rt;
         coord.runtimeGen++;
-        const profile = await this.newProfile(owner, {
+        const profile = await this.#newProfile(owner, {
           name: displayName?.trim() || slug,
           temporary: false,
           runtime: rt,
@@ -550,8 +550,8 @@ export class ProfileSessions {
           await releaseProfileLock(coord.lockHandle);
           coord.lockHandle = null;
         }
-        if (!coord.lockHandle && this.slugCoords.get(slug) === coord) {
-          this.slugCoords.delete(slug);
+        if (!coord.lockHandle && this.#slugCoords.get(slug) === coord) {
+          this.#slugCoords.delete(slug);
         }
         throw error;
       } finally {
@@ -563,15 +563,15 @@ export class ProfileSessions {
   }
 
   async selectedSession(owner, sessionId) {
-    if (!sessionId) return this.defaultProfile(owner);
-    const profile = this.sessions.get(sessionId);
+    if (!sessionId) return this.#defaultProfile(owner);
+    const profile = this.#sessions.get(sessionId);
     if (!profile) fail('CLOSED_SESSION', `Unknown browser session ${sessionId}`);
     if (profile.owner !== owner) fail('FOREIGN_SESSION', `Browser session ${sessionId} belongs to another caller`);
     if (profile.state !== 'open') fail('CLOSED_SESSION', `Browser session ${sessionId} is ${profile.state}`);
     return profile;
   }
 
-  sessionInfo(profile) {
+  #sessionInfo(profile) {
     const runtimeState = profile.state !== 'open'
       ? 'closed'
       : profile.runtime && !profile.runtime.closed ? 'running' : 'dormant';
@@ -590,12 +590,12 @@ export class ProfileSessions {
     };
   }
 
-  async closeProfileSession(caller, profile) {
+  async #closeProfileSession(caller, profile) {
     if (profile.closeFlight) return profile.closeFlight;
     if (profile.state !== 'open') {
       return {
         disposition: 'executed',
-        ...this.sessionInfo(profile),
+        ...this.#sessionInfo(profile),
         ...(profile.persistence === 'persistent' ? { storagePreserved: true } : {}),
         closedTabIds: [],
         cleanupComplete: profile.state === 'closed',
@@ -651,8 +651,8 @@ export class ProfileSessions {
         profile.runtime = null;
         if (coord) {
           coord.runtime = null;
-          if (!coord.lockHandle && this.slugCoords.get(coord.slug) === coord) {
-            this.slugCoords.delete(coord.slug);
+          if (!coord.lockHandle && this.#slugCoords.get(coord.slug) === coord) {
+            this.#slugCoords.delete(coord.slug);
           }
         }
       }
@@ -660,7 +660,7 @@ export class ProfileSessions {
       profile.state = failures.length ? 'cleanup-failed' : 'closed';
       return {
         disposition: failures.length ? 'failed' : 'executed',
-        ...this.sessionInfo(profile),
+        ...this.#sessionInfo(profile),
         ...(!profile.temporary ? { storagePreserved: true } : {}),
         closedTabIds,
         cleanupComplete: failures.length === 0,
@@ -681,7 +681,7 @@ export class ProfileSessions {
       await this.withProfileRuntime(targetProfile, async runtime => {
         await runtime.proc.send('Browser.grantPermissions', { origin, permissions: [mapped] });
       });
-      this.permissionGrants.set(`${owner}\0${targetProfile.id}\0${origin}\0${kind}`, 'allow');
+      this.#permissionGrants.set(`${owner}\0${targetProfile.id}\0${origin}\0${kind}`, 'allow');
       return;
     }
     const runtime = targetProfile?.runtime ?? await this.#ensureDefaultRuntime();
@@ -689,11 +689,11 @@ export class ProfileSessions {
       origin, permissions: [mapped],
       ...(targetProfile?.browserContextId ? { browserContextId: targetProfile.browserContextId } : {}),
     });
-    this.permissionGrants.set(`${owner}\0${targetProfile?.id ?? 'default'}\0${origin}\0${kind}`, 'allow');
+    this.#permissionGrants.set(`${owner}\0${targetProfile?.id ?? 'default'}\0${origin}\0${kind}`, 'allow');
   }
 
   fenceProfiles() {
-    for (const coord of this.slugCoords.values()) {
+    for (const coord of this.#slugCoords.values()) {
       coord.closing = true;
       this.#cancelProfileIdle(coord);
     }
@@ -703,19 +703,94 @@ export class ProfileSessions {
     await Promise.allSettled([
       ...this.#runtimeStartFlights.values(),
       ...this.#profileBindFlights.values(),
-      ...[...this.slugCoords.values()].map(c => c.transition),
+      ...[...this.#slugCoords.values()].map(c => c.transition),
     ]);
     await Promise.allSettled([
       ...this.runtimes.values().map(runtime => this.#disposeRuntime(runtime)),
       this.#defaultReleaseFlight,
       ...closeServices(),
     ]);
-    await Promise.allSettled([...this.slugCoords.values()].map(async coord => {
+    await Promise.allSettled([...this.#slugCoords.values()].map(async coord => {
       if (coord.lockHandle && (!coord.runtime || coord.runtime.closed)) {
         const released = await releaseProfileLock(coord.lockHandle);
         if (released) coord.lockHandle = null;
       }
     }));
-    this.slugCoords.clear();
+    this.#slugCoords.clear();
+  }
+
+  async listProfiles(caller) {
+    const activeBySlug = new Map();
+    for (const s of this.#sessions.values()) {
+      if (s.state !== 'open' || s.persistence !== 'persistent' || !s.profileSlug) continue;
+      if (s.owner === caller.sessionId) {
+        activeBySlug.set(s.profileSlug, {
+          sessionId: s.id,
+          sessionName: s.name,
+          runtimeState: s.runtime && !s.runtime.closed ? 'running' : 'dormant',
+          tabCount: this.connection.registry.ownerPages(caller.sessionId).filter(p => p.profile === s).length,
+        });
+      }
+    }
+    const profiles = await inspectProfiles(this.host.profilesRoot, {
+      activeBySlug,
+      persistenceEnabled: Boolean(this.host.persistentProfilesEnabled && this.host.profilesRoot),
+    });
+    for (const s of this.#sessions.values()) {
+      if (s.state !== 'open' || s.persistence !== 'persistent' || !s.profileSlug || s.owner === caller.sessionId) continue;
+      const entry = profiles.find(row => row.profile === s.profileSlug);
+      if (entry) entry.state = 'in-use-other';
+    }
+    for (const [slug, coord] of this.#slugCoords) {
+      if (coord.owner === caller.sessionId) continue;
+      const entry = profiles.find(row => row.profile === slug);
+      if (entry) entry.state = 'in-use-other';
+    }
+    return {
+      supported: true,
+      engine: 'camoufox',
+      persistenceEnabled: Boolean(this.host.persistentProfilesEnabled && this.host.profilesRoot),
+      profiles,
+    };
+  }
+
+  async createSession(args, caller) {
+    this.assertSessionMutationAllowed(caller.sessionId);
+    const profile = args.profile !== undefined
+      ? await this.#bindPersistentProfile(caller.sessionId, args.profile, args.name)
+      : await this.#newProfile(caller.sessionId, { name: args.name, temporary: true });
+    return { disposition: 'executed', ...this.#sessionInfo(profile) };
+  }
+
+  async listSessions(caller) {
+    await this.#defaultProfile(caller.sessionId);
+    const sessions = [...this.#sessions.values()]
+      .filter(s => s.owner === caller.sessionId && s.state !== 'closed')
+      .map(s => this.#sessionInfo(s));
+    return { sessions };
+  }
+
+  async closeSession(args, caller) {
+    const profile = this.#sessions.get(args.sessionId);
+    if (!profile) fail('CLOSED_SESSION', `Unknown browser session ${args.sessionId}`);
+    if (profile.owner !== caller.sessionId) fail('FOREIGN_SESSION', `Browser session ${args.sessionId} belongs to another caller`);
+    if (profile.isDefault) fail('DEFAULT_SESSION', 'The default browser session cannot be closed');
+    return this.#closeProfileSession(caller, profile);
+  }
+
+  listPermissions(args, caller, signal) {
+    const p = this.connection.registry.owned(args.tabId, caller, signal, false);
+    const prefix = `${p.owner}\0${p.profile.id}\0`;
+    const defaultPrefix = `${p.owner}\0default\0`;
+    const grants = [];
+    for (const [k, state] of this.#permissionGrants.entries()) {
+      const matchedPrefix = k.startsWith(prefix) ? prefix : (p.profile.isDefault && k.startsWith(defaultPrefix) ? defaultPrefix : null);
+      if (!matchedPrefix) continue;
+      const rest = k.slice(matchedPrefix.length);
+      const sep = rest.lastIndexOf('\0');
+      if (sep < 0) continue;
+      grants.push({ origin: rest.slice(0, sep), kind: rest.slice(sep + 1), state });
+    }
+    return { tabId: p.id, policy: this.host.policy.describe(), grants };
   }
 }

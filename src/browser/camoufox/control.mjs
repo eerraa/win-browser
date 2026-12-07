@@ -133,7 +133,7 @@ export class AutomationControl extends AutomationMode {
       return true;
     }
     if (action === 'take-control') {
-      this.handoff(p, 'human-handoff', 'human').catch(() => {});
+      this.#handoff(p, 'human-handoff', 'human').catch(() => {});
       return true;
     }
     if (action === 'resume') {
@@ -212,7 +212,7 @@ export class AutomationControl extends AutomationMode {
     if (!syncedByPresentation) this.syncControlBar(p.runtime);
   }
 
-  async handoff(p, reason = 'human-handoff', source = 'agent') {
+  async #handoff(p, reason = 'human-handoff', source = 'agent') {
     if (p.closed) return { tabId: p.id, mode: 'closed' };
     if (p.presentation.mode === 'native-handoff') {
       if (source === 'agent') this.flashControlBar(p.id);
@@ -282,5 +282,34 @@ export class AutomationControl extends AutomationMode {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async requestHandoff(args, caller, signal) {
+    const p = this.connection.registry.owned(args.tabId, caller, signal, false);
+    const res = await this.#handoff(p, 'human-handoff', 'agent');
+    return {
+      disposition: res.mode === 'native-handoff' ? 'executed' : 'uncertain',
+      action: 'handoff', tabId: p.id,
+      text: res.mode === 'native-handoff'
+        ? `mode ${res.mode}; the #nav-bar flashes for the person. Only the person can return control; no tool can resume`
+        : `mode ${res.mode}; handoff did not finish entering native control; the person can use Take control or Resume in the #nav-bar`,
+    };
+  }
+
+  setVisibility(args, caller, signal) {
+    const { action } = args;
+    const p = this.connection.registry.owned(args.tabId, caller, signal, false);
+    p.visible = action === 'show';
+    if (action === 'hide') { p.presentation.generation++; this.connection.refs.retireTab(p.id); }
+    else this.flashControlBar(p.id);
+    const title = action === 'show' && p.presentation.mode === 'automation' ? p.currentTitle : '';
+    return {
+      disposition: 'executed', action, tabId: p.id,
+      text: `window ${p.visible ? 'visible' : 'hidden'}`
+        + (action === 'show' && p.visible ? ' (taskbar highlighted without taking focus)' : '')
+        + (title ? `; title ${JSON.stringify(title)}` : '')
+        + `${p.paused ? `; paused: ${p.paused}` : ''}`
+        + (action === 'hide' ? '; earlier refs and points of this tab are void (observe again after show)' : '; observe before acting'),
+    };
   }
 }

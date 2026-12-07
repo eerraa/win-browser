@@ -2,7 +2,7 @@ import path from 'node:path';
 import { bounded, pause } from '../../shared/async.mjs';
 import { DevToolsRecorder } from '../devtools/recorder.mjs';
 import { CONTROL_SIGNALS } from '../common/signals.mjs';
-import { BrowserHostError, fail } from '../../shared/contract.mjs';
+import { BrowserHostError, fail, pageURL } from '../../shared/contract.mjs';
 import {
   assertLiveCaller, MAX_SESSION_TABS, ownerPages, releaseClosedPage, validateUploadFiles,
 } from '../common/host-common.mjs';
@@ -12,6 +12,7 @@ import { CamoufoxPresentation } from './presentation.mjs';
 export class PageRegistry {
   pages = new Map();
   #tabSequence = 0;
+  #firstWindowCued = false;
 
   constructor(connection) {
     this.connection = connection;
@@ -335,7 +336,7 @@ export class PageRegistry {
     return validateUploadFiles(files, multiple, { dataRoot: this.host.dataRoot, connectionDataDir: this.host.dataDir });
   }
 
-  async createPage(caller, profile, url, signal) {
+  async #createPage(caller, profile, url, signal) {
     const owner = caller.sessionId;
     if (this.ownerPages(owner).length >= MAX_SESSION_TABS) {
       fail('TAB_LIMIT', `At most ${MAX_SESSION_TABS} open tabs are allowed per caller`);
@@ -414,6 +415,108 @@ export class PageRegistry {
     this.connection.signals.end(callerSessionId);
     for (const p of this.pages.values()) {
       if (p.owner === callerSessionId) this.host.nativeRequests.withdrawPage(p);
+    }
+  }
+
+  listTabs(caller) {
+    const tabs = this.ownerPages(caller.sessionId).map(p => {
+      const priv = p.presentation.mode !== 'automation';
+      return {
+        tabId: p.id, sessionId: p.profile.id, sessionName: p.profile.name,
+        profile: p.profile.profileSlug ?? null,
+        persistent: p.profile.persistence === 'persistent',
+        url: priv ? null : p.currentUrl, title: priv ? null : p.currentTitle,
+        mode: p.presentation.mode, generation: p.presentation.generation,
+        paused: p.paused, visible: p.visible, connected: p.connected, busy: this.connection.queue.isBusy(p.id),
+        automationMode: this.connection.control.automationMode,
+        returnFailure: p.returnFailure,
+      };
+    });
+    return { automationMode: this.connection.control.automationMode, engine: 'camoufox', tabs };
+  }
+
+  async openTab(args, caller, signal) {
+    if (args.sessionId) this.connection.profiles.assertSessionMutationAllowed(caller.sessionId);
+    const profile = await this.connection.profiles.selectedSession(caller.sessionId, args.sessionId);
+    const url = pageURL(args.url);
+    const p = await this.#createPage(caller, profile, url, signal);
+    if (!this.#firstWindowCued) {
+      this.#firstWindowCued = true;
+      this.connection.control.flashControlBar(p.id);
+    }
+    const model = await this.connection.observation.perceive(p, caller, signal);
+    return this.connection.observation.present(p, model, caller, { action: 'open', disposition: 'executed', tabId: p.id }, {
+      snapshot: args.snapshot ?? 'full', screenshot: args.screenshot === true,
+    });
+  }
+
+  requests(args, caller, signal) {
+    const p = this.owned(args.tabId, caller, signal, false);
+    p.presentation.assertObservable();
+    return {
+      tabId: p.id,
+      pending: this.host.nativeRequests.list(p, caller?.requestOwner?.caller ?? caller),
+      capabilities: this.host.status().capabilities,
+    };
+  }
+
+  listDownloads(args, caller, signal) {
+    const p = this.owned(args.tabId, caller, signal, false);
+    p.presentation.assertObservable();
+    return { items: structuredClone(p.downloads.filter(d => !d.private)) };
+  }
+
+  async closeTab(args, caller, signal) {
+    const p = this.owned(args.tabId, caller, signal, false);
+    p.closedByAgent = true;
+    await p.runtime?.proc?.send('Page.close', {}, p.sessionId, { timeoutMs: 5000 }).catch(() => {});
+    this.closePageRecord(p);
+    return { disposition: 'executed', action: 'close_tab', tabId: p.id, text: 'tab closed' };
+  }
+
+  async respond(args, caller, signal) {
+    const p = this.owned(args.tabId, caller, signal, true, false, true);
+    let dispatched = false;
+    try {
+      const request = await bounded(this.host.nativeRequests.respond(
+        p, caller?.requestOwner?.caller ?? caller, args.requestRef, args.response,
+        () => { this.owned(p.id, caller, signal, true, false, true); dispatched = true; }, signal,
+      ), 15000, 'Native response', signal);
+      return {
+        tabId: p.id, disposition: 'executed', request,
+        pendingRequests: this.host.nativeRequests.list(p, caller?.requestOwner?.caller ?? caller),
+      };
+    } catch (error) {
+      if (!dispatched) throw error;
+      return { tabId: p.id, disposition: 'uncertain', replaySafe: false, reason: 'Native response or result failed; do not replay' };
+    }
+  }
+
+  async handleDialog(args, caller, signal) {
+    const p = this.owned(args.tabId, caller, signal, true, false, true);
+    if (!p.dialog) fail('NO_DIALOG', 'No page JavaScript dialog is open');
+    const dlg = p.dialog;
+    if (dlg.attempted) fail('DIALOG_UNCERTAIN', 'Dialog response already dispatched; never replay an uncertain response');
+    dlg.attempted = true;
+    const promptText = args.accept && dlg.type === 'prompt' ? String(args.promptText ?? dlg.defaultValue ?? '') : undefined;
+    try {
+      await bounded(p.driver.handleDialog(dlg.dialogId, args.accept, promptText), 15000, 'Dialog response', signal);
+    } catch {
+      return {
+        action: 'handle_dialog', tabId: p.id, disposition: 'uncertain', replaySafe: false, code: 'DIALOG_UNCERTAIN',
+        text: 'note the dialog response may have been delivered; never repeat it; observe first',
+      };
+    }
+    if (p.dialog === dlg) p.dialog = null;
+    if (dlg.nativeRequest) this.host.nativeRequests.withdraw(dlg.nativeRequest, 'Handled via handle_dialog');
+    this.connection.control.invalidate(p, 'dialog-handled');
+    try {
+      return await this.connection.queue.run(p.id, async laneSignal => {
+        const model = await this.connection.observation.perceive(p, caller, laneSignal);
+        return this.connection.observation.present(p, model, caller, { action: 'handle_dialog', disposition: 'executed', tabId: p.id }, { snapshot: 'diff' });
+      }, signal);
+    } catch (error) {
+      return this.connection.observation.unobserved(p, { action: 'handle_dialog' }, error.code ?? 'OBSERVE_FAILED');
     }
   }
 }

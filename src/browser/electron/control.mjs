@@ -243,7 +243,7 @@ export class AutomationControl extends AutomationMode {
           if (p.privateSince !== undefined) {
             await step('privacy', () => p.driver.privatize(p.privateSince, !!p.detachedWhilePrivate));
           }
-          await step('observation', () => this.connection.perceive(p, null, signal, true));
+          await step('observation', () => this.connection.observation.perceive(p, null, signal, true));
           await step('devtools-flush', () => Promise.all(this.connection.registry.profilePages(p).map(q => q.driver?.devtoolsFlush())));
           stage = 'commit';
           p.presentation.finishReturn(generation);
@@ -308,5 +308,25 @@ export class AutomationControl extends AutomationMode {
     const closed = new Promise(resolve => p.contents.once('devtools-closed', resolve));
     p.contents.closeDevTools();
     await bounded(closed, 3000, 'Human DevTools close');
+  }
+
+  async requestHandoff(p, args) {
+    await this.handoff(p, 'human-handoff', { source: 'agent' });
+    return this.connection.observation.plain(p, args.action, p.presentation.mode === 'native-handoff'
+      ? `mode ${p.presentation.mode}; the window flashes for the person. Only the person can return control in the browser window; no tool can resume`
+      : `mode ${p.presentation.mode}; handoff did not finish entering native control; the person can use Take control or Resume in the browser window`);
+  }
+
+  setVisibility(p, args) {
+    this.invalidate(p, args.action);
+    if (args.action === 'hide') p.presentation.hide();
+    else p.presentation.show({ cueTaskbar: true });
+    const visible = p.presentation.logicalVisible();
+    const title = args.action === 'show' && p.presentation.mode === 'automation' ? p.contents.getTitle() : '';
+    return this.connection.observation.plain(p, args.action, `window ${visible ? 'visible' : 'hidden'}`
+      + (args.action === 'show' && visible ? ' (taskbar highlighted without taking focus)' : '')
+      + (title ? `; title ${JSON.stringify(title)}` : '')
+      + `${p.paused ? `; paused: ${p.paused}` : ''}`
+      + (args.action === 'hide' ? '; earlier refs and points of this tab are void (observe again after show)' : '; observe before acting'));
   }
 }
