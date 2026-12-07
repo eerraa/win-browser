@@ -4,9 +4,9 @@ Thank you for your interest in contributing!
 
 ## Prerequisites
 
-- **OS**: Windows x64 (Windows 10 / 11)
+- **OS**: Windows x64 (Windows 10 / 11) or Linux x86_64 (tested under Ubuntu WSL2)
 - **Node.js**: ≥ 22.19.0
-- **Native compiler** (only required when building `native/bridge.cpp` or `native/consent.cpp` or creating packages): MinGW-w64 `g++` on `PATH` with its `licenses/` directory (Visual Studio is not required)
+- **Native compiler** (for native builds and packaging): MinGW-w64 `g++` on Windows, with its `licenses/` directory, or a system C compiler and libc on Linux
 
 ## Development setup
 
@@ -33,6 +33,8 @@ npm run package:clean -- "$mingwLicenses"
 $env:WB_PACKAGE_DIR = "<printed dist\win-browser-XXXXXX\win-browser>"
 npm run test:package
 ```
+
+On Linux, run `npm run package:clean` without a compiler licenses argument. The [Linux test setup](docs/agents/testing.md#suites) covers the native suite and X11 requirements.
 
 ## Architecture & Maintainer Documentation
 
