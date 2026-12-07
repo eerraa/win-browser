@@ -3,6 +3,7 @@ import { bounded } from '../../shared/async.mjs';
 import { containsVisible } from '../common/redact.mjs';
 import { inspectEntity, inspectResponse, responseEntity } from './inspection-entity.mjs';
 import { DEVTOOLS_LIMITS as L } from './limits.mjs';
+import { inspectSocketMessage } from './socket-frames.mjs';
 
 import { compareSources, entitySource, originalView, sourceOf } from './inspection-source.mjs';
 
@@ -45,13 +46,6 @@ export function invalidateInspection(page) {
   }
 }
 
-function socketBody(entry, side, codec) {
-  const latest = entry.inspectionFrames?.[side === 'request' ? 'out' : 'in'];
-  if (!latest) return { status: 'unavailable' };
-  const body = codec && latest.text !== undefined ? inspectEntity({ text: latest.text, codec }) : latest;
-  return { ...body, scope: 'latest-retained-frame', dropped: entry.ws.dropped };
-}
-
 function matchesHeader(headers, term) {
   return headers?.rows.some(({ name, value }) => containsVisible(name + ': ' + value, term));
 }
@@ -87,7 +81,7 @@ export async function inspectTraffic(page, args, caller, signal, own) {
   const ids = listing?.ids ?? (options.otherId ? [args.id, options.otherId] : [args.id]);
   const tokens = ids.map(id => recorder.inspectionToken(id));
   const targets = tokens.map(token => recorder.inspectionTarget(token));
-  const records = [], sources = [];
+  const records = [], sources = [], messages = [];
   for (const [index, token] of tokens.entries()) {
     check();
     const target = targets[index];
@@ -99,8 +93,9 @@ export async function inspectTraffic(page, args, caller, signal, own) {
     let body, source;
     if (options.op === 'search' && !options.body) body = { status: 'not-requested' };
     else if (target.ws) {
-      body = socketBody(target, side, options.codec);
-      source = sourceOf(target.inspectionFrames?.[side === 'request' ? 'out' : 'in']);
+      const inspected = inspectSocketMessage(target.ws, side, options.codec);
+      ({ body, source } = inspected);
+      messages[index] = inspected.message;
     }
     else if (side === 'request') {
       body = target.inspectionBody ?? { status: 'unavailable' };
@@ -129,6 +124,7 @@ export async function inspectTraffic(page, args, caller, signal, own) {
     if (targets[index] && recorder.inspectionTarget(token) !== targets[index]) {
       records[index] = { id: token.id, body: { status: 'unavailable' } };
       sources[index] = undefined;
+      messages[index] = undefined;
     }
   }
   if (listing) {
@@ -139,6 +135,7 @@ export async function inspectTraffic(page, args, caller, signal, own) {
       nextBefore: listing.nextBefore, dropped: listing.dropped, withheld: listing.withheld };
   }
   let visibleVerdict, source, bodyDifference;
+  const socketPair = options.op === 'compare' && targets.every(target => target?.ws);
   if (options.op === 'compare') {
     const [left, right] = records;
     const both = [left, right].every(record => ['complete', 'no-body'].includes(record.body.status));
@@ -148,14 +145,18 @@ export async function inspectTraffic(page, args, caller, signal, own) {
       while (firstByte < Math.min(a.length, b.length) && a[firstByte] === b[firstByte]) firstByte++;
       bodyDifference = { firstByte, leftBytes: a.length, rightBytes: b.length, encoding: 'projected-utf8' };
     }
-    const different = (left.headers && right.headers && JSON.stringify(stableHeaders(left.headers)) !== JSON.stringify(stableHeaders(right.headers)))
+    const different = (!socketPair && left.headers && right.headers && JSON.stringify(stableHeaders(left.headers)) !== JSON.stringify(stableHeaders(right.headers)))
       || (both && bodyText(left.body) !== bodyText(right.body));
     source = compareSources({ headers: left.headers, bodySource: sources[0] }, { headers: right.headers, bodySource: sources[1] });
-    visibleVerdict = different ? 'visible-different' : both && left.headers && right.headers
-      && ![left, right].some(record => record.headers.omitted || record.headers.clipped)
+    if (socketPair) source.verdict = source.body.verdict;
+    const completeHeaders = left.headers && right.headers && ![left, right].some(record => record.headers.omitted || record.headers.clipped);
+    visibleVerdict = different ? 'visible-different' : both && (socketPair || completeHeaders)
       ? 'visible-equal' : 'indeterminate';
   }
   return { side, bodyDifference, ...(source ? { verdict: source.verdict, source, visibleVerdict, wireIdentity: 'unknown' } : {}),
-    scope: source ? 'engine-headers-and-body' : 'visible-projection', records: records.map((record, index) => ({ ...record,
-      body: wantsOriginal ? originalView(sources[index], options.view === 'source-hex', record.body.status) : display(record.body, options.view) })) };
+    scope: socketPair ? 'engine-websocket-message' : source ? 'engine-headers-and-body' : 'visible-projection',
+    records: records.map((record, index) => {
+      const body = wantsOriginal ? originalView(sources[index], options.view === 'source-hex', record.body.status) : display(record.body, options.view);
+      return { ...record, body: messages[index] ? { ...body, ...messages[index] } : body };
+    }) };
 }

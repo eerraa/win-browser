@@ -6,7 +6,24 @@ import { waitForAnalysis } from './analysis.mjs';
 
 const publicBody = ' { "label": "한글", "id": 9007199254740997 }\r\n';
 const marker = 'PRIVATE_FIXTURE_F4';
+export const socketCanary = 'PRIVATE_FIXTURE_WS_A';
+const socketSamples = new Map([
+  ['/socket/first', socketMessage(socketCanary)],
+  ['/socket/copy', socketMessage(socketCanary)],
+  ['/socket/changed', socketMessage(socketCanary.replace(/A$/, 'B'))],
+  ['/socket/opaque', Buffer.from([0, 255, 128, 65])],
+  ['/socket/at-limit', Buffer.alloc(16384, 128)],
+  ['/socket/over-limit', Buffer.alloc(16385, 128)],
+]);
+
+function socketMessage(secret) {
+  const value = Buffer.from(secret);
+  return Buffer.concat([Buffer.from([0x82, 0xa7]), Buffer.from('account'), Buffer.from([0xa0 + value.length]), value,
+    Buffer.from([0xa4]), Buffer.from('blob'), Buffer.from([0xc4, 4, 0, 255, 128, 65])]);
+}
+
 export async function inspectionFixture() {
+  let lateReceipts = 0;
   const json = n => '{ "value":' + n + ',"account":{"private":"' + marker + '"},"token":"'+marker+'" }';
   const routes = new Map([
     ['/one', ['application/json', json('9007199254740993')]], ['/two', ['application/json', json('9007199254740992')]],
@@ -26,20 +43,49 @@ export async function inspectionFixture() {
       res.writeHead(200, { 'content-type': route[0], 'content-length': Buffer.byteLength(route[1]), 'x-public-tag': 'fixture',
         'x-customer': req.url === '/masked-header' ? marker.replace(/.$/, '5') : marker, 'cache-control': 'no-store', date: 'Sun, 01 Jan 2023 00:00:00 GMT' });
       res.end(route[1]);
-    } else if (req.url === '/socket.html') {
-      res.setHeader('content-type', 'text/html');
+    } else if (req.url === '/socket.html' || req.url === '/socket-unicode.html') {
+      const label = req.url === '/socket.html' ? 'event' : '한글';
+      res.setHeader('content-type', 'text/html; charset=utf-8');
       res.end(`<title>Socket fixture</title><script>const ws = new WebSocket('ws://'+location.host+'/socket');
-        ws.onopen = () => ws.send('42["sample",{"account":"PRIVATE_FIXTURE_F4","value":"event"}]');</script>`);
+        ws.onopen = () => ws.send(${JSON.stringify('42["sample",{"account":"PRIVATE_FIXTURE_F4","value":"' + label + '"}]')});</script>`);
+    } else if (req.url === '/socket-binary.html') {
+      const wire = [...socketSamples].map(([route, data]) => [route, data.toString('base64')]);
+      wire.push(['/socket/fragments', null], ['/socket/compression', null], ['/socket/late', null]);
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.end(`<title>Binary socket fixture</title><p id="messages"></p><script>
+        for (const [route, encoded] of ${JSON.stringify(wire)}) {
+          const ws = new WebSocket('ws://'+location.host+route);
+          ws.binaryType = 'arraybuffer';
+          ws.onmessage = ({data}) => {
+            document.querySelector('#messages').append(route + '=' + data.byteLength + ' ');
+            if (route === '/socket/late') void fetch('/socket-late-receipt');
+          };
+          if (encoded !== null) ws.onopen = () => ws.send(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
+        }</script>`);
+    } else if (req.url === '/socket-late-receipt') {
+      lateReceipts++;
+      res.writeHead(204);
+      res.end();
     } else if (req.url === '/') {
       const script = 'for (const path of ' + JSON.stringify([...routes.keys()]) + ') fetch(path, {method:"POST",headers:{"content-type":"application/json","x-customer":path==="/masked-header"?"sample-B":"sample-A"},body:JSON.stringify({token:path==="/masked-body"?"sample-B":"sample-A",value:"posted"})}).then(r=>r.arrayBuffer())';
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end('<title>Inspection fixture</title><p>Fixture ready</p><script>' + script + '</script>');
     } else { res.writeHead(404); res.end(); }
   });
-  const echo = attachWebSocketEcho(server, '');
+  const echo = attachWebSocketEcho(server, '', { compressRoute: '/socket/compression' });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return { url: 'http://127.0.0.1:' + server.address().port,
+    sendFragmentedSocketSample() {
+      return echo.sendBinary('/socket/fragments', socketSamples.get('/socket/first'), { splitAt: 4 });
+    },
+    sendCompressedSocketSample() {
+      return echo.sendBinary('/socket/compression', socketSamples.get('/socket/first'), { compress: true });
+    },
+    sendLateSocketSample() {
+      return echo.sendBinary('/socket/late', socketMessage('PRIVATE_FIXTURE_WS_LATE'));
+    },
+    get lateReceipts() { return lateReceipts; },
     async close() { echo.closeAll(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } };
 }
 
@@ -106,4 +152,51 @@ export async function verifyInspection(network, engine) {
     }
   }
   return id('/one');
+}
+
+export async function verifySocketInspection(network, fixture) {
+  const rows = await waitForAnalysis(async () => {
+    const rows = (await network({})).rows ?? [];
+    const expected = [...socketSamples.keys(), '/socket/fragments', '/socket/compression', '/socket/late'];
+    return expected.every(route => rows.some(row => row.u.endsWith(route) && row.s === 101)) && rows;
+  }, 'binary WebSocket handshakes');
+  const id = name => rows.find(row => row.u.endsWith('/socket/' + name)).id;
+  const body = async (name, inspection = {}) => {
+    const result = await network({ id: id(name), inspection: { op: 'read', ...inspection } });
+    assert.ok(!JSON.stringify(result).includes(socketCanary));
+    return result.records[0].body;
+  };
+  assert.equal(fixture.sendFragmentedSocketSample(), 1);
+  assert.equal(fixture.sendCompressedSocketSample(), 1);
+  await waitForAnalysis(async () => {
+    for (const name of ['first', 'copy', 'changed', 'fragments', 'compression', 'opaque', 'at-limit', 'over-limit']) {
+      if ((await body(name)).opcode !== 2) return false;
+    }
+    return true;
+  }, 'binary messages recorded by the engine');
+  const main = await body('first');
+  assert.equal(main.status, 'opaque');
+  assert.equal(main.bytes, socketSamples.get('/socket/first').length);
+  assert.equal((await body('first', { side: 'request' })).bytes, main.bytes);
+  assert.equal((await body('opaque')).bytes, 4);
+  assert.equal((await body('at-limit')).bytes, 16384);
+  assert.equal((await body('over-limit')).status, 'over-limit');
+  assert.equal((await body('first', { codec: 'messagepack' })).status, 'masked');
+  assert.equal((await body('first', { view: 'source-hex' })).hex, undefined);
+  assert.equal((await body('first', { view: 'hex' })).hex, undefined);
+  const transcript = await network({ id: id('first'), body: true });
+  assert.deepEqual(transcript.frames.map(frame => [frame.dir, frame.op, frame.sz]), [['out', 2, main.bytes], ['in', 2, main.bytes]]);
+  assert.deepEqual((await network({ id: id('fragments'), body: true })).frames.filter(frame => frame.op === 2)
+    .map(frame => [frame.dir, frame.sz]), [['in', main.bytes]]);
+  for (const name of ['copy', 'changed', 'fragments', 'compression']) {
+    const diff = await network({ id: id('first'), inspection: { op: 'compare', otherId: id(name) } });
+    assert.equal(diff.scope, 'engine-websocket-message');
+    assert.deepEqual(diff.source.body, { basis: 'websocket-message-bytes', method: 'keyed-sha256',
+      verdict: name === 'changed' ? 'different' : 'equal' }, JSON.stringify(diff));
+    assert.equal(diff.verdict, diff.source.body.verdict);
+    assert.equal(diff.visibleVerdict, 'indeterminate');
+  }
+  const search = await network({ inspection: { op: 'search', codec: 'messagepack', body: socketCanary } });
+  assert.deepEqual(search.matches, []);
+  return id('late');
 }

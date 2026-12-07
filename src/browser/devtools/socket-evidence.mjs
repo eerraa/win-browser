@@ -4,9 +4,10 @@ import { exportUrl } from './evidence.mjs';
 import { DEVTOOLS_LIMITS } from './limits.mjs';
 
 function frameEvidence(frame, bodies) {
-  const row = { direction: frame.dir, opcode: frame.op, recordedBytes: frame.sz };
+  const row = { direction: frame.dir, opcode: frame.op, recordedBytes: frame.sz ?? null };
   if (!bodies) return row;
   if (frame.op !== 1) return { ...row, omitted: 'opcode' };
+  if (frame.sz === undefined) return { ...row, omitted: 'unavailable' };
   if (frame.sz > DEVTOOLS_LIMITS.wsFrameChars) return { ...row, omitted: 'too-large' };
   if (!/^\s*[[{]/.test(frame.data)) return { ...row, omitted: 'unstructured' };
   const json = maskCompleteJson(frame.data, DEVTOOLS_LIMITS.wsFrameChars);

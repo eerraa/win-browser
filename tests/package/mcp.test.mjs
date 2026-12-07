@@ -16,7 +16,7 @@ import { bounded } from '../../src/shared/async.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 import { importSaz } from '../../src/browser/analysis/saz-import.mjs';
 import { sessionArchive } from '../fixtures/session-archive.mjs';
-import { inspectionFixture, verifyInspection } from '../fixtures/inspection.mjs';
+import { inspectionFixture, verifyInspection, verifySocketInspection } from '../fixtures/inspection.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';
@@ -455,6 +455,14 @@ for (const engine of ['camoufox', 'electron']) {
       assert.equal(result.isError, false, textOf(result));
       return dataOf(result);
     }, engine);
+    const socketPage = await enabled.call({ action: 'open', url: site.url + '/socket-binary.html' });
+    assert.equal(socketPage.isError, false, textOf(socketPage));
+    const socketTab = tabOf(socketPage);
+    const lateSocket = await verifySocketInspection(async args => {
+      const result = await enabled.call({ action: 'network', tabId: socketTab, ...args });
+      assert.equal(result.isError, false, textOf(result));
+      return dataOf(result);
+    }, site);
     const bundle = dataOf(await enabled.client.callTool({ name: 'analyze', arguments: { action: 'report', op: 'export', tabId, bodies: true, format: 'saz' } }));
     const sessions = await importSaz(await readFile(path.join(context.directory, bundle.directory, 'session.saz')));
     assert.ok(sessions.some(row => row.fields.method === 'POST' && row.fields.url?.endsWith('/public') && row.fields.status === 200));
@@ -483,6 +491,12 @@ for (const engine of ['camoufox', 'electron']) {
     }
     await enabled.call({ action: 'handoff', tabId });
     assert.equal((await enabled.call({ action: 'network', tabId, id, inspection: { op: 'read' } })).isError, true);
+    await enabled.call({ action: 'handoff', tabId: socketTab });
+    assert.equal(site.sendLateSocketSample(), 1);
+    await waitForAnalysis(() => site.lateReceipts === 1, 'packaged socket received during handoff');
+    const refused = await enabled.call({ action: 'network', tabId: socketTab, id: lateSocket, inspection: { op: 'read' } });
+    assert.equal(refused.isError, true);
+    assert.equal(dataOf(refused).code, 'PRIVATE_HANDOFF');
   });
 
   test(`packaged ${engine} analysis is opt-in, cold until browse, and publishes connection-scoped bundles`, { timeout: 60000 }, async t => {

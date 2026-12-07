@@ -32,10 +32,16 @@ export class PageObservation {
     const generation = p.presentation.generation;
     const frameId = args.frame ? this.frameOf(p, args.frame).id : undefined;
     if (args.action === 'console') await this.assertNoSensitive(p, frameId ? p.driver.frames.get(frameId) : await this.rootFrame(p));
-    const result = args.action === 'network'
-      ? await responseBody(p.driver, p.devtools.bodyTarget(args.id), args.limit ?? DEVTOOLS_LIMITS.chars, signal)
-      : args.action === 'console' ? await pageRead(p.driver, { expression: args.expression, frameId, limit: args.limit }, signal)
-        : await performanceSnapshot(p.driver, signal);
+    let result;
+    if (args.action === 'network') {
+      const limit = args.limit ?? DEVTOOLS_LIMITS.chars;
+      result = p.devtools.detail(args.id).ty === 'websocket' ? p.devtools.wsFrames(args.id, limit)
+        : await responseBody(p.driver, p.devtools.bodyTarget(args.id), limit, signal);
+    } else if (args.action === 'console') {
+      result = await pageRead(p.driver, { expression: args.expression, frameId, limit: args.limit }, signal);
+    } else {
+      result = await performanceSnapshot(p.driver, signal);
+    }
     this.connection.registry.owned(p.id, caller, signal);
     p.presentation.assertObservable();
     if (p.presentation.generation !== generation) fail('PRESENTATION_CHANGED', 'Presentation changed during the DevTools read; read again');

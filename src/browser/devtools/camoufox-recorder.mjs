@@ -1,7 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
-import { retainSource, entitySource } from './inspection-source.mjs';
-import { inspectEntity, inspectHeaders, inspectRequest } from './inspection-entity.mjs';
+import { inspectHeaders, inspectRequest } from './inspection-entity.mjs';
 import { clip, redactBody, redactHeaders, redactText, redactURL } from '../common/redact.mjs';
 import { header, safeMime, SOURCE_URL_CHARS, firefoxPosition, firefoxStack, requestJson, setCookieAttributes } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L, compact, firstLine } from './limits.mjs';
@@ -375,6 +374,8 @@ export class CamoufoxRecorder {
           entry.handshakeRequestId = hs.id;
           if (!entry.reqHeaders && hs.reqHeaders) entry.reqHeaders = hs.reqHeaders;
           if (!entry.resHeaders && hs.resHeaders) entry.resHeaders = hs.resHeaders;
+          entry.inspectionRequestHeaders = hs.inspectionRequestHeaders;
+          entry.inspectionResponseHeaders = hs.inspectionResponseHeaders;
           if (!entry.timing && hs.timing) entry.timing = hs.timing;
           if (!entry.tls && hs.tls) entry.tls = hs.tls;
           if (!entry.ip && hs.ip) entry.ip = hs.ip;
@@ -385,30 +386,7 @@ export class CamoufoxRecorder {
     }
     if (event === 'framesent' || event === 'framereceived') {
       const dir = event === 'framesent' ? 'out' : 'in';
-      const raw = String(params.data ?? '');
-      const bytes = Buffer.byteLength(raw, 'utf8');
-      if (dir === 'out') { entry.ws.sent++; entry.ws.sentBytes += bytes; }
-      else { entry.ws.recv++; entry.ws.recvBytes += bytes; }
-      const binary = params.opcode !== undefined && params.opcode !== 1;
-      const frame = compact({
-        dir, op: params.opcode, sz: bytes,
-        data: binary ? `[binary ${bytes} bytes]` : redactBody(raw, L.wsFrameChars),
-      });
-      if (inspectionRegistration.enabled) {
-        const codec = raw.endsWith('\x1e') ? 'signalr' : /^(?:4)?[23](?:\/|\d|\[)/.test(raw) ? 'socketio' : undefined;
-        entry.inspectionFrames ??= {};
-        const entity = { text: raw, type: 'text/plain', codec };
-        const projection = binary || params.opcode !== 1 ? { status: 'bytes-unavailable' } : inspectEntity(entity, L.wsFrameChars);
-        entry.inspectionFrames[dir] = projection.status === 'bytes-unavailable' ? projection
-          : retainSource(projection, entitySource(entity, L.postData, projection));
-      }
-      entry.ws.frames.push(frame);
-      if (entry.ws.frames.length > L.wsFrames) {
-        entry.ws.frames.shift();
-        entry.ws.dropped++;
-        this.#droppedFrames++;
-      }
-      entry.sz = entry.ws.sentBytes + entry.ws.recvBytes;
+      if (this.#recording.appendSocketFrame(entry, dir, params.opcode, params.data, true)) this.#droppedFrames++;
       this.#recording.updateRequest(entry);
       return;
     }

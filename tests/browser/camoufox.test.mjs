@@ -297,15 +297,17 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   rec.recordJuggler('Page.webSocketOpened', { wsid: 'ws1', effectiveURL: 'wss://api.test/ws?token=wssecret', requestId: 'r2' });
   rec.recordJuggler('Page.webSocketFrameSent', { wsid: 'ws1', opcode: 1, data: '{"token":"my-ws-token","msg":"ping"}' });
   rec.recordJuggler('Page.webSocketFrameReceived', { wsid: 'ws1', opcode: 1, data: '{"msg":"pong"}' });
+  rec.recordJuggler('Page.webSocketFrameReceived', { wsid: 'ws1', opcode: 2, data: 'AP+AQQ==' });
   rec.recordJuggler('Page.webSocketClosed', { wsid: 'ws1' });
   const wsRow = rec.networkRows({ filter: 'type:websocket' }).rows[0];
   assert.ok(wsRow);
   assert.ok(!wsRow.u.includes('wssecret'));
   const wsFrames = rec.wsFrames(wsRow.id, 4000);
   assert.equal(wsFrames.sent, 1);
-  assert.equal(wsFrames.recv, 1);
+  assert.equal(wsFrames.recv, 2);
   assert.ok(!wsFrames.frames[0].data.includes('my-ws-token'));
   assert.ok(wsFrames.frames[1].data.includes('pong'));
+  assert.deepEqual(wsFrames.frames[2], { dir: 'in', op: 2, sz: 4, data: '[binary 4 bytes]' });
 
   rec.recordRdp('available', 'network-event', { actor: 'net-dup', url: 'https://api.test/final', method: 'GET', timeStamp: Date.now() }, 'frame');
   rec.recordRdp('available', 'network-event', { actor: 'net-worker', url: 'https://api.test/worker-data', method: 'POST', cause: { type: 'fetch' }, timeStamp: Date.now() }, 'worker');

@@ -1,5 +1,6 @@
 import { fail } from '../../shared/contract.mjs';
 import { socketEvidence } from './socket-evidence.mjs';
+import { SocketFrames } from './socket-frames.mjs';
 import { ANALYSIS_LIMITS } from '../../shared/analysis/contract.mjs';
 import { clip, redactClip, redactInvestigationText } from '../common/redact.mjs';
 import { DEVTOOLS_LIMITS, compact, sessionKey } from './limits.mjs';
@@ -69,6 +70,11 @@ export class DevToolsRecorder {
   #targets;
   #console = [];
   #network = [];
+  #inspectionSockets = [];
+  #socketFrames = new SocketFrames();
+  #socketDropped = 0;
+  #socketWithheld = 0;
+  #socketFrozen = new Set();
   #requests = new Map();
   #ids = new Map();
   #running = new Set();
@@ -115,6 +121,11 @@ export class DevToolsRecorder {
       pushRequest: entry => this.#pushNetwork(entry),
       updateRequest: entry => this.#updateRequest(entry),
       finishRequest: (entry, timestamp) => this.#finishRequest(entry, timestamp),
+      appendSocketFrame: (entry, ...args) => this.#socketFrames.append(entry, ...args),
+      admitInspectionSocket: (key, time, session) => this.#admitInspectionSocket(key, time, session),
+      admitInspectionSocketEvent: (time, session) => this.#admit('websocket', time, session),
+      withholdInspectionSocket: () => { this.#socketWithheld++; },
+      retireInspectionSockets: attachment => this.#retireInspectionSockets(attachment),
       recordConsole: (row, evidence) => this.#log(row, evidence),
     };
     const recorder = this;
@@ -234,20 +245,21 @@ export class DevToolsRecorder {
     entry.st = 'incomplete';
     entry.rev = ++this.#rev;
     this.#running.delete(entry);
-    this.#remember(entry.key);
+    this.#remember(entry.key, entry.source === 'cdp-socket' ? this.#socketFrozen : this.#frozen);
     this.#camoufox.freeze(entry);
   }
-  #remember(key) {
-    this.#frozen.delete(key);
-    this.#frozen.add(key);
-    if (this.#frozen.size > L.frozenKeys) this.#frozen.delete(this.#frozen.values().next().value);
+  #remember(key, frozen = this.#frozen) {
+    frozen.delete(key);
+    frozen.add(key);
+    if (frozen.size > L.frozenKeys) frozen.delete(frozen.values().next().value);
   }
   #admit(kind, time, sessionId) {
     if (kind === 'console' && this.#cdp.isReplay(sessionId, time)) return false;
     const page = this.boundary();
     const shared = this.#targets.isShared(sessionId);
     if (!page || this.#windows.holds(time) || (shared && (!this.#sharedAllowed || this.shared.holds(time)))) {
-      this.#withheld[kind]++;
+      if (kind === 'websocket') this.#socketWithheld++;
+      else this.#withheld[kind]++;
       return false;
     }
     return true;
@@ -256,6 +268,18 @@ export class DevToolsRecorder {
     if (this.#admit('network', time, sessionId)) return true;
     this.#remember(key);
     return false;
+  }
+  #admitInspectionSocket(key, time, session) {
+    if (this.#socketFrozen.has(key)) { this.#socketWithheld++; return false; }
+    if (this.#admit('websocket', time, session)) return true;
+    this.#remember(key, this.#socketFrozen);
+    return false;
+  }
+  #retireInspectionSockets(attachment) {
+    if (attachment === undefined) return;
+    for (const entry of this.#inspectionSockets) {
+      if (entry.attachmentId === attachment && entry.st === 'run') this.#freeze(entry);
+    }
   }
   #withholdRequest(remember) {
     this.boundary();
@@ -305,7 +329,7 @@ export class DevToolsRecorder {
   }
   networkRows({ since, filter, limit }) {
     const terms = parseFilter(filter, 'network');
-    const rows = this.#network.filter(entry => (since === undefined || entry.rev > since)
+    const rows = this.#browseNetwork().filter(entry => (since === undefined || entry.rev > since)
       && (!terms.status || terms.status.some(code => code.endsWith('xx') ? Math.floor(entry.s / 100) === Number(code[0]) : entry.s === Number(code)))
       && (!terms.type || terms.type.includes(entry.ty))
       && (!terms.method || terms.method.includes(entry.m.toLowerCase()))
@@ -320,7 +344,8 @@ export class DevToolsRecorder {
         modifiedBy: entry.modifiedBy, replayOf: entry.replayOf, mt: entry.mt, sz: entry.sz, ms: entry.ms, err: entry.err, c: entry.c,
         st: ['run', 'incomplete'].includes(entry.st) ? entry.st : undefined, in: entry.in,
       })),
-      next, omitted, handoffHttp: filter || since !== undefined ? undefined : this.#handoffHttp?.view(), withheld: this.#withheld.network || undefined, dropped: this.#dropped.network || undefined,
+      next, omitted, handoffHttp: filter || since !== undefined ? undefined : this.#handoffHttp?.view(),
+      withheld: this.#withheld.network + this.#socketWithheld || undefined, dropped: this.#dropped.network + this.#socketDropped || undefined,
     });
   }
   #entry(id) {
@@ -328,20 +353,30 @@ export class DevToolsRecorder {
     if (!entry) fail('UNKNOWN_ENTRY', 'Unknown or evicted network id; list network rows again');
     return entry;
   }
+  #browseNetwork() {
+    if (!this.#inspectionSockets.length) return this.#network;
+    return [...this.#network, ...this.#inspectionSockets].sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+  }
   #pushNetwork(entry) {
     entry.rev = ++this.#rev;
-    this.#network.push(entry);
+    const inspectionOnly = entry.source === 'cdp-socket';
+    const store = inspectionOnly ? this.#inspectionSockets : this.#network;
+    const limit = inspectionOnly ? L.wsInspectionSockets : L.network;
+    store.push(entry);
     this.#requests.set(entry.key, entry);
     this.#ids.set(entry.id, entry);
     if (entry.st === 'run') this.#running.add(entry);
-    if (this.#network.length > L.network) {
-      const evicted = this.#network.shift();
-      if (Number.isFinite(evicted.wall)) this.#evictedUntil = Math.max(this.#evictedUntil ?? evicted.wall, evicted.wall);
+    if (store.length > limit) {
+      const evicted = store.shift();
       this.#ids.delete(evicted.id);
       this.#running.delete(evicted);
       if (this.#requests.get(evicted.key) === evicted) this.#requests.delete(evicted.key);
-      this.#camoufox.evict(evicted);
-      this.#dropped.network++;
+      if (inspectionOnly) this.#socketDropped++;
+      else {
+        if (Number.isFinite(evicted.wall)) this.#evictedUntil = Math.max(this.#evictedUntil ?? evicted.wall, evicted.wall);
+        this.#camoufox.evict(evicted);
+        this.#dropped.network++;
+      }
     }
   }
 
@@ -390,10 +425,10 @@ export class DevToolsRecorder {
   inspectionPage(before) {
     this.boundary();
     const cutoff = before ? Number(before.slice(1)) : Infinity;
-    const rows = this.#network.filter(entry => Number(entry.id.slice(1)) < cutoff);
+    const rows = this.#browseNetwork().filter(entry => Number(entry.id.slice(1)) < cutoff);
     const selected = rows.slice(-8).reverse();
     return { ids: selected.map(entry => entry.id), nextBefore: rows.length > selected.length ? selected.at(-1).id : undefined,
-      dropped: this.#dropped.network, withheld: this.#withheld.network };
+      dropped: this.#dropped.network + this.#socketDropped, withheld: this.#withheld.network + this.#socketWithheld };
   }
   inspectionToken(id) {
     this.boundary();
@@ -403,9 +438,12 @@ export class DevToolsRecorder {
   inspectionTarget(token) {
     this.boundary();
     const socket = this.#ids.get(token.id);
-    if (socket?.ws && socket.rev === token.rev && socket.st !== 'incomplete' && this.#windows.allowed()
-      && !this.#windows.holds(socket.wall) && !this.#frozen.has(socket.key) && this.#requests.get(socket.key) === socket
-      && this.#sharedAllowed && this.#sharedRevision === token.sharedRevision) return socket;
+    if (socket?.ws) {
+      const attached = socket.source !== 'cdp-socket' || socket.attachmentId === this.#cdp.attachmentId(socket.session);
+      return attached && socket.rev === token.rev && socket.st !== 'incomplete' && this.#windows.allowed()
+        && !this.#windows.holds(socket.wall) && this.#requests.get(socket.key) === socket
+        && this.#sharedAllowed && this.#sharedRevision === token.sharedRevision ? socket : null;
+    }
     const entry = this.exportBodyTarget(token);
     if (!entry || entry.ws || this.#windows.holds(entry.wall)
       || ((entry.shared || entry.investigationShared) && this.shared.holds(entry.wall))) return null;
@@ -443,7 +481,7 @@ export class DevToolsRecorder {
     const entries = http.slice(-A.httpEntries).map(({ entry, url }) => exportHttp(entry, url, bodies, this.#sharedRevision));
     const selected = sockets.slice(-A.webSocketConnections);
     const frames = selected.flatMap(({ entry, url }, index) => entry.ws.frames.slice(-A.framesPerConnection)
-      .map(frame => ({ socketId: `ws${index + 1}`, url, direction: frame.dir, bytes: frame.sz,
+      .map(frame => ({ socketId: `ws${index + 1}`, url, direction: frame.dir, bytes: frame.sz ?? null,
         ...(Number.isInteger(frame.op) ? { opcode: frame.op } : {}) })));
     return { capturedAt, entries, frames, counts: {
       httpEntries: entries.length, webSocketFrames: frames.length, dropped: this.#dropped.network + this.#camoufox.droppedFrames,

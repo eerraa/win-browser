@@ -2,7 +2,7 @@ const id = '^n[1-9][0-9]{0,12}$';
 const networkId = new RegExp(id);
 export const inspectionSchema = {
   type: 'object', required: ['op'], additionalProperties: false,
-  description: 'Owned-tab inspection. compare tests original engine header values and body bytes or decoded text before masking. read/compare require outer id. Search header/body literals in up to eight records, newest first. Pass nextBefore to before. Binary protocols expose structure.',
+  description: 'Owned-tab inspection. read/compare require outer id. Compare engine headers and entities, or the latest directional messages of two WebSockets. Search header/body literals in up to eight records, newest first. Pass nextBefore to before. Binary codecs expose bounded structure.',
   properties: {
     op: { enum: ['read', 'compare', 'search'] }, side: { enum: ['request', 'response'] },
     view: { enum: ['raw', 'hex', 'decoded', 'source', 'source-hex'] }, codec: { enum: ['sse', 'socketio', 'signalr', 'grpc', 'protobuf', 'messagepack', 'jwt'] },

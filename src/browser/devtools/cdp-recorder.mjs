@@ -23,6 +23,7 @@ export class CdpRecorder {
 
   attach(sessionId, type, replays = false) {
     const key = sessionKey(sessionId);
+    this.#recording.retireInspectionSockets(this.#attachmentIds.get(key));
     this.#attachmentIds.set(key, ++this.#nextAttachment);
     if (sessionId === undefined) { replays ||= this.#attached; this.#attached = true; }
     if (replays) this.#cutoffs.set(key, Date.now()); else this.#cutoffs.delete(key);
@@ -39,6 +40,7 @@ export class CdpRecorder {
   }
   detach(sessionId) {
     const key = sessionKey(sessionId);
+    this.#recording.retireInspectionSockets(this.#attachmentIds.get(key));
     this.#attachmentIds.delete(key);
     this.#buffers.delete(key);
     this.#cutoffs.delete(key);
@@ -56,7 +58,9 @@ export class CdpRecorder {
   }
 
   record(method, params, sessionId) {
-    if (method === 'Runtime.executionContextCreated') {
+    if (method.startsWith('Network.webSocket')) {
+      if (inspectionRegistration.enabled) this.#recordSocket(method, params, sessionId);
+    } else if (method === 'Runtime.executionContextCreated') {
       if (params.context?.auxData?.isDefault) this.#targets.recordContext(sessionId, params.context.id, params.context.auxData.frameId);
     } else if (method === 'Runtime.executionContextDestroyed') {
       this.#targets.removeContext(sessionId, params.executionContextId);
@@ -169,6 +173,65 @@ export class CdpRecorder {
       const prefix = `${sessionKey(sessionId)}:`;
       for (const [key, sheet] of this.#styles.sheets) if (key.startsWith(prefix) && sheet.frameId === params.frame?.id) this.#styles.sheets.delete(key);
     }
+  }
+
+  #recordSocket(method, params, session) {
+    const attachmentId = this.attachmentId(session);
+    if (attachmentId === undefined || typeof params.requestId !== 'string') return;
+    const key = `cdp-socket:${attachmentId}:${params.requestId}`;
+    const previous = this.#recording.request(key);
+    const receipt = Date.now();
+    if (method === 'Network.webSocketCreated') {
+      if (previous || typeof params.url !== 'string' || !/^wss?:\/\//i.test(params.url)
+        || !this.#recording.admitInspectionSocket(key, receipt, session)) return;
+      this.#recording.pushRequest({
+        id: this.#recording.nextRequestId(), key, source: 'cdp-socket', attachmentId, session,
+        url: clip(redactURL(params.url), L.storedURL), m: 'WS', ty: 'websocket', st: 'run',
+        t0: receipt / 1000, wall: receipt, in: this.#targets.target(session),
+        shared: this.#targets.isShared(session) || undefined,
+        ws: { sent: 0, recv: 0, sentBytes: 0, recvBytes: 0, dropped: 0, frames: [] },
+      });
+      return;
+    }
+    if (!previous || previous.st !== 'run' || previous.session !== session || previous.attachmentId !== attachmentId) {
+      this.#recording.withholdInspectionSocket();
+      return;
+    }
+    const socket = previous.ws;
+    const handshake = method === 'Network.webSocketWillSendHandshakeRequest';
+    const offset = handshake && Number.isFinite(params.wallTime) && Number.isFinite(params.timestamp)
+      ? params.wallTime - params.timestamp : socket.wallOffset;
+    const wall = offset !== undefined && Number.isFinite(params.timestamp)
+      ? Math.min(receipt, (offset + params.timestamp) * 1000) : receipt;
+    if (!this.#recording.admitInspectionSocketEvent(wall, session)) {
+      if (previous.st === 'run') this.#recording.freeze(previous);
+      return;
+    }
+    if (handshake) {
+      if (socket.handshake) return;
+      socket.handshake = true;
+      socket.wallOffset = offset;
+      previous.t0 = wall / 1000;
+      previous.inspectionRequestHeaders = inspectHeaders(params.request?.headers);
+    } else if (method === 'Network.webSocketHandshakeResponseReceived' && socket.handshake) {
+      previous.s = params.response?.status;
+      previous.inspectionResponseHeaders = inspectHeaders(params.response?.headers);
+      if (previous.s === 101) socket.openedAt = wall;
+    } else if (method === 'Network.webSocketClosed') {
+      socket.closedAt = wall;
+      previous.st = socket.closeError ? 'fail' : 'done';
+      this.#recording.finishRequest(previous, Math.max(previous.t0, wall / 1000));
+      return;
+    } else if (method === 'Network.webSocketFrameError') {
+      socket.closeError = 'engine-error';
+    } else if (method === 'Network.webSocketFrameSent' || method === 'Network.webSocketFrameReceived') {
+      if (socket.openedAt === undefined) { this.#recording.withholdInspectionSocket(); return; }
+      const frame = params.response;
+      if (frame?.opcode !== 1 && frame?.opcode !== 2) return;
+      const direction = method === 'Network.webSocketFrameSent' ? 'out' : 'in';
+      this.#recording.appendSocketFrame(previous, direction, frame.opcode, frame.payloadData);
+    } else return;
+    this.#recording.updateRequest(previous);
   }
 
   #respond(entry, response) {

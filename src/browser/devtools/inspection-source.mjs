@@ -15,16 +15,16 @@ export function retainSource(projection, source) {
 
 export const sourceOf = projection => evidence.get(projection);
 
-export function entitySource(entity, limit, projection) {
+export function entitySource(entity, limit, projection, basis) {
   if (entity.status === 'no-body') return { basis: 'no-body' };
   if (entity.complete === false || entity.status) return undefined;
   let source;
   if (Buffer.isBuffer(entity.bytes) && entity.bytes.length <= limit) {
-    source = { basis: 'entity-bytes', digest: digest(entity.bytes) };
+    source = { basis: basis ?? 'entity-bytes', digest: digest(entity.bytes) };
     if (projection?.representation === 'entity-bytes' && !projection.masked && typeof projection.text === 'string'
       && Buffer.from(projection.text).equals(entity.bytes)) source.original = entity.bytes;
   } else if (typeof entity.text === 'string' && Buffer.byteLength(entity.text) <= limit) {
-    source = { basis: 'decoded-text', digest: digest(entity.text, 'utf16le') };
+    source = { basis: basis ?? 'decoded-text', digest: digest(entity.text, 'utf16le') };
     if (projection?.masked === 0 && projection.text === entity.text) source.original = entity.text;
   }
   if (source && source.original === undefined) source.viewStatus = projection?.masked ? 'masked'
