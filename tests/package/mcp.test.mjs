@@ -19,6 +19,7 @@ import { sessionArchive } from '../fixtures/session-archive.mjs';
 import { inspectionFixture, verifyInspection, verifySocketInspection } from '../fixtures/inspection.mjs';
 import { headerInspectionFixture, verifyHeaderInspection } from '../fixtures/inspection-headers.mjs';
 import { entityInspectionFixture, verifyEntityInspection } from '../fixtures/inspection-entities.mjs';
+import { protobufInspectionFixture, verifyProtobufInspection } from '../fixtures/inspection-protobuf.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';
@@ -445,6 +446,8 @@ for (const engine of ['camoufox', 'electron']) {
   test(`packaged ${engine} opts into masked traffic inspection, search and comparison`, { timeout: 60000 }, async t => {
     const context = await connectionEnvironment(t);
     Object.assign(context.env, { WB_ENGINE: engine, WB_INSPECTION: '1', WB_MASK_FIELDS: 'account,x-customer', WB_ANALYSIS: '1' });
+    const protobufSite = await protobufInspectionFixture(context.directory);
+    t.after(() => protobufSite.close());
     const enabled = await plainClient(t, context);
     assert.ok(enabled.descriptor.inputSchema.properties.inspection);
     const site = await inspectionFixture();
@@ -479,6 +482,15 @@ for (const engine of ['camoufox', 'electron']) {
       return dataOf(result);
     }, engine);
     await enabled.call({ action: 'close_tab', tabId: entityTab });
+    const protobufPage = await enabled.call({ action: 'open', url: protobufSite.url + '/' });
+    assert.equal(protobufPage.isError, false, textOf(protobufPage));
+    const protobufTab = tabOf(protobufPage);
+    await verifyProtobufInspection(async args => {
+      const result = await enabled.call({ action: 'network', tabId: protobufTab, ...args });
+      assert.equal(result.isError, false, textOf(result));
+      return dataOf(result);
+    });
+    await enabled.call({ action: 'close_tab', tabId: protobufTab });
     const socketPage = await enabled.call({ action: 'open', url: site.url + '/socket-binary.html' });
     assert.equal(socketPage.isError, false, textOf(socketPage));
     const socketTab = tabOf(socketPage);

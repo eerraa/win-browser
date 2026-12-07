@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
-import { inspectHeaders, inspectRequest } from './inspection-entity.mjs';
+import { inspectHeaders, inspectRequest, matchingSchema } from './inspection-entity.mjs';
+import { bindResponseSchema } from './inspection-schemas.mjs';
 import { clip, redactBody, redactHeaders, redactText, redactURL } from '../common/redact.mjs';
 import { header, safeMime, SOURCE_URL_CHARS, firefoxPosition, firefoxStack, requestJson, setCookieAttributes } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L, compact, firstLine } from './limits.mjs';
@@ -216,9 +217,11 @@ export class CamoufoxRecorder {
         this.#recording.finishRequest(redirectedFrom);
       }
       const headers = Object.fromEntries((params.headers ?? []).map(h => [h.name, h.value]));
+      const schemas = this.#recording.matchInspectionSchema(params.url, params.method);
       const postBytes = params.postData === undefined ? undefined : Buffer.from(params.postData, 'base64');
       const rawPost = postBytes?.toString('utf8');
       const requestMime = safeMime(header(headers, 'content-type'));
+      const binaryRequest = matchingSchema(requestMime, schemas?.request);
       const frame = this.#frames.get(params.frameId);
       const resource = mapJugglerCause(params.cause, params.internalCause);
       const navigation = params.navigationId !== undefined || resource === 'document' || resource === 'iframe';
@@ -243,10 +246,11 @@ export class CamoufoxRecorder {
         ty: resource,
         st: 'run', t0: now / 1000, wall: now,
         ...(inspectionRegistration.enabled ? { inspectionRequestHeaders: inspectHeaders(params.headers), inspectionBody: inspectRequest(requestMime, params.postData,
-          undefined, header(headers, 'content-length'), rawPost !== undefined) } : {}),
+          undefined, header(headers, 'content-length'), rawPost !== undefined, schemas?.request, header(headers, 'grpc-encoding')) } : {}),
         reqHeaders: redactHeaders(headers),
         correlation: this.#recording.mergeCorrelation(undefined, 'request', headers),
-        body: rawPost === undefined ? undefined : redactBody(rawPost, L.requestBody),
+        body: binaryRequest || rawPost === undefined ? undefined : redactBody(rawPost, L.requestBody),
+        ...(binaryRequest ? { binaryRequest } : {}),
         hasBody: rawPost !== undefined,
         in: this.#targets.target(sessionId, params.frameId),
         redirectFrom: redirectedFrom?.id,
@@ -256,6 +260,7 @@ export class CamoufoxRecorder {
           urlKey: typeof params.url === 'string' && params.url.length <= SOURCE_URL_CHARS ? this.#urlKey(params.url) : undefined,
         },
       };
+      bindResponseSchema(entry, schemas?.response);
       if (redirectedFrom) redirectedFrom.redirectTo = entry.id;
       this.#recording.pushRequest(entry);
       return;

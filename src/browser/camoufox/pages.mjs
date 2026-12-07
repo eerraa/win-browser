@@ -178,6 +178,7 @@ export class PageRegistry {
           : typeof sid === 'string' && (sid.startsWith('worker:') || sid.startsWith('rdp:worker')) ? 'worker' : 'iframe'),
       profile.devtoolsPrivacy, inspectionRegistration.enabled ? entry => captureInspectionResponse(p, entry) : undefined, this.host.policy.correlationHeaders,
       handoffHttpEnabled ? () => handoffHttpMode(p, p.visible && runtime.activeTabId === p.id && runtime.toolbar?.mounted) : undefined,
+      this.connection.inspectionSchemas,
     );
     p.driver = new CamoufoxFrameDriver({
       page: p, process: runtime.proc, sessionId, rdp: runtime.rdp,
@@ -459,6 +460,7 @@ export class PageRegistry {
   }
 
   async openTab(args, caller, signal) {
+    await this.connection.inspectionSchemas.ready;
     if (args.sessionId) this.connection.profiles.assertSessionMutationAllowed(caller.sessionId);
     const profile = await this.connection.profiles.selectedSession(caller.sessionId, args.sessionId);
     const url = pageURL(args.url);

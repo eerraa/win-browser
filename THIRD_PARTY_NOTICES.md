@@ -82,6 +82,9 @@ actual JavaScript inputs, including the adapted protocol implementation.
 
 `@zip.js/zip.js` 2.25.1 by Gildas Lormeau is distributed under BSD-3-Clause. Its license is included under `licenses/npm/@zip.js__zip.js/`. The bundled module source map includes the original module notices.
 
+`@bufbuild/protobuf` 2.17.0 by Buf Technologies, Inc. is distributed under Apache-2.0 and BSD-3-Clause. The npm archive omits the standalone texts. The package includes the upstream Apache license and the Google BSD notice from the pinned varint module under `licenses/npm/@bufbuild__protobuf/`.
+[Apache license](https://github.com/bufbuild/protobuf-es/blob/v2.17.0/LICENSE) · [Google BSD notice](https://github.com/bufbuild/protobuf-es/blob/v2.17.0/packages/protobuf/src/wire/varint.ts)
+
 ## Native helpers
 
 The independent native sources (`bridge.cpp`, `consent.cpp`) are included under

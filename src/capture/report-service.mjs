@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
-import { readOperatorFile } from '../browser/analysis/operator-files.mjs';
+import { readOperatorFile } from '../browser/common/operator-files.mjs';
 import { readReport, verifyReport } from '../shared/analysis/case-report.mjs';
 
 const reportId = /^rpt_[0-9a-f-]{36}$/;

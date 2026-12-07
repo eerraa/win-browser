@@ -1,7 +1,7 @@
 import { publishNewFile } from './new-file.mjs';
 import path from 'node:path';
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.js/zip.js/lib/zip-core-native.js';
-import { readOperatorFile } from '../browser/analysis/operator-files.mjs';
+import { readOperatorFile } from '../browser/common/operator-files.mjs';
 
 const LIMIT = 32 * 1024 * 1024;
 const ZIP_LIMIT = LIMIT + 1024 * 1024;

@@ -9,7 +9,7 @@ import { COMPARE_ALGORITHM, compareSnapshots, snapshotIndex } from '../../shared
 import { comparableRecord, consoleDetail, containsEvidence, matchesFilter, shape } from './investigation.mjs';
 import { importSaz } from './saz-import.mjs';
 import { importHar } from './har-import.mjs';
-import { readOperatorFile } from './operator-files.mjs';
+import { readOperatorFile } from '../common/operator-files.mjs';
 import { redactClip, redactInvestigationText, redactText } from '../common/redact.mjs';
 
 const RFC3339 = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$/;

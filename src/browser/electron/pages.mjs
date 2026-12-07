@@ -175,6 +175,7 @@ export class PageRegistry {
   }
 
   async createPage(caller, signal, sessionId) {
+    await this.connection.inspectionSchemas.ready;
     const owner = caller.sessionId;
     const profile = await this.connection.profiles.profile(owner, sessionId);
     this.assertCaller(caller, signal);
@@ -216,7 +217,8 @@ export class PageRegistry {
     p.devtools = new DevToolsRecorder(() => inspectionRegistration.enabled && p.paused ? 'paused' : p.presentation?.mode ?? 'automation',
       sessionId => p.driver?.targets.get(sessionId)?.type, profile.devtoolsPrivacy,
       inspectionRegistration.enabled ? entry => captureInspectionResponse(p, entry) : undefined, this.host.policy.correlationHeaders,
-      handoffHttpEnabled ? () => handoffHttpMode(p, p.presentation?.toolbarReady && p.frame && !p.frame.isDestroyed() && p.frame.isVisible()) : undefined);
+      handoffHttpEnabled ? () => handoffHttpMode(p, p.presentation?.toolbarReady && p.frame && !p.frame.isDestroyed() && p.frame.isVisible()) : undefined,
+      this.connection.inspectionSchemas);
     this.pages.set(p.id, p);
     const inheritedActor = parent && this.host.permissions.actor(parent);
     if (inheritedActor) this.host.permissions.bindActor(p, inheritedActor.caller, inheritedActor.signal);

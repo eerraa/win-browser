@@ -95,7 +95,7 @@ export class DevToolsRecorder {
   #onInspectionComplete;
   #handoffHttp;
 
-  constructor(mode, targetType, shared, onInspectionComplete, correlationHeaders, handoffState) {
+  constructor(mode, targetType, shared, onInspectionComplete, correlationHeaders, handoffState, schemas) {
     if (handoffState) this.#handoffHttp = new HandoffHttp(handoffState);
     this.#onInspectionComplete = onInspectionComplete;
     this.mode = mode;
@@ -107,6 +107,7 @@ export class DevToolsRecorder {
     this.#targets = new RecordingTargets(sessionId => this.targetType(sessionId));
     const extra = new Set(correlationHeaders);
     const recording = {
+      matchInspectionSchema: (url, method) => schemas?.match(url, method),
       mergeCorrelation: (current, side, headers) => mergeCorrelation(current, side, headers, extra),
       admit: (kind, time, sessionId) => this.#admit(kind, time, sessionId),
       admitRequest: (key, time, sessionId) => this.#admitRequest(key, time, sessionId),
@@ -419,7 +420,8 @@ export class DevToolsRecorder {
       ms: e.ms, timing: e.timing, proto: e.proto, ip: e.ip, tls: e.tls,
       redirectFrom: e.redirectFrom, redirectTo: e.redirectTo, handshake: e.handshakeRequestId,
       init: e.init, in: e.in, reqHeaders: e.reqHeaders, resHeaders: e.resHeaders, reqBody: e.body,
-      reqBodyOmitted: e.hasBody && e.body === undefined ? `over ${L.postData} bytes; not captured` : undefined,
+      reqBodyOmitted: e.hasBody && e.body === undefined
+        ? e.binaryRequest ? 'binary' : `over ${L.postData} bytes; not captured` : undefined,
       ws: e.ws ? compact({
         sent: e.ws.sent, recv: e.ws.recv, sentBytes: e.ws.sentBytes, recvBytes: e.ws.recvBytes,
         dropped: e.ws.dropped || undefined, frames: e.ws.frames.slice(-10),

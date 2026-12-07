@@ -16,6 +16,7 @@ import { PageActions } from './actions.mjs';
 import { PageObservation } from './observation.mjs';
 import { HostScripts } from './scripts.mjs';
 import { HostAnalysis } from './analysis.mjs';
+import { InspectionSchemas } from '../devtools/inspection-schemas.mjs';
 
 export class BrowserHost {
   #connection = {
@@ -53,6 +54,7 @@ export class BrowserHost {
     }
     this.dataDir = dataDir;
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
+    this.#connection.inspectionSchemas = new InspectionSchemas(this.dataRoot);
     this.#connection.analysis = new HostAnalysis(this.#connection.registry, this.dataRoot, channel);
     this.placementHelperPath = placementHelperPath;
     this.toolbarPreloadPath = toolbarPreloadPath;

@@ -1,8 +1,8 @@
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { bounded } from '../../shared/async.mjs';
 import { containsVisible } from '../common/redact.mjs';
-import { streamedEntitySource } from './cdp-body-streams.mjs';
-import { inspectEntity, inspectResponse, responseEntity } from './inspection-entity.mjs';
+import { streamedEntity } from './cdp-body-streams.mjs';
+import { inspectEntity, inspectResponse, inspectResponseEntity, responseEntity } from './inspection-entity.mjs';
 import { DEVTOOLS_LIMITS as L } from './limits.mjs';
 import { inspectSocketMessage } from './socket-frames.mjs';
 
@@ -30,7 +30,7 @@ export async function captureInspectionResponse(page, entry) {
     const entity = await bounded(responseEntity(page.driver, entry, L.resourceBuffer, signal), L.commandMs, 'Inspection capture', signal);
     if (signal.aborted || page.closed || !page.connected || page.paused || page.presentation.mode !== 'automation'
       || recorder.inspectionTarget(token) !== entry) return;
-    const projection = entity.status ? entity : inspectEntity(entity);
+    const projection = entity.status ? entity : inspectResponseEntity(entry, entity);
     const source = entitySource(entity, L.resourceBuffer, projection);
     if (source) captures.set(entry, { token, source });
   } catch {
@@ -115,13 +115,15 @@ export async function inspectTraffic(page, args, caller, signal, own, readHeader
         body = inspectEntity({ text: body.text, codec: options.codec });
       }
     } else if (target.st === 'done' && !target.exportResponseFailed) {
-      stream = streamedEntitySource(target);
+      const streamed = streamedEntity(target);
+      stream = streamed?.source;
       const captured = captures.get(target);
       const wantsText = options.op === 'read' && options.view === 'source';
       if (!wantsText || stream?.original !== undefined) source = stream;
       if (!source && captured && captured.token.rev === token.rev && captured.token.investigationRevision === token.investigationRevision
         && captured.token.sharedRevision === token.sharedRevision) source = captured.source;
       if (source && wantsOriginal && options.op === 'read') body = { status: 'captured' };
+      else if (streamed?.body) body = streamed.body;
       else {
         try { body = await bounded(inspectResponse(page.driver, target, options.codec, active, options.op === 'compare' || wantsOriginal),
           L.commandMs, 'Inspection body', active); }

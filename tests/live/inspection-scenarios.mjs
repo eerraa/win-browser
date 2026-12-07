@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { inspectionFixture, verifyInspection, verifySocketInspection, socketCanary } from '../fixtures/inspection.mjs';
 import { headerInspectionFixture, verifyHeaderInspection } from '../fixtures/inspection-headers.mjs';
 import { entityInspectionFixture, verifyEntityInspection } from '../fixtures/inspection-entities.mjs';
+import { protobufInspectionFixture, verifyProtobufInspection } from '../fixtures/inspection-protobuf.mjs';
 import { waitForAnalysis } from '../fixtures/analysis.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 
-export async function runInspectionScenarios({ engine, createHost, control, driver, bodyMethod }) {
+export async function runInspectionScenarios({ engine, root, createHost, control, driver, bodyMethod }) {
   const fixture = await inspectionFixture();
   const headerFixture = await headerInspectionFixture();
   const entityFixture = await entityInspectionFixture();
+  const protobufFixture = await protobufInspectionFixture(root);
   const host = createHost();
   const caller = { sessionId: 'inspection', callId: 'inspection', signal: new AbortController().signal, assertLive() {} };
   const browse = args => host.execute(args, caller);
@@ -25,6 +27,9 @@ export async function runInspectionScenarios({ engine, createHost, control, driv
     const entityTab = await browse({ action: 'open', url: entityFixture.url + '/' });
     await verifyEntityInspection(args => browse({ action: 'network', tabId: entityTab.tabId, ...args }), engine);
     await browse({ action: 'close_tab', tabId: entityTab.tabId });
+    const protobufTab = await browse({ action: 'open', url: protobufFixture.url + '/' });
+    await verifyProtobufInspection(args => browse({ action: 'network', tabId: protobufTab.tabId, ...args }));
+    await browse({ action: 'close_tab', tabId: protobufTab.tabId });
     const heldUrl = entityFixture.url + '/hold.html';
     const heldTab = await browse({ action: 'open', url: heldUrl });
     const heldNetwork = args => browse({ action: 'network', tabId: heldTab.tabId, ...args });
@@ -105,5 +110,6 @@ export async function runInspectionScenarios({ engine, createHost, control, driv
     await fixture.close();
     await headerFixture.close();
     await entityFixture.close();
+    await protobufFixture.close();
   }
 }

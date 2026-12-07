@@ -17,6 +17,7 @@ host registration or notice section changes.
 | Electron (Node runtime and WebHID/WebUSB engine) | 44.9.1 | `package.json` `devDependencies`, `allowScripts` |
 | esbuild | 0.28.2 | `package.json` `devDependencies`, `allowScripts` |
 | SAZ ZIP reader | `@zip.js/zip.js` 2.25.1, native streams in process | `package.json`, `licenses/npm-packages.json` |
+| Protobuf descriptor reader | `@bufbuild/protobuf` 2.17.0 | `package.json`, `third_party/protobuf-es/`, `licenses/npm-packages.json` |
 | MCP SDK (bundled, patched) | 1.32.1 | `package.json` `dependencies`; `scripts/sdk-adapter.mjs`; asserted in `tests/package/layout.test.mjs` |
 | Mixdog fork point (not tracked) | 1.3.4 at `968ee08965e75c3fa1999ab8d18d20e45229fc89` | `third_party/mixdog/provenance.json` `forkPoint` |
 | Native compiler | MinGW-w64 `g++` on PATH; not pinned, so rebuilds are not byte-identical | package `licenses/native/provenance.json` |
@@ -63,7 +64,8 @@ platform, preserves executable modes when deduplicating, and switches the owned
   as `licenses/mixdog/`; `third_party/camoufox/{NOTICE.md,provenance.json}` as
   `licenses/camoufox/`; `native/*.cpp` as `sources/native/`. npm license texts come from the real
   bundle graph (`build/bundle-inputs.json`) into `licenses/npm/` and `licenses/npm-packages.json`;
-  a bundled package without a LICENSE, COPYING or NOTICE file fails packaging.
+  a bundled package without a LICENSE, COPYING or NOTICE file fails packaging. The pinned
+  `@bufbuild/protobuf` 2.17.0 npm archive uses the upstream texts from `third_party/protobuf-es/`.
 - A new shipped file needs `scripts/package.mjs` and `tests/package/layout.test.mjs`;
   `layout.test.mjs` also checks the Mixdog notices against the blob ids in the fork record.
 

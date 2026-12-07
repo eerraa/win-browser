@@ -42,11 +42,17 @@ for (const [name, directory] of [...packageRoots].sort(([a], [b]) => a.localeCom
   const metadata = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'));
   if (metadata.name !== name) throw new Error(`Bundled package identity mismatch: ${name}`);
   const entries = await readdir(directory, { withFileTypes: true });
-  const licenses = entries.filter(e => e.isFile() && /^(?:licen[cs]e|copying|notice)(?:[.-].*)?$/i.test(e.name));
+  const licenses = entries.filter(e => e.isFile() && /^(?:licen[cs]e|copying|notice)(?:[.-].*)?$/i.test(e.name))
+    .map(e => ({ name: e.name, source: path.join(directory, e.name) }));
+  if (!licenses.length && name === '@bufbuild/protobuf' && metadata.version === '2.17.0') {
+    for (const name of ['LICENSE', 'LICENSE.google']) {
+      licenses.push({ name, source: path.join(root, 'third_party/protobuf-es', name) });
+    }
+  }
   if (!licenses.length) throw new Error(`No redistributable license text found for bundled package ${name}`);
   const relative = `licenses/npm/${name.replaceAll('/', '__')}`;
   await mkdir(path.join(destination, relative), { recursive: true });
-  for (const license of licenses) await copyFile(path.join(directory, license.name), path.join(destination, relative, license.name));
+  for (const license of licenses) await copyFile(license.source, path.join(destination, relative, license.name));
   inventory.push({
     name, version: metadata.version, license: metadata.license,
     texts: licenses.map(license => `${relative}/${license.name}`),

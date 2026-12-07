@@ -4,6 +4,8 @@ import { header } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L } from './limits.mjs';
 import { entitySource, HEADER_NAME, headerSource, retainSource } from './inspection-source.mjs';
 import { decodeMessage } from './message-codecs.mjs';
+import { projectProtobuf } from './protobuf-projection.mjs';
+import { responseSchema } from './inspection-schemas.mjs';
 
 export const ENTITY_LIMIT = 16384;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -12,6 +14,8 @@ const codecs = new Map([
   ['application/protobuf', 'protobuf'], ['application/x-protobuf', 'protobuf'], ['application/vnd.google.protobuf', 'protobuf'],
   ['application/msgpack', 'messagepack'], ['application/x-msgpack', 'messagepack'], ['application/jwt', 'jwt'],
 ]);
+
+export const matchingSchema = (type, schema) => Boolean(schema && codecs.get(type) === schema.codec);
 
 function maskedJson(text) {
   JSON.parse(text);
@@ -50,14 +54,16 @@ function maskedJson(text) {
   return { text: out + text.slice(cursor), masked: patches.length };
 }
 
-export function inspectEntity({ bytes, text, type = '', codec, complete = true }, limit = ENTITY_LIMIT) {
+export function inspectEntity({ bytes, text, type = '', codec, schema, grpcEncoding, complete = true }, limit = ENTITY_LIMIT) {
   if (!complete) return { status: 'incomplete' };
   if (!bytes && typeof text !== 'string') return { status: 'unavailable' };
   if ((bytes?.length ?? Buffer.byteLength(text)) > limit) return { status: 'over-limit' };
   type = type.toLowerCase().split(';')[0].trim();
-  const selected = codecs.get(type) ?? codec;
+  const observed = codecs.get(type);
+  const selected = observed ?? codec;
   if (selected) {
-    const decoded = decodeMessage(selected, bytes, text);
+    const decoded = matchingSchema(type, schema) ? projectProtobuf(schema, bytes, grpcEncoding, limit)
+      : decodeMessage(selected, bytes, text);
     return { codec: selected, representation: 'decoded', ...decoded };
   }
   if (!/^(?:text\/|application\/(?:[\w.+-]*json|xml|x-www-form-urlencoded|javascript)$)/.test(type)) {
@@ -113,7 +119,7 @@ export function base64Entity(value, limit) {
   return bytes.toString('base64') === value ? { bytes } : { status: 'unavailable' };
 }
 
-export function inspectRequest(type, encoded, text, expected, hasBody) {
+export function inspectRequest(type, encoded, text, expected, hasBody, schema, grpcEncoding) {
   if (encoded === undefined && text === undefined) {
     const empty = { status: hasBody || Number(expected) > 0 ? 'unavailable' : 'no-body' };
     return retainSource(empty, entitySource(empty, L.postData));
@@ -134,7 +140,7 @@ export function inspectRequest(type, encoded, text, expected, hasBody) {
   const length = entity.bytes?.length ?? Buffer.byteLength(text);
   if ((expected !== undefined && (!/^\d+$/.test(expected) || Number(expected) !== length))
     || (!entity.bytes && expected === undefined)) return { status: 'incomplete' };
-  const projection = inspectEntity({ ...entity, type }, L.requestBody);
+  const projection = inspectEntity({ ...entity, type, schema, grpcEncoding }, L.requestBody);
   return retainSource(projection, entitySource(entity, L.postData, projection));
 }
 
@@ -177,6 +183,10 @@ export async function responseEntity(driver, entry, limit, signal) {
 export async function inspectResponse(driver, entry, codec, signal, compare = false) {
   const limit = compare ? L.resourceBuffer : ENTITY_LIMIT;
   const entity = await responseEntity(driver, entry, limit, signal);
-  const projection = entity.status ? { status: entity.status } : inspectEntity({ ...entity, codec });
+  const projection = entity.status ? { status: entity.status } : inspectResponseEntity(entry, entity, codec);
   return compare ? retainSource(projection, entitySource(entity, limit, projection)) : projection;
+}
+
+export function inspectResponseEntity(entry, entity, codec) {
+  return inspectEntity({ ...entity, codec, schema: responseSchema(entry), grpcEncoding: header(entry.resHeaders, 'grpc-encoding') });
 }

@@ -49,6 +49,12 @@ test('folder includes its launch/runtime/policy dependencies and original redist
   for (const license of native.licenses) await present(`licenses/native/${license}`);
   const packages = await json('licenses/npm-packages.json');
   assert.ok(packages.some(pkg => pkg.name === '@modelcontextprotocol/sdk' && pkg.version === '1.32.1'));
+  const protobuf = packages.find(pkg => pkg.name === '@bufbuild/protobuf');
+  assert.equal(protobuf?.version, '2.17.0');
+  assert.equal(protobuf.license, '(Apache-2.0 AND BSD-3-Clause)');
+  assert.deepEqual(protobuf.texts, ['licenses/npm/@bufbuild__protobuf/LICENSE', 'licenses/npm/@bufbuild__protobuf/LICENSE.google']);
+  assert.match(await readFile(path.join(artifact, protobuf.texts[0]), 'utf8'), /Copyright 2021-2026 Buf Technologies/);
+  assert.match(await readFile(path.join(artifact, protobuf.texts[1]), 'utf8'), /Copyright 2008 Google Inc/);
   for (const pkg of packages) {
     assert.ok(pkg.version && pkg.license && pkg.texts.length);
     for (const relative of pkg.texts) {

@@ -1,7 +1,9 @@
 import { fail } from '../../shared/contract.mjs';
 import { clip, maskCompleteJson, redactBody, redactURL } from '../common/redact.mjs';
 import { DEVTOOLS_LIMITS, compact, sessionKey, firstLine } from './limits.mjs';
-import { TEXT_MIME, errorCodesOf, textExcerpt } from './evidence.mjs';
+import { TEXT_MIME, errorCodesOf, safeMime, textExcerpt } from './evidence.mjs';
+import { matchingSchema } from './inspection-entity.mjs';
+import { responseSchema } from './inspection-schemas.mjs';
 import { remoteValue } from './protocol.mjs';
 
 const L = DEVTOOLS_LIMITS;
@@ -25,6 +27,11 @@ export async function generatedScriptBytes(driver, entry, limit, signal) {
 
 export async function responseBody(driver, entry, limit, signal, { jsonOnly = false, errorCodes = false, excerpt = 0 } = {}) {
   const format = ({ bytes, text, mt = entry.mt, size, complete = true }) => {
+    if (matchingSchema(safeMime(mt), responseSchema(entry))) {
+      if (excerpt) return { complete };
+      if (jsonOnly) return { omitted: 'unsupported-type' };
+      return compact({ id: entry.id, mt, size, binary: true });
+    }
     if (excerpt) return { excerpt: textExcerpt(bytes ? bytes.toString('utf8') : text, excerpt), complete };
     if (jsonOnly) {
       signal?.throwIfAborted();

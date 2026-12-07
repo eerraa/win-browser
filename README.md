@@ -277,7 +277,9 @@ HTTP inspection reports the header source in `headerCoverage`. A verified HTTP/1
 
 On Electron, `bodyEvidence:"cdp-response-stream"` identifies a verified response stream used for byte comparison. It covers the entity after decompression and before character decoding. Ordinary body reads use the engine's text view with the existing masks.
 
-Use `WB_MASK_FIELDS=x-customer,account` on the MCP registration to mask additional HTTP headers and JSON fields. Unstructured bodies are withheld when field rules are set.
+To inspect named HTTP Protobuf or gRPC fields, compile an owned schema with `protoc --include_imports --descriptor_set_out=schema.binpb …`. Put the file in `<WB_DATA_DIR>/inspection-schemas` and rename it to its lowercase SHA-256 followed by `.binpb`. In that directory, add `manifest.json` with `{"version":1,"routes":[{"origin":"https://api.example.com","pathname":"/example.Service/Read","method":"POST","side":"response","codec":"grpc","descriptor":"<sha256>","message":"example.ReadReply"}]}`. Use `codec:"protobuf"` for a Protobuf HTTP entity or add a separate `side:"request"` route for its input type. The browser's observed MIME must match. A new connection loads the manifest before recording.
+
+Use `WB_MASK_FIELDS=x-customer,account` on the MCP registration to mask additional HTTP headers, JSON fields and schema field names or aliases. Unstructured bodies are withheld when field rules are set.
 
 ## Safety Model & Configuration
 

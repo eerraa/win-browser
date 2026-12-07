@@ -40,7 +40,7 @@ export function isProtectedInternalPath(resolvedFile, { dataRoot = null, connect
     if (file === normalizeForCompare(path.join(root, PREFERENCES_FILE))
       || (path.dirname(file) === root && base.startsWith(`${PREFERENCES_FILE}.`))) return true;
     if (isWithinDir(file, path.join(root, 'profiles'))) return true;
-    for (const directory of ['analysis-sources', 'analysis-inbox', 'analysis-scenarios', 'analysis-library']) {
+    for (const directory of ['analysis-sources', 'analysis-inbox', 'analysis-scenarios', 'analysis-library', 'inspection-schemas']) {
       if (isWithinDir(file, path.join(root, directory))) return true;
     }
     const connectionsRoot = path.join(root, 'connections');

@@ -276,7 +276,9 @@ HTTP 검사 결과의 `headerCoverage`는 헤더 출처를 표시합니다. 검�
 
 Electron 검사 결과의 `bodyEvidence:"cdp-response-stream"`은 바이트 비교에 검증된 응답 스트림을 사용했음을 뜻합니다. 이 바이트는 압축 해제 후, 문자셋 변환 전의 본문입니다. 일반 본문 읽기는 엔진이 해석한 텍스트에 기존 마스크를 적용합니다.
 
-MCP 등록에 `WB_MASK_FIELDS=x-customer,account`를 지정하면 해당 HTTP 헤더와 JSON 필드가 가려집니다. 필드 규칙을 설정하면 비구조화 본문도 숨깁니다.
+HTTP Protobuf나 gRPC의 필드 이름과 값을 검사하려면 소유한 스키마를 `protoc --include_imports --descriptor_set_out=schema.binpb …`로 컴파일합니다. `<WB_DATA_DIR>/inspection-schemas`에 파일을 넣고 이름을 소문자 SHA-256 값 뒤에 `.binpb`를 붙인 형태로 바꿉니다. 같은 디렉터리에 `{"version":1,"routes":[{"origin":"https://api.example.com","pathname":"/example.Service/Read","method":"POST","side":"response","codec":"grpc","descriptor":"<sha256>","message":"example.ReadReply"}]}` 형식의 `manifest.json`을 둡니다. Protobuf HTTP 본문에는 `codec:"protobuf"`를 사용하며, 요청 타입도 지정하려면 `side:"request"` 매핑을 추가합니다. 브라우저가 관측한 미디어 유형이 일치해야 적용됩니다. 새 연결은 기록을 시작하기 전에 매핑을 읽습니다.
+
+MCP 등록에 `WB_MASK_FIELDS=x-customer,account`를 지정하면 해당 HTTP 헤더, JSON 필드, 스키마 필드 이름과 별칭이 가려집니다. 필드 규칙을 설정하면 비구조화 본문도 숨깁니다.
 
 ## 안전 모델 및 설정
 

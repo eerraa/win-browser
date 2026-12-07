@@ -1,7 +1,8 @@
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { CdpHeaderChains } from './cdp-header-chains.mjs';
 import { CdpBodyStreams } from './cdp-body-streams.mjs';
-import { inspectHeaders, inspectRequest } from './inspection-entity.mjs';
+import { inspectHeaders, inspectRequest, matchingSchema } from './inspection-entity.mjs';
+import { bindResponseSchema } from './inspection-schemas.mjs';
 import { clip, redactBody, redactHeaders, redactURL } from '../common/redact.mjs';
 import { header, requestJson, safeMime } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L, firstLine, sessionKey } from './limits.mjs';
@@ -149,23 +150,28 @@ export class CdpRecorder {
       if (this.#recording.isFrozen(key)) { this.#recording.withholdRequest(); return; }
       if (!this.#recording.admitRequest(key, params.wallTime === undefined ? undefined : params.wallTime * 1000, sessionId)) return;
       const request = params.request;
+      const schemas = this.#recording.matchInspectionSchema(request.url, request.method);
       const requestMime = safeMime(header(request.headers, 'content-type'));
+      const binaryRequest = matchingSchema(requestMime, schemas?.request);
       const entry = {
         id: this.#recording.nextRequestId(), key, session: sessionId, requestId: params.requestId,
         url: clip(redactURL(request.url), L.storedURL), m: clip(request.method, 20), ty: params.type?.toLowerCase(),
         st: 'run', t0: params.timestamp, wall: params.wallTime === undefined ? Date.now() : params.wallTime * 1000,
         ...(inspectionRegistration.enabled ? { inspectionRequestHeaders: inspectHeaders(request.headers), inspectionBody: inspectRequest(requestMime,
           request.postDataEntries?.length ? request.postDataEntries : undefined,
-          request.postData, header(request.headers, 'content-length'), request.hasPostData) } : {}),
+          request.postData, header(request.headers, 'content-length'), request.hasPostData, schemas?.request,
+          header(request.headers, 'grpc-encoding')) } : {}),
         reqHeaders: redactHeaders(request.headers),
         correlation: this.#recording.mergeCorrelation(undefined, 'request', request.headers),
-        body: request.postData === undefined ? undefined : redactBody(request.postData, L.requestBody),
+        body: binaryRequest || request.postData === undefined ? undefined : redactBody(request.postData, L.requestBody),
+        ...(binaryRequest ? { binaryRequest } : {}),
         hasBody: request.hasPostData, init: initiator(params.initiator), in: this.#targets.target(sessionId, params.frameId),
         shared: this.#targets.isShared(sessionId) || undefined,
         attachmentId: this.attachmentId(sessionId),
         requestMime, requestJson: requestJson(request.postData, request.headers, requestMime, request.postDataEntries),
         exportRedirectFrom: redirect?.id,
       };
+      bindResponseSchema(entry, schemas?.response);
       if (redirect) redirect.exportRedirectTo = entry.id;
       this.#recording.pushRequest(entry);
       if (inspectionRegistration.enabled && !this.isReplay(sessionId, entry.wall)) {

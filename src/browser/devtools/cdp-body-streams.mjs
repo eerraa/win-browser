@@ -1,4 +1,4 @@
-import { base64Entity, inspectEntity, responseEntityLength } from './inspection-entity.mjs';
+import { base64Entity, inspectResponseEntity, responseEntityLength } from './inspection-entity.mjs';
 import { entitySource } from './inspection-source.mjs';
 import { DEVTOOLS_LIMITS as L } from './limits.mjs';
 
@@ -12,7 +12,7 @@ function eligible(entry) {
     && ![204, 205, 206].includes(entry.s) && !entry.c && entry.inspectionResponseHeaders?.status !== 304;
 }
 
-export function streamedEntitySource(entry) {
+export function streamedEntity(entry) {
   return eligible(entry) ? sources.get(entry) : undefined;
 }
 
@@ -127,10 +127,10 @@ export class CdpBodyStreams {
       || !this.#isCurrent(entry) || !eligible(entry)) return;
     const bytes = Buffer.concat([payload.buffered, ...payload.chunks], size);
     const entity = { bytes, type: entry.mt };
-    let projection = inspectEntity(entity);
+    let projection = inspectResponseEntity(entry, entity);
     if (projection.representation === 'entity-bytes' && !/^utf-?8$/i.test(entry.inspectionCharset ?? '')) {
       projection = { status: 'structure-only' };
     }
-    sources.set(entry, entitySource(entity, L.resourceBuffer, projection));
+    sources.set(entry, { source: entitySource(entity, L.resourceBuffer, projection), body: projection.schema ? projection : undefined });
   }
 }

@@ -17,6 +17,7 @@ import { HostScripts } from './scripts.mjs';
 import { fixtureEndpoint } from '../../shared/fixture-traffic.mjs';
 import { FixtureTraffic } from './fixture-traffic.mjs';
 import { HostAnalysis } from './analysis.mjs';
+import { InspectionSchemas } from '../devtools/inspection-schemas.mjs';
 
 export class CamoufoxHost {
   #connection = {
@@ -58,6 +59,7 @@ export class CamoufoxHost {
     }
     this.dataDir = path.resolve(dataDir);
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
+    this.#connection.inspectionSchemas = new InspectionSchemas(this.dataRoot);
     this.#connection.analysis = new HostAnalysis(this.#connection.registry, this.dataRoot, channel);
     this.defaultProfileSlug = 'default';
     if (typeof profilesRoot === 'string' && path.isAbsolute(profilesRoot)) {

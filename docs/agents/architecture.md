@@ -72,10 +72,10 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | `src/companion/` | named-pipe RPC server and one entry per engine | `browser/`, `shared/` |
 | `src/browser/electron/` | Electron host modules, CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
 | `src/browser/camoufox/` | Camoufox host modules, Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
-| `src/browser/common/` | engine-neutral host helpers, automation mode, lanes, settle, signals, native requests, redaction | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
+| `src/browser/common/` | engine-neutral host helpers, automation mode, lanes, settle, signals, native requests, redaction, guarded operator files | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
 | `src/browser/perception/` | walker source and the pure text projection | `common/redact.mjs` only |
 | `src/browser/devtools/` | CDP and Camoufox recording adapters, shared records and DevTools reads | `common/`, `shared/` |
-| `src/browser/analysis/` | `analyze` exports, investigations, cases, operator files, source maps | `common/`, `devtools/`, `shared/` |
+| `src/browser/analysis/` | `analyze` exports, investigations, cases, source maps | `common/`, `devtools/`, `shared/` |
 | `src/browser/runner/` | `run` script API, op bridge and run loop; sandbox injected by the engine | `shared/` |
 | `src/shared/` | modules used by more than one process; no Electron | nothing outside `shared/` |
 | `src/shared/analysis/` | `analyze` contract, comparisons, correlation, report sealing | `shared/` |
@@ -151,6 +151,7 @@ The paths below exist under both `src/browser/electron/` and `src/browser/camouf
 | `settle.mjs` | bounded post-dispatch settle and navigation arming | `armNavigation`, `settle`, `SETTLE_BOUNDS` |
 | `signals.mjs` | per-session signal queue and one-line formats | `SignalQueue`, `formatSignals` |
 | `requests.mjs` | native request registry: `requestRef`/`optionRef`, 120 s TTL, withdraw | `BrowserRequests` |
+| `operator-files.mjs` | guarded read of an operator file in a fixed data-root folder (regular file, no links, stable identity, size bound) | `readOperatorFile` |
 | `redact.mjs` | bounded linear redaction of URLs, text, headers and bodies; no dependencies | `clip`, `redactClip`, `redactURL`, `redactText`, `redactHeaders`, `redactBody`, `maskCompleteJson`, `redactInvestigationText` |
 | `actionability.mjs` | retries read-only preflight failures until a deadline (derived, R13) | `waitForBrowserActionable`, `BrowserActionabilityError` |
 
@@ -182,6 +183,7 @@ The paths below exist under both `src/browser/electron/` and `src/browser/camouf
 | `inspection.mjs` | read, search and compare across admitted recorder projections with post-await checks | `inspectTraffic`, `invalidateInspection` |
 | `inspection-source.mjs` | private original samples, typed body fingerprints and per-header comparison | `entitySource`, `headerSource`, `compareSources`, `originalView` |
 | `inspection-entity.mjs`, `message-codecs.mjs` | bounded headers, entity byte provenance, JSON source spans and framed message decoders | `inspectHeaders`, `inspectEntity`, `inspectRequest`, `inspectResponse`, `decodeMessage` |
+| `inspection-schemas.mjs`, `protobuf-projection.mjs` | connection-owned descriptor registry, entry-bound response schema, Protobuf wire validation and masked projection | `InspectionSchemas`, `bindResponseSchema`, `responseSchema`, `projectProtobuf` |
 | `header-evidence.mjs` | masked header projections and HTTP/1 ASCII block verification against structured fields | `inspectNetworkHeaders` |
 | `socket-frames.mjs` | bounded message normalization, transcript metadata and off-transcript directional projections | `SocketFrames.append`, `inspectSocketMessage` |
 | `query.mjs` | console and network row filters, collapse and paging | `parseFilter`, `collapse`, `page` |
@@ -204,7 +206,6 @@ The inspection sources have different fidelity:
 | `export.mjs` | masked HAR projection, selected evidence index, connection budget, atomic publication, case report publication | `AnalysisExporter` (`export`, `publishCase`, `invalidate`, `close`) |
 | `investigation.mjs` | connection-owned snapshots, scoped queries, comparison, evidence projection, retention for cases | `Investigation` (`capture`, `read`, `selection`, `compare`, `retain`, `release`, `access`, `invalidate`, `close`) |
 | `cases.mjs` | incident cases: held snapshots, page views, user reports, operator logs and scenarios, correlation, comparisons, reproduction, report assembly | `Cases` (`caseOp`, `snapshot`, `attach`, `correlate`, `compare`, `reproduce`, `get`, `publication`, `onSnapshotDisposed`) |
-| `operator-files.mjs` | guarded read of an operator file in a fixed data-root folder (regular file, no links, stable identity, size bound) | `readOperatorFile` |
 | `source-maps.mjs` | bounded resolution of recorded positions against matching operator source maps | `resolveOperatorMap`, `tracePositions`, `readOperatorMap` |
 
 ### `src/browser/runner/`
