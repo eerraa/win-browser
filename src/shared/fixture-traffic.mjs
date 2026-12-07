@@ -15,12 +15,13 @@ export function fixtureEndpoint(env = process.env) {
 const effects = ['fulfill', 'close', 'delay', 'break', 'throttle'];
 export const trafficTool = {
   name: 'traffic',
-  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A request breakpoint signals its ruleId and resolves once to continue, close or fulfill. With effect break and phase response, a text or JSON fixture that sends X-WB-Fixture-Break: response pauses before page delivery. Read the network record, then resolve with continue. Stop or handoff cancels a held request and releases a held original response. Read modifiedBy in browse network. Send one credential-free read from an original GET marked X-WB-Fixture-Data: replayable. GET is the default. HEAD reads metadata when the original response also listed HEAD in Allow. Both methods spend the same source.',
+  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A request breakpoint signals its ruleId and resolves once to continue, close or fulfill. With effect break and phase response, a text or JSON fixture that sends X-WB-Fixture-Break: response pauses before page delivery. Read the network record, then resolve with continue. Stop or handoff cancels a held request and releases a held original response. Read modifiedBy in browse network. Send one credential-free read from an original GET marked X-WB-Fixture-Data: replayable. GET is the default. HEAD reads metadata when the original response also listed HEAD in Allow. Both methods spend the same source. Select language en or ko to test a localized response.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'tabId'],
     properties: { action: { type: 'string', enum: ['arm', 'resolve', 'disarm', 'send'] }, tabId: { type: 'string' },
       effect: { type: 'string', enum: [...effects, 'continue'] }, ruleId: { type: 'string' },
       phase: { type: 'string', enum: ['request', 'response'] },
       from: { type: 'string' }, accept: { type: 'string', enum: ['text/plain', 'application/json'] },
+      language: { type: 'string', enum: ['en', 'ko'] },
       method: { type: 'string', enum: ['GET', 'HEAD'] },
       bytesPerSecond: { type: 'integer', minimum: 16384, maximum: 16777216 },
       delayMs: { type: 'integer', minimum: 1, maximum: 3000 },
@@ -41,6 +42,11 @@ export function validateTraffic(args) {
     allowed.add('from');
     allowed.add('accept');
     allowed.add('method');
+    if (Object.hasOwn(args, 'language')) {
+      if (!['en', 'ko'].includes(args.language)) invalid();
+      allowed.add('language');
+      result.language = args.language;
+    }
     Object.assign(result, { from, accept, method });
   } else if (action !== 'disarm') {
     const effect = args.effect ?? (action === 'arm' ? 'fulfill' : undefined);

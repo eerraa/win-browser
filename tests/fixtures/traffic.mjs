@@ -3,6 +3,7 @@ import { once } from 'node:events';
 
 export async function trafficFixture() {
   let received = 0, deliveries = 0, lastRead;
+  let lastLanguage;
   let allowHead = false;
   let responseBreakStatus;
   const server = http.createServer((req, res) => {
@@ -18,6 +19,7 @@ export async function trafficFixture() {
     }
     if (req.url === '/sample') {
       received++;
+      lastLanguage = req.headers['accept-language'];
       lastRead = { method: req.method, accept: req.headers.accept, hasCookie: Object.hasOwn(req.headers, 'cookie') };
       if (allowHead) res.setHeader('Allow', 'GET, HEAD');
       if (responseBreakStatus) res.setHeader('X-WB-Fixture-Break', 'response');
@@ -42,6 +44,7 @@ export async function trafficFixture() {
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   return { origin, endpoint: new URL('/sample', origin), get received() { return received; }, get deliveries() { return deliveries; },
+    get lastLanguage() { return lastLanguage; },
     get lastRead() { return lastRead; },
     enableHead() { allowHead = true; },
     enableResponseBreak(status = 200) { responseBreakStatus = status; },

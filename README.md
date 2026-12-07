@@ -170,7 +170,7 @@ Set `WB_TRAFFIC_FIXTURE` on a Camoufox registration to a data URL such as `http:
 
 Use `effect:"throttle"` and `bytesPerSecond` (16384–16777216) to limit one matching download. Other requests in the tab keep their original rate.
 
-For a public test response whose server sends `X-WB-Fixture-Data: replayable`, `traffic` accepts `{"action":"send","tabId":"t1","from":"n2","accept":"application/json"}`. It issues one credential-free GET. To read just the response metadata, add `"method":"HEAD"`. The original response must also list `HEAD` in its `Allow` header. Either choice spends that network record once. `replayOf` identifies its source.
+For a public test response whose server sends `X-WB-Fixture-Data: replayable`, `traffic` accepts `{"action":"send","tabId":"t1","from":"n2","accept":"application/json"}`. It issues one credential-free GET. Set `language` to `en` or `ko` to select the Accept-Language header. To read just the response metadata, add `"method":"HEAD"`. The original response must also list `HEAD` in its `Allow` header. Either choice spends that network record once. `replayOf` identifies its source.
 
 ## Opt-in DevTools analysis
 

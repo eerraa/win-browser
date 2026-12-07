@@ -19,6 +19,10 @@ test('only an operator-selected loopback data endpoint admits bounded fixture op
     assert.throws(() => validateTraffic(args), { code: 'INVALID_ARGUMENT' });
   }
   const send = { action: 'send', tabId: 't1', from: 'n1' };
+  assert.equal(validateTraffic({ ...send, language: 'ko' }).language, 'ko');
+  for (const args of [{ ...arm, language: 'en' }, { ...send, language: 'en, *' }, { ...send, language: null }]) {
+    assert.throws(() => validateTraffic(args), { code: 'INVALID_ARGUMENT' });
+  }
   assert.equal(validateTraffic(send).method, 'GET');
   assert.equal(validateTraffic({ ...send, method: 'HEAD' }).method, 'HEAD');
   for (const method of ['POST', 'PUT', 'head', '', null]) {

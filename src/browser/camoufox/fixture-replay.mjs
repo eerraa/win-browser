@@ -45,6 +45,7 @@ export async function sendFixture(page, args, caller, signal, registry, endpoint
       check();
       const options = { method: args.method, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
         headers: { Accept: args.accept, [replayHeader]: send.token } };
+      if (args.language) options.headers['Accept-Language'] = args.language;
       const expression = `fetch(${JSON.stringify(endpoint.href)},${JSON.stringify(options)}).then(r => r.status)`;
       const status = await page.driver.evaluateUser(frame, contextId, expression, 'isolated', () => {
         laneSignal.throwIfAborted();

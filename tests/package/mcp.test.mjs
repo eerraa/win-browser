@@ -158,10 +158,11 @@ test('packaged fixture traffic stays opt-in and confined to one temporary tab', 
   assert.equal(site.received, 1);
   const otherId = tabOf(other);
   const original = dataOf(await connection.call({ action: 'network', tabId: otherId })).rows.find(row => row.u.endsWith('/sample'));
-  const send = { action: 'send', tabId: otherId, from: original.id, accept: 'application/json' };
+  const send = { action: 'send', tabId: otherId, from: original.id, accept: 'application/json', language: 'ko' };
   const metadata = dataOf(await traffic({ ...send, method: 'HEAD' }));
   assert.equal(metadata.replayOf, original.id);
   assert.equal(metadata.status, 200);
+  assert.equal(site.lastLanguage, 'ko');
   assert.deepEqual(site.lastRead, { method: 'HEAD', accept: 'application/json', hasCookie: false });
   const recorded = dataOf(await connection.call({ action: 'network', tabId: otherId })).rows.find(row => row.replayOf === original.id);
   assert.equal(recorded?.m, 'HEAD');

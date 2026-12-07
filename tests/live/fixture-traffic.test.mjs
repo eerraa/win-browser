@@ -253,11 +253,12 @@ test('fixture traffic through the host marks only the synthetic response and exp
   assert.deepEqual((await rows(a))[0].modifiedBy, { ruleId: rule.ruleId, effect: 'fulfill', outcome: 'fulfilled' });
   assert.equal((await rows(b))[0].modifiedBy, undefined);
   const original = (await rows(b))[0];
-  const send = () => host.traffic({ action: 'send', tabId: b.tabId, from: original.id, accept: 'application/json' }, caller);
+  const send = () => host.traffic({ action: 'send', tabId: b.tabId, from: original.id, accept: 'application/json', language: 'ko' }, caller);
   const head = from => host.traffic({ action: 'send', tabId: b.tabId, from, method: 'HEAD' }, caller);
   await assert.rejects(head(original.id), { code: 'TRAFFIC_SOURCE' });
   assert.equal(site.received, 1);
   assert.equal((await send()).status, 200);
+  assert.equal(site.lastLanguage, 'ko');
   assert.deepEqual(site.lastRead, { method: 'GET', accept: 'application/json', hasCookie: false });
   assert.equal((await rows(b)).at(-1).replayOf, original.id);
   const snapshotRows = async tab => {
