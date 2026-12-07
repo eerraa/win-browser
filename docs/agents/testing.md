@@ -11,11 +11,11 @@ procedure changes.
 
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
-| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/{termination,reverse-http}.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 50 | `node_modules` | no |
+| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/{termination,reverse-http}.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter, session-archive), `tests/setup/camoufox.test.mjs` | 51 | `node_modules` | no |
 | `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 287 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
-| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 35 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
+| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 36 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
 - SAZ cases cover compressed request/response start lines, origin-form targets, a missing response, ambiguous numeric IDs, encrypted input, expansion limits, whole-file provenance and an idempotent retry. The packaged incident test reads an external session by evidence ID.
 - For the reverse proxy run the packaged launcher against a local server. Compare binary request and response bytes and repeated response headers. Check the completion event, upstream refusal, EOF teardown and absence of private fields in the event.

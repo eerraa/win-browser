@@ -127,6 +127,32 @@ async function withFixtureToolbar(context, tabId, run) {
   }
 }
 
+test('packaged session archive restores exact bytes only after password authentication', { timeout: 20000 }, async t => {
+  const context = await connectionEnvironment(t);
+  const file = name => path.join(context.directory, name);
+  const archive = (operation, source, output, password) => new Promise((resolve, reject) => {
+    const child = spawn(executable, ['--archive', operation, file(source), file(output)], { stdio: 'pipe', windowsHide: true });
+    let message = '';
+    child.stdout.on('data', chunk => { message += chunk; });
+    child.stderr.on('data', chunk => { message += chunk; });
+    child.once('error', reject);
+    child.once('exit', code => resolve({ code, message }));
+    child.stdin.end(password + '\n');
+  });
+  const bytes = Buffer.from('{  "log":{"version":"1.2","entries":[]} }\r\n', 'utf8');
+  await writeFile(file('original.har'), bytes);
+  assert.deepEqual(await archive('seal', 'original.har', 'sealed.zip', 'sample-password'), { code: 0, message: '' });
+  const wrong = await archive('open', 'sealed.zip', 'wrong.har', 'wrong-password');
+  assert.notEqual(wrong.code, 0);
+  assert.doesNotMatch(wrong.message, /wrong-password/);
+  await assert.rejects(stat(file('wrong.har')), { code: 'ENOENT' });
+  assert.deepEqual(await archive('open', 'sealed.zip', 'restored.har', 'sample-password'), { code: 0, message: '' });
+  assert.deepEqual(await readFile(file('restored.har')), bytes);
+  await writeFile(file('restored.har'), 'keep');
+  assert.notEqual((await archive('open', 'sealed.zip', 'restored.har', 'sample-password')).code, 0);
+  assert.equal(await readFile(file('restored.har'), 'utf8'), 'keep');
+});
+
 test('packaged reverse HTTP capture forwards external client bytes and reports completed and unavailable upstreams', { timeout: 15000 }, async t => {
   const body = Buffer.from([0, 255, 128, 13, 10, 0, 3]);
   let received = 0;

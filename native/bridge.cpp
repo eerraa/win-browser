@@ -58,23 +58,26 @@ int wmain(int argc, wchar_t** argv) {
   const bool browserElectron = !std::wcscmp(argv[1], L"--browser-electron");
   const bool browserCamoufox = !std::wcscmp(argv[1], L"--browser");
   const bool setupCamoufox = !std::wcscmp(argv[1], L"--setup-camoufox");
+  const bool archive = !std::wcscmp(argv[1], L"--archive");
   const bool reverseHttp = !std::wcscmp(argv[1], L"--reverse-http");
   const bool mcpMode = !std::wcscmp(argv[1], L"--mcp");
   const wchar_t* script = browserElectron ? L"companion.cjs"
     : browserCamoufox ? L"companion-camoufox.cjs"
     : setupCamoufox ? L"setup.cjs"
+    : archive ? L"archive.cjs"
     : reverseHttp ? L"capture.cjs"
     : mcpMode ? L"mcp.cjs" : nullptr;
   if (!script) return 64;
+  if (archive && argc != 5) return 64;
   if (reverseHttp && argc != 4) return 64;
-  if (!setupCamoufox && !reverseHttp && argc != 2) return 64;
+  if (!setupCamoufox && !reverseHttp && !archive && argc != 2) return 64;
   if (setupCamoufox && argc > 6) return 64;
   std::wstring root;
   if (!packageRoot(root)) return failed(L"package root");
   const std::wstring runtime = root + L"\\runtime\\electron.exe";
   const std::wstring entry = root + L"\\app\\" + script;
   std::wstring command = quoteArg(runtime.c_str()) + L" " + quoteArg(entry.c_str());
-  if (setupCamoufox || reverseHttp) {
+  if (setupCamoufox || reverseHttp || archive) {
     for (int i = 2; i < argc; ++i) {
       command.push_back(L' ');
       command += quoteArg(argv[i]);

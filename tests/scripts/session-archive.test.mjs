@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { ZipReader, Uint8ArrayReader, Uint8ArrayWriter } from '@zip.js/zip.js/lib/zip-core-native.js';
+import { sessionFile } from '../../src/capture/archive.mjs';
+import { sessionArchive } from '../fixtures/session-archive.mjs';
+
+test('encrypted ZIP preserves a binary SAZ byte for byte, rejects tampering and verifies member identity', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wb-session-archive-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = name => path.join(dir, name);
+  const password = Buffer.from('fixture password');
+  const run = (op, from, to) => sessionFile(op, file(from), file(to), password);
+  const session = await sessionArchive({ 'raw/1_c.txt': 'GET /sample HTTP/1.1\r\n\r\n' });
+  await writeFile(file('input.saz'), session);
+  await run('seal', 'input.saz', 'secure.zip');
+  const sealed = await readFile(file('secure.zip'));
+  const reader = new ZipReader(new Uint8ArrayReader(sealed), { useWebWorkers: false });
+  const [entry] = await reader.getEntries();
+  assert.equal(entry.filename, 'session.saz');
+  assert.equal(entry.extraFieldAES.strength, 3);
+  assert.deepEqual(Buffer.from(await entry.getData(new Uint8ArrayWriter(), { rawPassword: password, checkSignature: true })), session);
+  await reader.close();
+  await run('open', 'secure.zip', 'reopened.saz');
+  assert.deepEqual(await readFile(file('reopened.saz')), session);
+  await assert.rejects(run('open', 'secure.zip', 'wrong.har'));
+  await assert.rejects(stat(file('wrong.har')), { code: 'ENOENT' });
+  const offset = 30 + sealed.readUInt16LE(26) + sealed.readUInt16LE(28);
+  sealed[offset + 20] ^= 1;
+  await writeFile(file('tampered.zip'), sealed);
+  await assert.rejects(run('open', 'tampered.zip', 'forged.saz'));
+  await assert.rejects(stat(file('forged.saz')), { code: 'ENOENT' });
+});

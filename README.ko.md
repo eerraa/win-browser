@@ -258,6 +258,8 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 로컬 HTTP 서버로 들어오는 외부 클라이언트 요청을 보려면 터미널에서 `bin\bridge.exe --reverse-http 8765 8080`을 실행합니다. 서버는 8080번 포트에서 실행하고 클라이언트는 `http://127.0.0.1:8765`에 연결합니다. 프록시는 본문 바이트를 그대로 전달합니다. 터미널에는 메서드·서버 응답 상태·관측한 본문 바이트 수·경과 시간이 JSON 한 줄씩 출력됩니다. 표준 입력을 닫거나 프로세스를 종료하면 수집이 끝납니다. Linux 실행 파일은 `bin/bridge`입니다.
 
+기존 HAR 또는 SAZ 파일(최대 32 MiB)에 암호를 설정할 수 있습니다. PowerShell 7에서 `Read-Host -MaskInput | & .\bin\bridge.exe --archive seal trace.har trace.zip`을 실행하고 암호를 입력합니다. 같은 암호로 `Read-Host -MaskInput | & .\bin\bridge.exe --archive open trace.zip restored.har`를 실행하면 원래 바이트가 복원됩니다. 출력 파일은 새 이름이어야 하며 대상 파일 시스템이 하드 링크를 지원해야 합니다. Fiddler 파일은 `.saz` 확장자를 사용합니다.
+
 Fiddler 세션은 암호화되지 않은 SAZ를 `analysis-inbox/<slug>.saz`에 놓고 `analyze`에서 `{"action":"attach","caseId":"…","saz":"<slug>"}`로 가져옵니다. 반환된 ID로 메서드·대상 경로·응답 상태·원본 파일 해시·SAZ 세션 번호를 확인할 수 있습니다.
 
 MCP 등록에 `WB_HANDOFF_HTTP=1`을 설정하면 사람이 제어하는 동안 탭별로 HTTP 결과를 최대 32건 기록합니다. 툴바에 기록 설정이 표시됩니다. 제어를 반환한 뒤 `browse`에서 `{"action":"network","tabId":"t1"}`을 호출하면 `handoffHttp`에서 관측된 메서드와 응답 상태 또는 실패 여부를 볼 수 있습니다. Stop을 누르면 수집이 중단됩니다. 이 구간의 URL·자격 정보·본문은 비공개입니다.

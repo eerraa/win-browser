@@ -285,3 +285,7 @@ Reasons: D4, D6, D10.
 The operator starts a standalone listener on IPv4 loopback with a fixed IPv4 loopback destination. Clients explicitly address the listener. Origin-form HTTP requests preserve entity bytes, use the destination Host and remove hop-by-hop headers. Both endpoints use HTTP/1 framing. CONNECT, protocol upgrades, foreign Host and cross-site browser requests are refused. No redirects or retries are initiated by the proxy. A request already forwarded may have taken effect if the client disconnects.
 
 Each accepted request writes one JSON outcome with method, upstream status or null, completion, observed entity-byte counts and elapsed milliseconds. A generated 502 has no upstream status. Logging excludes URLs, field values and bodies. The process admits up to 64 concurrent connections. When output is backpressured it returns 503 to new requests until the reader catches up. End standard input or stop the launcher to close the listener and its active connections.
+
+## Encrypted session files
+
+The operator can preserve an existing HAR or SAZ byte for byte with `--archive seal` and restore it with `--archive open`. Accept up to 32 MiB of original data. Read a single password line from piped stdin, with a 1024-byte password limit. Store one WinZip AES-256 member named `session.har` or `session.saz`. Require the expected member name, type, expanded size and authentication before creating a restored file. Publish with a new hard link on the destination volume to avoid replacing an existing file. ZIP member names reveal the file type.

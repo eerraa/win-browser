@@ -259,6 +259,8 @@ Electron supports the tab-based HTTP report and reports investigation as
 
 To inspect an external client's requests to a local HTTP server, run `bin\bridge.exe --reverse-http 8765 8080` in a terminal. Point the client at `http://127.0.0.1:8765` while the server listens on port 8080. The terminal prints JSON lines with method, upstream status, observed entity byte counts and elapsed milliseconds. The proxy streams the original bodies. End standard input or stop the process to close the listener. On Linux use `bin/bridge`.
 
+To password-protect an existing HAR or SAZ (up to 32 MiB), use a terminal with a password prompt. In PowerShell 7 run `Read-Host -MaskInput | & .\bin\bridge.exe --archive seal trace.har trace.zip`. To restore the original bytes run `Read-Host -MaskInput | & .\bin\bridge.exe --archive open trace.zip restored.har` with the same password. The destination must be new and its filesystem must support hard links. Substitute `.saz` for a Fiddler archive.
+
 For Fiddler sessions, place an unencrypted SAZ in `analysis-inbox/<slug>.saz` and call `analyze` with `{"action":"attach","caseId":"…","saz":"<slug>"}`. Use the returned IDs to read the session method, projected target, status, original archive digest and numeric session ID.
 
 Set `WB_HANDOFF_HTTP=1` on a registration to record up to 32 HTTP outcomes per tab while the person has control. The toolbar shows the setting. After returning control, call `browse` with `{"action":"network","tabId":"t1"}` to see the original observed method and status (or failure) in `handoffHttp`. Stop suspends this collection. URLs, credentials and bodies from handoff stay private.

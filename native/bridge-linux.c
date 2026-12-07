@@ -115,6 +115,9 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "--reverse-http")) {
         if (argc != 4) return 64;
         entry = "app/capture.cjs";
+    } else if (!strcmp(argv[1], "--archive")) {
+        if (argc != 5) return 64;
+        entry = "app/archive.cjs";
     } else if (argc > (!strcmp(argv[1], "--setup-camoufox") ? 6 : 2)) return 64;
     if (!entry) return 64;
     if (signal(SIGCHLD, SIG_DFL) == SIG_ERR) return failure("child signal disposition");
