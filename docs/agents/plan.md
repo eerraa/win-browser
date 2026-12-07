@@ -19,7 +19,6 @@ they map to are named per phase.
 
 | ID | Scope | Fiddler work it covers | Starts after | Changes |
 | --- | --- | --- | --- | --- |
-| M1 | Host decomposition (below), no behavior change | — | now | `src/browser/camoufox/host.mjs`, `src/browser/electron/host.mjs`, `src/browser/devtools/recorder.mjs`, new modules beside them; `architecture.md` Module map, `change-map.md`; every unit, live and package suite |
 | F1 | Traffic changes: rules that fulfil, rewrite status, headers, body or cookies, delay or close; request and response breakpoints; bandwidth throttling; explicit replay and edit of a recorded request | Rules, Breakpoints, Composer, Replay | now | Juggler interception and RDP throttling in `src/browser/camoufox/driver.mjs`; actions per R1 or R25; evidence marks `modifiedBy` and `replayOf`; the passive-recording rule in `contracts.md` DevTools reads; a decision; live and package tests |
 | F4 | Raw inspection by registration opt-in (all headers, cookie and token values, raw and hex, JWT decoding); message decoding (SSE, gRPC and Protobuf, Socket.IO, SignalR, MessagePack); header and body filters and search; side-by-side raw diff; user masking rules | Inspectors, Filters, Find, Compare, Sanitization | F1 | `src/browser/devtools/{recorder,evidence,query}.mjs`, `src/browser/common/redact.mjs`, masking rules in `contracts.md` |
 | F3 | Recording during human control by registration opt-in, shown in the toolbar while it is on | Login traffic capture | F4, which decides what such records may show | `src/browser/electron/presentation.mjs`, `src/browser/camoufox/presentation.mjs`, `src/browser/devtools/privacy.mjs`, `contracts.md` privacy and handoff rules, AC8 |
@@ -31,26 +30,6 @@ they map to are named per phase.
 
 Open decisions for the owner: whether reports are signed, and where a shared report service
 is hosted.
-
-## M1 Host decomposition
-
-`CamoufoxHost` (about 2,500 lines) and `BrowserHost` (about 1,900 lines) are single classes
-whose private state couples every concern; `DevToolsRecorder` (about 1,100 lines) holds both
-the CDP and the Juggler adapters. Split them along these seams, one seam per commit, with the
-host keeping only composition and the `browse` dispatch:
-
-| Seam | Camoufox members today | Electron members today |
-| --- | --- | --- |
-| Profile runtimes and idle reclaim | `#startRuntime`, `#ensureRuntime`, `#disposeRuntime`, `#withProfileRuntime`, `#scheduleProfileIdle`, `#retireIdleProfile`, `#bindPersistentProfile` | `#profile`, `#newProfile`, `#disposeSession` |
-| Control bar and automation mode | `#syncControlBar`, `#onControlBarAction`, `#elevateByPerson`, `#revertToStandard` | toolbar IPC in `PagePresentation`, `#revertToStandard` |
-| Page registry and protocol events | `#registerPage`, `#onJugglerMessage`, `#nativeDialog`, `#nativeFilePicker`, `#closePageRecord` | `#registerPage`, `#nativeDialog`, `#humanDialog`, `#nativeFilePicker` |
-| Action dispatch | `#execute`, `#validateTarget`, `#perform`, `#validatePoint` | `#run`, `#validate`, `#perform`, `#validatePoint` |
-| Script runs | `#run` | `#runScript` |
-| Analysis routing | `analyze` | `analyze` |
-| DevTools adapters | `DevToolsRecorder.recordJuggler` and the Juggler handlers | `DevToolsRecorder.record` and the CDP handlers |
-
-Shared pieces move to `src/browser/common/`. Done when each host file is composition only,
-no module exceeds about 800 lines, and every suite passes unchanged.
 
 ## X1 macOS and Linux
 

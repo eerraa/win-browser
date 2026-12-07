@@ -233,7 +233,7 @@ Reasons: D4, D6, D10.
 | `src/browser/common/` | `host-common.mjs`: `MAX_TEMPORARY_SESSIONS`, `MAX_SESSION_TABS`, `TILE`, `MIN_POINT_OPACITY`, `NATIVE_REQUEST_ACK_GRACE_MS`, `SHORT_PROBE_ACTIONS`, `SHORT_SETTLE`, `RETURN_TIMEOUT_MS`; `settle.mjs`: `SETTLE_BOUNDS`; `redact.mjs`: `redactURL`, `SENSITIVE_HEADER`, `URL_HEADER`, `SENSITIVE_FIELD`, `SECRET_VALUE`; `signals.mjs`: `SignalQueue`, `STATES`; `requests.mjs`: `BrowserRequests`; `queue.mjs`: `FenceQueue` |
 | `src/browser/perception/` | `model.mjs`: `MAX_ITEMS`; `refs.mjs`: `DEFAULT_CAP`; `walker.mjs`: `isSensitive`; `render.mjs` (text grammar): `quote`, `estimateTokens`, `BUDGETS` |
 | `src/browser/electron/frames.mjs`, `src/browser/camoufox/driver.mjs` | `FRAME_CAP`, `INPUT_CREDIT_MS`, `PAINT_HOLDING_MS`; Electron also `PRESENT_TIMEOUT_MS` |
-| `src/browser/camoufox/host.mjs` | `MAX_PERSISTENT_PROFILES`, `DEFAULT_IDLE_PROFILE_TIMEOUT_MS` |
+| `src/browser/camoufox/profiles.mjs` | `MAX_PERSISTENT_PROFILES`, `DEFAULT_IDLE_PROFILE_TIMEOUT_MS` |
 | `src/browser/devtools/` | `limits.mjs`: `DEVTOOLS_LIMITS`; `recorder.mjs`: `DevToolsRecorder`; `privacy.mjs`: `PrivacyWindows`; `evidence.mjs`: `evidenceHeaders`, `CORRELATION_HEADERS`, `CORRELATION_BYTES`, `CODE_PATHS`, `errorCodesOf` |
 | `src/browser/analysis/` | `export.mjs`: `AnalysisExporter`, `OMISSION_CODES`; `cases.mjs`: `LOG_FIELDS` |
 | `src/browser/runner/` | `bridge.mjs`: `RUNNER_OPS`, `RUNNER_FLOOD`, `RUNNER_WAIT`, `validateOp`; `run.mjs`: `RUN_LIMITS`, `syntaxError`; `api.mjs`: `RunnerError` |

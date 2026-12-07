@@ -11,7 +11,7 @@ import { FirefoxRdpTransport, FirefoxRdpClient } from '../../src/browser/camoufo
 import { CamoufoxPresentation, ChromeToolbarClient, formatPausedStatus, toolbarLabels } from '../../src/browser/camoufox/presentation.mjs';
 import { CamoufoxHost } from '../../src/browser/camoufox/host.mjs';
 import { pngClipMatchesTile } from '../../src/browser/camoufox/png.mjs';
-import { CamoufoxFrameDriver, INPUT_BINDING } from '../../src/browser/camoufox/driver.mjs';
+import { CamoufoxFrameDriver, INPUT_BINDING, INPUT_CREDIT_MS } from '../../src/browser/camoufox/driver.mjs';
 import { CAMOUFOX_BOOTSTRAP_URL, createCamoufoxRunnerSandboxFactory } from '../../src/browser/camoufox/runner-sandbox.mjs';
 import { deflateSync } from 'node:zlib';
 import { acquireProfileLock, releaseProfileLock } from '../../src/shared/profile-lock.mjs';
@@ -1600,16 +1600,20 @@ test('Camoufox #nav-bar uses Disconnect/연결 종료 with × window-close guida
   }
 });
 
-test('CamoufoxFrameDriver.dispatchSelectAllDelete settles all keydown credits without leaking Infinity credits', async () => {
+test('CamoufoxFrameDriver settles keydown credits and expires value credits after acknowledgement', async t => {
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
   const trusted = [];
   let failOnKey = null;
   const sent = [];
+  const insertAcknowledgement = Promise.withResolvers();
   const proc = {
     sendRaw: async (method, params) => {
       sent.push({ method, params });
       if (failOnKey && method === 'Page.dispatchKeyEvent' && params.key === failOnKey) {
         throw new Error(`simulated ${failOnKey} failure`);
       }
+      if (method === 'Page.insertText') return insertAcknowledgement.promise;
       return {};
     },
   };
@@ -1622,21 +1626,41 @@ test('CamoufoxFrameDriver.dispatchSelectAllDelete settles all keydown credits wi
     process: proc,
     sessionId: 's1',
   });
+  const reportTrusted = payload => driver.onMessage('Page.bindingCalled', { name: INPUT_BINDING, payload });
 
   await driver.dispatchSelectAllDelete();
   assert.ok(driver.inputCredits.every(c => Number.isFinite(c.until)), 'every credit must settle to a finite deadline');
   for (let i = 0; i < 3; i++) {
-    driver.onMessage('Page.bindingCalled', { name: INPUT_BINDING, payload: 'keydown' });
+    reportTrusted('keydown');
   }
   assert.deepEqual(trusted, [], 'the 3 agent keydowns are covered by credits');
-  driver.onMessage('Page.bindingCalled', { name: INPUT_BINDING, payload: 'keydown' });
-  assert.deepEqual(trusted, ['keydown'], 'extra untrusted keydown after select-all-delete triggers fail-closed');
+  reportTrusted('keydown');
+  assert.deepEqual(trusted, ['keydown'], 'an extra trusted keydown reaches the fail-closed handler');
 
   driver.inputCredits.length = 0;
   trusted.length = 0;
   failOnKey = 'Backspace';
   await assert.rejects(() => driver.dispatchSelectAllDelete(), /simulated Backspace failure/);
   assert.ok(driver.inputCredits.every(c => Number.isFinite(c.until)), 'aborted sequence still settles every granted credit');
+
+  driver.inputCredits.length = 0;
+  sent.length = 0;
+  const inserting = driver.dispatchInsertText('example');
+  assert.equal(sent.length, 1, 'the input was sent before acknowledgement');
+  now += INPUT_CREDIT_MS * 4;
+  reportTrusted('value');
+  assert.deepEqual(trusted, [], 'the value change is credited during a delayed acknowledgement');
+
+  insertAcknowledgement.resolve({});
+  await inserting;
+  now += INPUT_CREDIT_MS;
+  reportTrusted('value');
+  assert.deepEqual(trusted, [], 'the acknowledgement cutoff is inclusive');
+
+  now++;
+  reportTrusted('value');
+  assert.deepEqual(trusted, ['value'], 'a trusted value change after expiry reaches the fail-closed handler');
+  assert.deepEqual(sent, [{ method: 'Page.insertText', params: { text: 'example' } }], 'the input is sent exactly once');
 });
 
 test('CamoufoxHost cleans up finished downloads and detached target buffers so named profiles retire cleanly', async () => {

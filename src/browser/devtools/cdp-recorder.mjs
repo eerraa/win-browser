@@ -1,0 +1,181 @@
+import { clip, redactBody, redactHeaders, redactURL } from '../common/redact.mjs';
+import { header, mergeCorrelation, requestJson, safeMime } from './evidence.mjs';
+import { DEVTOOLS_LIMITS as L, firstLine, sessionKey } from './limits.mjs';
+import { LOG, RUNTIME, PERFORMANCE, CONSOLE_LEVELS, LOG_LEVELS, cdpTimings, consoleText, location, initiator } from './protocol.mjs';
+
+export class CdpRecorder {
+  #recording;
+  #targets;
+  #styles;
+  #cutoffs = new Map();
+  #buffers = new Map();
+  #attachmentIds = new Map();
+  #nextAttachment = 0;
+  #attached = false;
+
+  constructor(recording, targets, styles) {
+    this.#recording = recording;
+    this.#targets = targets;
+    this.#styles = styles;
+  }
+
+  attach(sessionId, type, replays = false) {
+    const key = sessionKey(sessionId);
+    this.#attachmentIds.set(key, ++this.#nextAttachment);
+    if (sessionId === undefined) { replays ||= this.#attached; this.#attached = true; }
+    if (replays) this.#cutoffs.set(key, Date.now()); else this.#cutoffs.delete(key);
+    this.#styles.css.delete(key);
+    this.#buffers.delete(key);
+    let used = 0;
+    for (const size of this.#buffers.values()) used += size;
+    const total = Math.max(0, Math.min(sessionId === undefined ? L.mainBuffer : L.sessionBuffer, L.totalBuffer - used));
+    this.#buffers.set(key, total);
+    const network = ['Network.enable', {
+      maxTotalBufferSize: total, maxResourceBufferSize: Math.min(L.resourceBuffer, total), maxPostDataSize: L.postData,
+    }];
+    return type === 'page' ? [network, LOG, PERFORMANCE] : type === 'iframe' ? [network, LOG] : [RUNTIME, network, LOG];
+  }
+  detach(sessionId) {
+    const key = sessionKey(sessionId);
+    this.#attachmentIds.delete(key);
+    this.#buffers.delete(key);
+    this.#cutoffs.delete(key);
+    this.#styles.css.delete(key);
+    this.#targets.clearContexts(sessionId);
+    for (const sheet of this.#styles.sheets.keys()) if (sheet.startsWith(`${key}:`)) this.#styles.sheets.delete(sheet);
+  }
+
+  attachmentId(sessionId) {
+    return this.#attachmentIds.get(sessionKey(sessionId));
+  }
+
+  isReplay(sessionId, time) {
+    return time !== undefined && time < (this.#cutoffs.get(sessionKey(sessionId)) ?? -Infinity);
+  }
+
+  record(method, params, sessionId) {
+    if (method === 'Runtime.executionContextCreated') {
+      if (params.context?.auxData?.isDefault) this.#targets.recordContext(sessionId, params.context.id, params.context.auxData.frameId);
+    } else if (method === 'Runtime.executionContextDestroyed') {
+      this.#targets.removeContext(sessionId, params.executionContextId);
+    } else if (method === 'Runtime.executionContextsCleared') {
+      this.#targets.clearContexts(sessionId);
+    } else if (sessionId === undefined && (method === 'Page.frameAttached' || method === 'Page.frameDetached')) {
+      this.#targets.trackFrame(params.frameId, method === 'Page.frameAttached' && params.parentFrameId);
+    } else if (method === 'Runtime.consoleAPICalled') {
+      const frame = params.stackTrace?.callFrames?.[0];
+      if (params.type === 'endGroup' || frame?.url?.startsWith('node:electron/')) return;
+      if (!this.#targets.isPageWorld(sessionId, params.executionContextId) || !this.#recording.admit('console', params.timestamp, sessionId)) return;
+      this.#recording.recordConsole({ lv: CONSOLE_LEVELS[params.type] ?? 'log', msg: consoleText(params.args),
+        at: frame && location(frame), in: this.#targets.target(sessionId, this.#targets.contextFrame(sessionId, params.executionContextId)) });
+    } else if (method === 'Runtime.exceptionThrown') {
+      const details = params.exceptionDetails;
+      if (!this.#targets.isPageWorld(sessionId, details.executionContextId) || !this.#recording.admit('console', params.timestamp, sessionId)) return;
+      const frames = details.stackTrace?.callFrames ?? [];
+      const thrown = details.exception?.description ?? details.exception?.value;
+      this.#recording.recordConsole({ lv: 'error', k: 'exception',
+        msg: thrown === undefined ? details.text : `${details.text} ${firstLine(String(thrown).slice(0, L.message * 2))}`.trim(),
+        at: details.url ? location(details) : frames[0] && location(frames[0]),
+        stack: frames.length > 1 ? frames.slice(0, L.stack).map(f => `${String(f.functionName || '(anonymous)').slice(0, 100)}@${location(f)}`) : undefined,
+        in: this.#targets.target(sessionId, this.#targets.contextFrame(sessionId, details.executionContextId)) });
+    } else if (method === 'Log.entryAdded') {
+      const entry = params.entry;
+      if (entry.source === 'worker' || !this.#recording.admit('console', entry.timestamp, sessionId)) return;
+      this.#recording.recordConsole({ lv: LOG_LEVELS[entry.level] ?? 'log', k: entry.source, msg: entry.text,
+        at: entry.url && location({ url: entry.url, lineNumber: entry.lineNumber }),
+        req: entry.networkRequestId && this.#recording.request(entry.networkRequestId)?.id,
+        in: this.#targets.target(sessionId) });
+    } else if (method === 'Network.requestWillBeSent') {
+      const key = params.requestId;
+      const previous = this.#recording.request(key);
+      let redirect;
+      if (params.redirectResponse && previous?.st === 'run') {
+        const hop = this.#recording.liveRequest(sessionId, key);
+        if (hop) {
+          this.#respond(hop, params.redirectResponse);
+          hop.st = 'redirected';
+          this.#recording.finishRequest(hop, params.timestamp);
+          redirect = hop;
+        }
+      } else if (previous?.st === 'run' && previous.session !== sessionId
+        && previous.url === clip(redactURL(params.request.url), L.storedURL)) {
+        const entry = this.#recording.liveRequest(sessionId, key);
+        if (entry) { entry.in = this.#targets.target(sessionId, params.frameId) ?? entry.in; this.#recording.updateRequest(entry); }
+        return;
+      } else if (previous?.st === 'run') {
+        previous.st = 'incomplete';
+        this.#recording.finishRequest(previous);
+      }
+      if (this.#recording.isFrozen(key)) { this.#recording.withholdRequest(); return; }
+      if (!this.#recording.admitRequest(key, params.wallTime === undefined ? undefined : params.wallTime * 1000, sessionId)) return;
+      const request = params.request;
+      const requestMime = safeMime(header(request.headers, 'content-type'));
+      const entry = {
+        id: this.#recording.nextRequestId(), key, session: sessionId, requestId: params.requestId,
+        url: clip(redactURL(request.url), L.storedURL), m: clip(request.method, 20), ty: params.type?.toLowerCase(),
+        st: 'run', t0: params.timestamp, wall: params.wallTime === undefined ? Date.now() : params.wallTime * 1000,
+        reqHeaders: redactHeaders(request.headers),
+        correlation: mergeCorrelation(undefined, 'request', request.headers),
+        body: request.postData === undefined ? undefined : redactBody(request.postData, L.requestBody),
+        hasBody: request.hasPostData, init: initiator(params.initiator), in: this.#targets.target(sessionId, params.frameId),
+        shared: this.#targets.isShared(sessionId) || undefined,
+        attachmentId: this.attachmentId(sessionId),
+        requestMime, requestJson: requestJson(request.postData, request.headers, requestMime, request.postDataEntries),
+        exportRedirectFrom: redirect?.id,
+      };
+      if (redirect) redirect.exportRedirectTo = entry.id;
+      this.#recording.pushRequest(entry);
+    } else if (method === 'Network.requestServedFromCache') {
+      const entry = this.#recording.liveRequest(sessionId, params.requestId);
+      if (entry) { entry.c = 'memory'; this.#recording.updateRequest(entry); }
+    } else if (method === 'Network.responseReceived') {
+      const entry = this.#recording.liveRequest(sessionId, params.requestId);
+      if (!entry) return;
+      this.#respond(entry, params.response);
+      entry.ty = params.type?.toLowerCase() ?? entry.ty;
+      this.#recording.updateRequest(entry);
+    } else if (method === 'Network.loadingFinished') {
+      const entry = this.#recording.liveRequest(sessionId, params.requestId);
+      if (!entry) return;
+      entry.st = 'done';
+      entry.sz = params.encodedDataLength;
+      entry.exportTransferSize = params.encodedDataLength;
+      if (entry.exportTimings && params.timestamp >= entry.exportHeadersEnd) {
+        entry.exportTimings.receiveMs = (params.timestamp - entry.exportHeadersEnd) * 1000;
+      }
+      this.#recording.finishRequest(entry, params.timestamp);
+    } else if (method === 'Network.loadingFailed') {
+      const entry = this.#recording.liveRequest(sessionId, params.requestId);
+      if (!entry) return;
+      entry.st = 'fail';
+      entry.err = clip(params.blockedReason ? `blocked:${params.blockedReason}`
+        : params.corsErrorStatus ? `cors:${params.corsErrorStatus.corsError}` : params.canceled ? 'canceled' : params.errorText, 100);
+      this.#recording.finishRequest(entry, params.timestamp);
+    } else if (method === 'CSS.styleSheetAdded') {
+      const header = params.header;
+      this.#styles.sheets.set(`${sessionKey(sessionId)}:${header.styleSheetId}`, {
+        url: header.sourceURL, line: header.startLine ?? 0, frameId: header.frameId,
+      });
+      if (this.#styles.sheets.size > L.styleSheets) this.#styles.sheets.delete(this.#styles.sheets.keys().next().value);
+    } else if (method === 'CSS.styleSheetRemoved') {
+      this.#styles.sheets.delete(`${sessionKey(sessionId)}:${params.styleSheetId}`);
+    } else if (method === 'Page.frameNavigated') {
+      if (sessionId === undefined && params.frame?.parentId) this.#targets.trackFrame(params.frame.id, true);
+      const prefix = `${sessionKey(sessionId)}:`;
+      for (const [key, sheet] of this.#styles.sheets) if (key.startsWith(prefix) && sheet.frameId === params.frame?.id) this.#styles.sheets.delete(key);
+    }
+  }
+
+  #respond(entry, response) {
+    Object.assign(entry, {
+      s: response.status, statusText: clip(response.statusText, 100), mt: response.mimeType,
+      resHeaders: redactHeaders(response.headers),
+      correlation: mergeCorrelation(entry.correlation, 'response', response.headers),
+      c: response.fromDiskCache ? 'disk' : response.fromServiceWorker ? 'sw' : response.fromPrefetchCache ? 'prefetch' : entry.c,
+      proto: response.protocol, ip: response.remoteIPAddress,
+      exportTimings: cdpTimings(response.timing),
+      exportHeadersEnd: response.timing?.receiveHeadersEnd >= 0 && response.timing?.requestTime >= 0
+        ? response.timing.requestTime + response.timing.receiveHeadersEnd / 1000 : undefined,
+    });
+  }
+}

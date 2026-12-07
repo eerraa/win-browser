@@ -24,6 +24,9 @@ procedure changes.
   SDK client: default Camoufox and `WB_ENGINE=electron`, connection authority, refused
   configurations (including `WB_AUTHORITY=hook` and `bridge.exe --hook`), real pages, launcher
   termination and junction resolution.
+- The Camoufox persistence test uses raw MCP stdin EOF for the first owner and checks for a zero
+  launcher exit and an absent lock before reopening the profile. The SDK stdio client can terminate
+  a child two seconds after EOF while Firefox is still shutting down.
 - The launcher termination test in `mcp.test.mjs` terminates the launcher 48 times during child
   creation. It is probabilistic: one pass is evidence, not proof; a single leftover child is a
   defect.
@@ -67,7 +70,8 @@ procedure changes.
   Electron API used under `src/browser/electron/` needs a fixture extension first.
 - `tests/browser/camoufox.test.mjs` runs Juggler and Firefox RDP over in-memory streams and
   `CamoufoxProcess` through an injected `spawnImpl` with a fake `executablePath`; it proves no
-  Firefox behavior.
+  Firefox behavior. The trusted-input credit check advances a mock clock across command acknowledgement
+  and the inclusive `INPUT_CREDIT_MS` deadline before delivering `Page.bindingCalled`.
 - `tests/companion/termination.test.mjs` maps `electron`, `node:net`,
   `../browser/electron/host.mjs` and `../shared/rpc.mjs` to `tests/companion/fixture.mjs`. A moved
   module updates that list (R26).
