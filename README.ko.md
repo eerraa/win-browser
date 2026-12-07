@@ -200,10 +200,11 @@ Camoufox는 WebSocket 프레임 메타데이터도 기록합니다. Electron의
    `analyze {action:"snapshot",tabId:"t1",bodies:true,sources:true}`를 호출합니다.
    두 옵션은 필요할 때만 지정합니다. 스냅샷에는 종료된 HTTP 요청과 콘솔 기록을
    각각 최대 200건 담습니다.
-2. `list`에 `snapshotId`와 `kind:"network"` 또는 `kind:"console"`을 넣어
+2. `list`에 `snapshotId`와 `kind:"network"`, `kind:"console"` 또는 `kind:"websocket"`을 넣어
    근거 ID를 찾습니다. `get`으로 기록을 다시 읽거나 마스킹된 JSON 본문과 구조를
    확인합니다. 같은 탭과 세션에서 가져온 `{snapshotId,id}` 두 개를 `compare`에
    전달하면 상태 코드, 리디렉션 경로, 측정값과 JSON 구조를 비교할 수 있습니다.
+   WebSocket 상세에는 연결 시각과 프레임 수가 표시됩니다. 스냅샷에서 `bodies:true`를 지정하면 최근 프레임의 작은 JSON 본문도 마스킹해 보관합니다.
    `list`에 `filter:{"text":"example"}`을 추가하면 보관된 네트워크 필드와 마스킹된 JSON, 또는 콘솔 메시지와 스택 위치에서 문자열을 찾습니다.
    콘솔 상세에는 같은 프레임과 문서에서 예외보다 최대 2초 앞서 수신한 요청이
    후보로 표시됩니다. 후보는 연관성을 보여 주며 예외의 원인은 확인되지 않을 수

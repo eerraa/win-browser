@@ -1,4 +1,5 @@
 import { fail } from '../../shared/contract.mjs';
+import { socketEvidence } from './socket-evidence.mjs';
 import { ANALYSIS_LIMITS } from '../../shared/analysis/contract.mjs';
 import { clip, redactClip, redactInvestigationText } from '../common/redact.mjs';
 import { DEVTOOLS_LIMITS, compact, sessionKey } from './limits.mjs';
@@ -447,19 +448,25 @@ export class DevToolsRecorder {
   investigationSnapshot({ bodies, sources, maxRows }) {
     this.boundary();
     const network = [];
+    const websocket = [];
     const scripts = new Map();
     const console = [];
     const capturedAt = new Date().toISOString();
     let incomplete = 0;
     const scopeOf = e => e.investigation ?? { scope: e.in ?? 'unknown' };
     for (const entry of this.#network) {
-      if (entry.ws) continue;
-      const live = entry.st === 'run' || entry.st === 'incomplete';
-      if (live) incomplete++;
       const scope = scopeOf(entry);
       const shared = Boolean(entry.shared || entry.investigationShared);
       const eligible = !this.#frozen.has(entry.key) && !this.#windows.holds(entry.wall)
         && !(shared && (!this.#sharedAllowed || this.shared.holds(entry.wall)));
+      if (entry.ws) {
+        if (eligible && entry.st !== 'incomplete') {
+          const socket = socketEvidence(entry, bodies);
+          if (socket) websocket.push({ ...socket, shared });
+        }
+        continue;
+      }
+      if (entry.st === 'run' || entry.st === 'incomplete') incomplete++;
       const url = exportUrl(entry.url, HTTP_PROTOCOLS);
       if (!url) continue;
       const provenance = { scope: scope.scope, frame: scope.frame, document: scope.document?.id };
@@ -485,10 +492,11 @@ export class DevToolsRecorder {
         workerAmbiguous, received, provenance: { scope, frame, document: document?.id },
         documentUrlKey: document?.urlKey, networkEvicted: Boolean(document?.networkEvicted || frameRecord?.unknownScriptEvicted) });
     }
-    return { capturedAt, scripts, network: network.slice(-maxRows), console: console.slice(-maxRows),
+    return { capturedAt, scripts, network: network.slice(-maxRows), console: console.slice(-maxRows), websocket: websocket.slice(-A.webSocketConnections),
       humanControlWindows: this.humanControlWindows(), ...this.coverageTimes(), sequence: { network: this.#nextId, console: this.#seq }, counts: {
       incomplete, dropped: { ...this.#dropped }, withheld: { ...this.#withheld },
-      omitted: { network: Math.max(0, network.length - maxRows), console: Math.max(0, console.length - maxRows) },
+      omitted: { network: Math.max(0, network.length - maxRows), console: Math.max(0, console.length - maxRows),
+        ...(websocket.length ? { websocket: Math.max(0, websocket.length - A.webSocketConnections) } : {}) },
     } };
   }
 

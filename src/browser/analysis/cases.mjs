@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { socketView } from '../devtools/socket-evidence.mjs';
 import { CASE_LIMITS as C } from '../../shared/analysis/contract.mjs';
 import { CORRELATE_ALGORITHM, PRECISION_MS, REPRODUCE_ALGORITHM, correlate, identifiersOf, recordIdentifiers, reproduce } from '../../shared/analysis/case-logic.mjs';
 import { summarize } from '../../shared/analysis/case-report.mjs';
@@ -228,6 +229,8 @@ export class Cases {
     if (!snapshot) return null;
     if (snapshot.networkById.has(id)) return networkRecord(snapshot, snapshot.networkById.get(id), bodies);
     if (snapshot.consoleById.has(id)) return consoleRecord(snapshot, snapshot.consoleById.get(id));
+    const socket = snapshot.websocket.find(row => row.id === id);
+    if (socket) return { ...socketView(socket, bodies), kind: 'websocket', layer: 'browser', source: 'browser-recorded', snapshotId: snapshot.id };
     if (snapshot.windowsById.has(id)) return windowRecord(snapshot, snapshot.windowsById.get(id));
     return null;
   }

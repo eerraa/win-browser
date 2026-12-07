@@ -28,6 +28,7 @@ const same = (a, b) => canonical(a) === canonical(b);
 export function summarize(record) {
   switch (record.kind) {
     case 'network': return `${record.method} ${record.url} -> ${record.status ?? record.state}`;
+    case 'websocket': return `WebSocket ${record.url} (${record.sent} sent, ${record.received} received)`;
     case 'console': return `${record.level}: ${record.message}`;
     case 'user-report': return Object.entries(record.fields).map(([key, value]) => `${key}=${value}`).join(' ');
     case 'page-view': return record.lines[0] ?? '';

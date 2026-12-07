@@ -6,6 +6,7 @@ import { compareRecords, recordCompareInput } from '../../shared/analysis/compar
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
 import { generatedScriptBytes, responseBody } from '../devtools/reads.mjs';
 import { containsVisible, redactClip } from '../common/redact.mjs';
+import { socketView } from '../devtools/socket-evidence.mjs';
 import { resolveOperatorMap } from './source-maps.mjs';
 
 const jsonType = type => type === 'application/json' || /^application\/[^/]+\+json$/.test(type);
@@ -230,6 +231,7 @@ function containsEvidence(value, term) {
 }
 
 function matchesFilter(filter, kind, row) {
+  if (kind === 'websocket') return !filter.text || containsEvidence([row.url, row.closeError, row.frames.map(frame => frame.text)], filter.text);
   if (kind === 'console') return (!filter.level || filter.level === row.level)
     && (!filter.text || containsEvidence([row.message, row.location, row.frames.map(frame =>
       [frame.generated, frame.functionName, frame.mapping?.original])], filter.text));
@@ -378,7 +380,8 @@ export class Investigation {
     const timer = setTimeout(() => controller.abort(timeout()), A.timeoutMs);
     try {
       const evidence = page.devtools.investigationSnapshot({ ...args, maxRows: L.rows });
-      shared = [...evidence.network, ...evidence.console].some(row => row.shared);
+      const sockets = evidence.websocket ?? [];
+      shared = [...evidence.network, ...evidence.console, ...sockets].some(row => row.shared);
       const coverage = { ...evidence.counts, sharedWorkerGate: page.devtools.sharedEvidenceGate().allowed ? 'open' : 'private',
         candidateClock: 'companion-receipt-monotonic', earlyWorkerTrafficMayBeMissing: true,
         bodies: args.bodies, sources: args.sources, recordedSince: evidence.recordedSince, evictedUntil: evidence.evictedUntil };
@@ -387,10 +390,11 @@ export class Investigation {
       check();
       const id = 'snap_' + randomUUID();
       const { network, console, windows } = freezeEvidence(id, evidence);
+      const websocket = sockets.map(({ shared, ...row }, index) => ({ ...row, id: id.slice(5) + '.ws' + (index + 1) }));
       coverage.humanControlWindows = windows;
-      const counts = { network: network.length, console: console.length };
+      const counts = { network: network.length, console: console.length, ...(websocket.length ? { websocket: websocket.length } : {}) };
       const { capturedAt } = evidence;
-      const bytes = Buffer.byteLength(JSON.stringify({ network, console, capturedAt, counts, coverage }));
+      const bytes = Buffer.byteLength(JSON.stringify({ network, console, websocket, capturedAt, counts, coverage }));
       if (bytes > L.snapshotBytes) fail('ANALYSIS_LIMIT', 'Snapshot exceeds the size limit');
       if (retainFor) {
         const used = this.#retained();
@@ -412,7 +416,7 @@ export class Investigation {
         used -= snapshot.bytes;
         if (this.#evicted.size > L.evictionNotices) this.#evicted.delete(this.#evicted.keys().next().value);
       }
-      this.#snapshots.set(id, { id, page, shared, bytes, network, console, coverage, capturedAt,
+      this.#snapshots.set(id, { id, page, shared, bytes, network, console, websocket, coverage, capturedAt,
         capturedWall: Date.now(), capturedMono: performance.now(), sequence: evidence.sequence, tabId: page.id, sessionId: page.profile.id,
         simulated: Boolean(page.profile.simulatedTraffic), temporary: Boolean(page.profile.temporary), retainedBy: new Set(retainFor ? [retainFor] : []), detached: false,
         networkById: new Map(network.map(row => [row.id, row])), consoleById: new Map(console.map(row => [row.id, row])),
@@ -442,7 +446,11 @@ export class Investigation {
     let index = offset;
     let available = DEVTOOLS_LIMITS.maxChars - 1024;
     for (; index < matches.length && rows.length < args.limit; index++) {
-      const row = args.kind === 'network' ? networkSummary(matches[index]) : consoleSummary(matches[index]);
+      let row;
+      if (args.kind === 'websocket') {
+        const { frames, ...summary } = matches[index];
+        row = summary;
+      } else row = args.kind === 'network' ? networkSummary(matches[index]) : consoleSummary(matches[index]);
       available -= Buffer.byteLength(JSON.stringify(row)) + 1;
       if (available < 0) break;
       rows.push(row);
@@ -487,8 +495,9 @@ export class Investigation {
     } else {
       const network = snapshot.networkById.get(args.id);
       const console = snapshot.consoleById.get(args.id);
-      if (!network && !console) fail('UNKNOWN_ENTRY', 'Unknown investigation evidence');
-      if (args.view === 'detail') result = network ? networkDetail(network) : consoleDetail(console);
+      const socket = snapshot.websocket.find(row => row.id === args.id);
+      if (!network && !console && !socket) fail('UNKNOWN_ENTRY', 'Unknown investigation evidence');
+      if (args.view === 'detail') result = socket ?? (network ? networkDetail(network) : consoleDetail(console));
       else {
         if (!network) fail('INVALID_ARGUMENT', 'Body and shape views require HTTP evidence');
         const body = args.view.startsWith('request') ? network.requestJson : network.responseJson;
@@ -504,7 +513,8 @@ export class Investigation {
   selection(args, owned, owner) {
     const { snapshot, check } = this.#snapshot(args.snapshotId, owned, owner);
     const ids = new Set(args.evidenceIds);
-    for (const id of ids) if (!snapshot.networkById.has(id) && !snapshot.consoleById.has(id)) {
+    const websocket = snapshot.websocket.filter(row => ids.has(row.id)).map(row => socketView(row, args.bodies));
+    for (const id of ids) if (!snapshot.networkById.has(id) && !snapshot.consoleById.has(id) && !websocket.some(row => row.id === id)) {
       fail('UNKNOWN_ENTRY', 'Unknown investigation evidence');
     }
     const entries = snapshot.network.filter(row => ids.has(row.id));
@@ -513,10 +523,10 @@ export class Investigation {
       return { ...detail, relatedRequests: detail.relatedRequests.filter(link => ids.has(link.id)) };
     });
     const { dropped, withheld, incomplete, omitted } = snapshot.coverage;
-    const counts = { httpEntries: entries.length, consoleEntries: console.length, webSocketFrames: 0,
+    const counts = { httpEntries: entries.length, consoleEntries: console.length, webSocketFrames: websocket.reduce((sum, row) => sum + row.frames.length, 0),
       dropped: dropped.network + dropped.console, withheld: withheld.network + withheld.console, incomplete,
-      omitted: omitted.network + omitted.console };
+      omitted: omitted.network + omitted.console + (omitted.websocket ?? 0) };
     return { check, page: snapshot.page, capturedAt: snapshot.capturedAt, entries, counts,
-      index: { formatVersion: 1, snapshotId: snapshot.id, coverage: snapshot.coverage, console } };
+      index: { formatVersion: 1, snapshotId: snapshot.id, coverage: snapshot.coverage, console, ...(websocket.length ? { websocket } : {}) } };
   }
 }

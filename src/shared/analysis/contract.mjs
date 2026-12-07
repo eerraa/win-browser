@@ -22,8 +22,8 @@ const catalog = Object.freeze({
   help: 'List the analysis actions.',
   status: 'Report the engine, companion state, capabilities and the local clock.',
   report: 'op:"export" with tabId publishes a local HTTP report; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. op:"verify" and op:"open" read a report by reportId, including reports a person copied to analysis-library.',
-  snapshot: 'Copy owned Camoufox network and console evidence. bodies:true adds masked JSON and error bodies, sources:true resolves local source maps. caseId keeps the snapshot in a case; run marks a reproduction attempt.',
-  list: 'Page through network or console evidence in a snapshot. Search masked fields and captured JSON with filter.text. Network filters also include path, method, status, type, correlation, errorCode. Console also accepts level.',
+  snapshot: 'Copy owned Camoufox HTTP, WebSocket and console evidence. bodies:true adds masked JSON and error bodies, sources:true resolves local source maps. caseId keeps the snapshot in a case; run marks a reproduction attempt.',
+  list: 'Page through network, websocket or console evidence in a snapshot. Search masked fields and captured JSON with filter.text. Network filters also include path, method, status, type, correlation, errorCode. Console also accepts level.',
   get: 'Read evidence by id from a snapshot, a case or a report. HTTP views: detail, requestShape, responseShape, requestBody, responseBody.',
   compare: 'Compare two HTTP records. With caseId the records may come from different tabs and sessions, and scope:"snapshots" compares two whole snapshots.',
   source: 'Read the frozen mapping status and positions for a stackFrame from console detail. contextLines adds a masked excerpt when the map has one.',
@@ -60,6 +60,7 @@ const filters = {
     status: { anyOf: [int(100, 599), string(3, { pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' })] }, type: string(64),
     correlation: string(256), errorCode: string(64), text: string(512) }),
   console: object({ text: string(512), level: select('error', 'warn', 'warning', 'info', 'log', 'debug') }),
+  websocket: object({ text: string(512) }),
 };
 const run = object({ variant: select('baseline', 'fault', 'fixed'), attempt: int(1, 20),
   procedure: string(20000), summary: string(300) }, ['variant', 'attempt']);

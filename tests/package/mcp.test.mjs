@@ -394,6 +394,15 @@ for (const engine of ['camoufox', 'electron']) {
     await waitForAnalysis(async () => (dataOf(await enabled.call({ action: 'network', tabId })).rows ?? [])
       .some(row => row.u?.includes('/json?') && row.s === 200 && !row.st), 'completed JSON request');
     assert.equal(dataOf(await analyze(enabled, { action: 'status' })).companionState, 'running');
+    if (engine === 'camoufox') {
+      const { snapshotId } = dataOf(await analyze(enabled, { action: 'snapshot', tabId, bodies: true }));
+      const sockets = dataOf(await analyze(enabled, { action: 'list', snapshotId, kind: 'websocket' }));
+      assert.equal(sockets.rows.length, 1);
+      const socket = dataOf(await analyze(enabled, { action: 'get', snapshotId, id: sockets.rows[0].id }));
+      assert.ok(socket.sent >= 1 && socket.received >= 1);
+      assert.ok(socket.frames.some(frame => frame.omitted === 'unstructured'));
+      assert.doesNotMatch(JSON.stringify(socket), /WS_PAYLOAD|WS_URL/);
+    }
     const exported = await analyze(enabled, { ...report, tabId, _channel: 'stale' });
     assert.equal(Boolean(exported.isError), false, textOf(exported));
     const result = dataOf(exported);

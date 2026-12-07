@@ -12,7 +12,7 @@ procedure changes.
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
 | `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 47 | `node_modules` | no |
-| `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 282 | `node_modules` | no |
+| `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 283 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 33 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
@@ -205,7 +205,7 @@ from evidence and comparisons and unknown in the HAR.
 | Layer | Checks |
 | --- | --- |
 | Core units | `tests/shared/contract.test.mjs`: action shapes, capability refusals, instruction budget, R23 registrations |
-| Browser units | `tests/browser/investigation.test.mjs`: masked snapshot text search, normalized cursors, immutable evidence after recorder eviction, byte budgets, masked comparisons, Firefox stack normalization, late-event attribution, unchanged `browse` rows, map bounds, linked-path refusals; body and file work cancelled and snapshot publication blocked across privacy, navigation and eviction boundaries and for temporary sessions |
+| Browser units | `tests/browser/investigation.test.mjs`: socket snapshot isolation and frame samples, masked snapshot text search, normalized cursors, immutable evidence after recorder eviction, byte budgets, masked comparisons, Firefox stack normalization, late-event attribution, unchanged `browse` rows, map bounds, linked-path refusals; body and file work cancelled and snapshot publication blocked across privacy, navigation and eviction boundaries and for temporary sessions |
 | Live Camoufox | `tests/live/investigation.test.mjs`: exact original coordinates, zero source-map network requests, distinct missing and ambiguous sources; snapshot creation interrupted by toolbar Stop and `browse` handoff, then toolbar Resume re-reads completed evidence |
 | Live Electron | `tests/live/analysis.test.mjs`: the HTTP bundle and capability behavior |
 | Fresh packaged MCP | `tests/package/mcp.test.mjs`: browser interaction, compare, source resolution, evidence retrieval and selected publication over stdio; opted-out discovery, a second connection, Stop and handoff refusals (clicked on the fixture's real toolbar), the Electron capability refusal beside R23 export |

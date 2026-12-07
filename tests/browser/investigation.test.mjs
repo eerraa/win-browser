@@ -121,6 +121,38 @@ test('snapshot detail preserves separately reported Set-Cookie flags without coo
   assert.doesNotMatch(JSON.stringify(detail), /private_name|SECRET|PRIVATE/);
 });
 
+test('socket snapshots freeze frame counts and masked samples across close, selection and privacy changes', async () => {
+  const f = fixture();
+  const emit = (name, params = {}) => f.record('Page.webSocket' + name, { wsid: 'ws1', ...params });
+  const base = Date.now();
+  emit('Created', { requestURL: 'wss://fixture.test/socket?token=SECRET', timestamp: base });
+  emit('Opened', { timestamp: base + 1 });
+  for (let i = 0; i < 12; i++) emit('FrameReceived', { opcode: 1, data: '{"visible":"hello","token":"SECRET"}' });
+  const { snapshotId } = await f.capture({ bodies: true });
+  const { rows } = f.list(snapshotId, 'websocket', { filter: { text: 'hello' } });
+  assert.equal(rows.length, 1);
+  const id = rows[0].id;
+  const get = () => f.read({ action: 'get', snapshotId, id });
+  assert.equal(get().openedAt, base + 1);
+  assert.equal(get().closedAt, null);
+  assert.equal(get().received, 12);
+  assert.equal(get().omittedFrames, 2);
+  assert.equal(get().frames.length, 10);
+  assert.match(get().frames[0].text, /redacted/);
+  assert.doesNotMatch(JSON.stringify(get()), /SECRET/);
+  const selected = bodies => f.manager.selection({ snapshotId, evidenceIds: [id], bodies }, f.owned, f.caller.sessionId);
+  assert.equal(selected(false).index.websocket[0].frames[0].text, undefined);
+  assert.equal(selected(true).counts.webSocketFrames, 10);
+  emit('Closed', { timestamp: base + 50, error: 'SECRET' });
+  assert.equal(get().closedAt, null);
+  const after = await f.capture();
+  const closed = f.list(after.snapshotId, 'websocket').rows[0];
+  assert.equal(closed.closedAt, base + 50);
+  assert.equal(closed.closeError, 'engine-error');
+  f.page.presentation.mode = 'draining';
+  assert.throws(get);
+});
+
 test('investigation pagination is stable after recorder eviction and cursor filters are normalized', async () => {
   const f = fixture();
   for (let i = 0; i < 205; i++) {

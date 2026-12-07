@@ -293,7 +293,7 @@ export class AnalysisExporter {
         capturedAt: snapshot.capturedAt, files: selected ? ['har.json', 'evidence.json'] : webSocketFrames ? ['har.json', 'ws.ndjson'] : ['har.json'],
         capabilities, redaction: 'best-effort', counts, limits: {
           httpEntries: selected ? INVESTIGATION_LIMITS.rows : L.httpEntries,
-          webSocketConnections: selected ? 0 : L.webSocketConnections, framesPerConnection: selected ? 0 : L.framesPerConnection,
+          webSocketConnections: L.webSocketConnections, framesPerConnection: L.framesPerConnection,
           bodyBytes: L.bodyBytes, bundleBytes: L.bundleBytes, recorderUrlChars: DEVTOOLS_LIMITS.storedURL,
           recorderRequestBodyChars: DEVTOOLS_LIMITS.requestBody, earlyWorkerTrafficMayBeMissing: true,
         } };

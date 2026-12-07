@@ -365,6 +365,7 @@ export class CamoufoxRecorder {
       return;
     }
     if (event === 'opened') {
+      entry.ws.openedAt = wall;
       if (params.effectiveURL) entry.url = clip(redactURL(params.effectiveURL), L.storedURL);
       entry.s = 101;
       entry.statusText = 'Switching Protocols';
@@ -412,6 +413,9 @@ export class CamoufoxRecorder {
       return;
     }
     if (event === 'closed') {
+      entry.ws.closedAt = wall;
+      if (params.error) entry.ws.closeError = ['NS_ERROR_NET_RESET', 'NS_ERROR_NET_TIMEOUT', 'NS_ERROR_CONNECTION_REFUSED']
+        .includes(params.error) ? params.error : 'engine-error';
       entry.st = params.error ? 'fail' : 'done';
       if (params.error) entry.err = clip(params.error, 100);
       this.#websockets.delete(wsid);
