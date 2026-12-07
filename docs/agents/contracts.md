@@ -298,6 +298,8 @@ The operator starts a standalone listener on IPv4 loopback with a fixed IPv4 loo
 
 An optional final new `.har` filename saves up to 100 terminal outcomes observed before stop. Publish the HAR on clean shutdown without replacing a file. It includes projected URL, original method, upstream status, observed byte counts, elapsed time and a count of additional omitted outcomes. Headers and bodies are excluded from the saved representation.
 
+A new `.zip` filename publishes the same projected HAR as one authenticated WinZip AES-256 member named `session.har`. Read one newline-terminated nonempty password of at most 1024 bytes on piped stdin before binding. Keep stdin open while capturing and end it to publish. Encrypt the in-memory HAR before creating any output file. `--archive open` restores the projected HAR.
+
 Each accepted request writes one JSON outcome with method, upstream status or null, completion, observed entity-byte counts and elapsed milliseconds. A generated 502 has no upstream status. Logging excludes URLs, field values and bodies. The process admits up to 64 concurrent connections. When output is backpressured it returns 503 to new requests until the reader catches up. End standard input or stop the launcher to close the listener and its active connections.
 
 ## Encrypted session files

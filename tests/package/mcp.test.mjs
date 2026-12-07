@@ -289,6 +289,65 @@ test('packaged HTTPS reverse capture uses the supplied TLS identities and publis
   assert.equal(JSON.parse(saved).log.entries[0].request.url, 'https://127.0.0.1:' + app.address().port + '/tls');
 });
 
+test('packaged reverse capture seals projected live results and reopens with the piped password', { timeout: 15000 }, async t => {
+  const context = await connectionEnvironment(t);
+  const file = name => path.join(context.directory, name);
+  const password = 'fixture-password';
+  const app = http.createServer((_req, res) => res.writeHead(201, { 'set-cookie': 'sample=PRIVATE' }).end('PRIVATE'));
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => { app.closeAllConnections(); app.close(); });
+
+  function launch(args) {
+    const child = spawn(executable, args, { stdio: 'pipe', windowsHide: true });
+    const done = new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject); });
+    t.after(() => {
+      child.stdin.end();
+      if (child.exitCode === null) child.kill();
+    });
+    child.stderr.resume();
+    return { child, done };
+  }
+
+  const args = ['--reverse-http', '0', String(app.address().port)];
+  const invalid = launch([...args, file('invalid.zip')]);
+  invalid.child.stdout.resume();
+  invalid.child.stdin.end('\n');
+  assert.notEqual(await invalid.done, 0);
+  await assert.rejects(stat(file('invalid.zip')), { code: 'ENOENT' });
+
+  const capture = launch([...args, file('sealed.zip')]);
+  const lines = createInterface({ input: capture.child.stdout })[Symbol.asyncIterator]();
+  capture.child.stdin.write(password.slice(0, 5));
+  capture.child.stdin.write(password.slice(5) + '\r\n');
+  const ready = JSON.parse((await lines.next()).value);
+  assert.match(ready.listening, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const response = await fetch(ready.listening + '/sample?token=PRIVATE');
+  assert.equal(await response.text(), 'PRIVATE');
+  const row = JSON.parse((await lines.next()).value);
+  assert.equal(row.status, 201);
+  await assert.rejects(stat(file('sealed.zip')), { code: 'ENOENT' });
+  capture.child.stdin.end();
+  assert.equal(await capture.done, 0);
+  assert.deepEqual((await readdir(context.directory)).filter(name => /\.(har|zip)$/i.test(name)), ['sealed.zip']);
+  assert.doesNotMatch(await readFile(file('sealed.zip'), 'utf8'), /fixture-password|PRIVATE|sample\?token|https?:\/\/127/);
+
+  async function open(pass) {
+    const attempt = launch(['--archive', 'open', file('sealed.zip'), file('restored.har')]);
+    attempt.child.stdout.resume();
+    attempt.child.stdin.end(pass + '\n');
+    return attempt.done;
+  }
+  assert.notEqual(await open('incorrect'), 0);
+  await assert.rejects(stat(file('restored.har')), { code: 'ENOENT' });
+  assert.equal(await open(password), 0);
+  const published = await readFile(file('restored.har'), 'utf8');
+  assert.doesNotMatch(published, /PRIVATE|token=|set-cookie/);
+  const { log } = JSON.parse(published);
+  assert.equal(log.entries.length, 1);
+  assert.ok(log.entries[0].request.url.endsWith('/sample'));
+  assert.equal(log.entries[0].response.status, 201);
+});
+
 test('packaged human-control capture displays the indicator and returns only observed method and status', { timeout: 60000 }, async t => {
   const gates = new Map();
   const seen = new Set();

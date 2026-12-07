@@ -7,7 +7,8 @@ const LIMIT = 32 * 1024 * 1024;
 const ZIP_LIMIT = LIMIT + 1024 * 1024;
 const types = new Set(['.har', '.saz']);
 
-async function seal(bytes, extension, password) {
+export async function sealSessionBytes(bytes, extension, password) {
+  if (bytes.length > LIMIT || !types.has(extension) || !password?.length) throw new Error('Invalid session archive');
   const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
   await writer.add('session' + extension, new Uint8ArrayReader(bytes), { rawPassword: password, encryptionStrength: 3 });
   return writer.close();
@@ -48,6 +49,6 @@ export async function sessionFile(op, source, destination, password) {
   }
   const { input: bytes } = await readOperatorFile(path.dirname(input), path.basename(input), op === 'seal' ? LIMIT : ZIP_LIMIT);
   if (!bytes) throw new Error('Session unavailable or over limit');
-  const result = op === 'seal' ? await seal(bytes, extension, password) : await unseal(bytes, extension, password);
+  const result = op === 'seal' ? await sealSessionBytes(bytes, extension, password) : await unseal(bytes, extension, password);
   await publishNewFile(output, result);
 }
