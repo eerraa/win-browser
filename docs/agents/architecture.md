@@ -53,8 +53,8 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | --- | --- | --- |
 | `src/mcp/` | MCP stdio server, `browse`/`analyze` schemas, result text, gateway | `shared/` only, so the MCP bundle carries no engine code |
 | `src/companion/` | named-pipe RPC server and one entry per engine | `browser/`, `shared/` |
-| `src/browser/electron/` | Electron engine: host, CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
-| `src/browser/camoufox/` | Camoufox engine: host, Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
+| `src/browser/electron/` | Electron host (profiles), CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
+| `src/browser/camoufox/` | Camoufox host (profiles), Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
 | `src/browser/common/` | engine-neutral host helpers, lanes, settle, signals, native requests, redaction | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
 | `src/browser/perception/` | walker source and the pure text projection | `common/redact.mjs` only |
 | `src/browser/devtools/` | DevTools recording and reads for both engines | `common/`, `shared/` |
@@ -85,7 +85,8 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 
 | Path | Role | Key symbols |
 | --- | --- | --- |
-| `host.mjs` | pages, ownership, automation mode and one-way downgrade, action dispatch, perception and results, refs, signals, handoff and resume, popups, downloads, dialog and file-picker requests, human DevTools, revoke | `BrowserHost`: `execute`, `analyze`, `status`, `#run`, `#read`, `#perceive`, `#present`, `#validate`, `#validatePoint`, `#perform`, `#handoff`, `#resume`, `#registerPage`, `#createPage`, `#profile`, `#nativeDialog`, `#nativeFilePicker`, `#revoke` |
+| `host.mjs` | Connection composition and `browse` dispatch | `BrowserHost` |
+| `profiles.mjs` | Profile binding, session lifecycle, runtime ownership and cleanup | `ProfileSessions` |
 | `frames.mjs` | CDP attach, frame tree (at most `FRAME_CAP` frames; setup failures become unavailable frames), walker installation, per-frame snapshots, quiet probes outside the execution fence, targeting and hit chain, dispatch guard, sensitive checks, paint-holding wait, native mode with focus emulation, page-world contexts, DevTools event forwarding | `FrameDriver`: `snapshot`, `quiet`, `describe`, `inspectTarget`, `resolveObject`, `inView`, `pointFor`, `hitChain`, `armGuard`, `disarmGuard`, `sensitivePresent`, `privatize`, `inputReady`, `setNativeMode`, `evaluateUser`, `devtoolsCommand`, `devtoolsFlush`; `FRAME_CAP`, `INPUT_BINDING` |
 | `cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
 | `presentation.mjs` | one window per page (toolbar, page view, shield), mode machine, toolbar IPC, en/ko strings, occlusion | `PagePresentation`, `TOOLBAR_HEIGHT`, `STRINGS` |
@@ -102,7 +103,8 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 
 | Path | Role | Key symbols |
 | --- | --- | --- |
-| `host.mjs` | multi-runtime host for the `browse` contract: per-profile `CamoufoxProcess` runtimes for named persistent profiles, temporary `BrowserContext` sessions, perception, refs, signals, DevTools with privacy windows, elevated mode with persisted preference and one-way Revert, native dialogs, `analyze` routing | `CamoufoxHost` |
+| `host.mjs` | Connection composition and `browse` dispatch | `CamoufoxHost` |
+| `profiles.mjs` | Profile binding, session lifecycle, runtime ownership and cleanup | `ProfileSessions` |
 | `juggler.mjs` | NUL-delimited Juggler pipe transport and process lifecycle (`-wait-for-browser`, `CAMOU_CONFIG_*`, `CAMOU_PREFS_*`, ephemeral loopback RDP port) | `CamoufoxProcess`, `JugglerTransport`, `chunkCamouEnv`, `defaultCamouConfig`, `defaultCamouPrefs` |
 | `driver.mjs` | frame driver over Juggler and RDP with the `FrameDriver` seam of `electron/frames.mjs`: isolated walker, eval and DevTools worlds, trusted-input binding, iframe owner mapping, per-frame snapshots, points, hit chain, dispatch guard, element inspection, performance, dialogs | `CamoufoxFrameDriver`, `FRAME_CAP`, `INPUT_BINDING` |
 | `rdp.mjs` | local Firefox RDP client: `console` expressions, page-world evaluate, `inspect` rules and listeners, worker and service-worker network events, lazy headers and bodies, `chromeEval` for the toolbar | `FirefoxRdpTransport`, `FirefoxRdpClient` |
@@ -194,11 +196,11 @@ Files are under `src/browser/electron/`.
 
 | Concern | Hook | File |
 | --- | --- | --- |
-| Page creation | `WebContentsView` with the caller's `session.fromPath(profiles/<hash>)` or an owned temporary `session.fromPartition` | `host.mjs` `#createPage`, `#profile`, `#newProfile` |
-| Temporary session cleanup | `clearData`, `clearAuthCache`, `clearCodeCaches`, `clearHostResolverCache`, `closeAllConnections` after its contents are destroyed | `host.mjs` `#disposeSession` |
+| Page creation | `WebContentsView` with the caller's `session.fromPath(profiles/<hash>)` or an owned temporary `session.fromPartition` | `host.mjs` `#createPage`, `profiles.mjs` `profile` and `newProfile` |
+| Temporary session cleanup | `clearData`, `clearAuthCache`, `clearCodeCaches`, `clearHostResolverCache`, `closeAllConnections` after its contents are destroyed | `profiles.mjs` `disposeSession` |
 | Popups | `setWindowOpenHandler` → `createWindow` adopts Chromium's contents | `host.mjs` `#registerPage` |
 | Navigation guard | page `will-frame-navigate` → `pageURL`; chrome documents block all navigation | `host.mjs`, `presentation.mjs` |
-| Downloads | `will-download` → `downloads/<hash>/<uuid>-<name>` | `host.mjs` `#profile` |
+| Downloads | `will-download` → `downloads/<hash>/<uuid>-<name>` | `profiles.mjs` `newProfile` |
 | CDP | `webContents.debugger` 1.3: `Page.javascriptDialogOpening/Closed`, `Page.fileChooserOpened`, `Input.*`, `DOM.*`, `Runtime.*` | `frames.mjs` |
 | CDP DevTools recording | page and iframe sessions at the start of `enable` (before `Runtime.enable`), workers after their startup release: `Network.enable` with the buffers in `DEVTOOLS_LIMITS`, `Log.enable`, `Performance.enable` (main), `Runtime.enable` (workers); `Runtime.discardConsoleEntries` every `DEVTOOLS_LIMITS.discardEvery` console events; one `Runtime.getIsolateId` round trip per session (`devtoolsFlush`) before a return | `frames.mjs` `#record`, `devtoolsFlush`, `onMessage`; `src/browser/devtools/recorder.mjs` |
 | CDP DevTools reads | `Runtime.evaluate` (`throwOnSideEffect`), `Network.getResponseBody`, `Performance.getMetrics`, `Page.createIsolatedWorld`; `inspect`: `DOM.describeNode`, lazy `CSS.enable`, `DOM.getDocument`, `DOM.pushNodesByBackendIdsToFrontend`, `CSS.getMatchedStylesForNode`, `DOM.resolveNode`, `DOMDebugger.getEventListeners` | `src/browser/devtools/reads.mjs` through `FrameDriver.devtoolsCommand`/`send` |
@@ -223,8 +225,8 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient.eagerRead` | Firefox eager evaluation returns `{type:'undefined'}` without an exception when it aborts on a side effect, so an `undefined` result is probed before it is reported. |
 | `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient.pageEvaluate` | Camoufox isolates Juggler `Runtime.evaluate` worlds from page globals, so `world:"page"` goes through the RDP console actor. |
 | `src/browser/camoufox/host.mjs` | `#createPage` | The RDP watcher attaches before the first navigation, otherwise worker network and eager console reads miss the first load. |
-| `src/browser/camoufox/host.mjs` | `#bindPersistentProfile` | The per-slug reservation and capacity check run synchronously before any `await`, so concurrent binds cannot race past the cap. |
-| `src/browser/camoufox/host.mjs` | `#closeProfileSession` | A persistent profile's `.lock` is released only after the process exit is confirmed, because Firefox allows one process per profile. |
+| `src/browser/camoufox/profiles.mjs` | `bindPersistentProfile` | The per-slug reservation and capacity check run synchronously before any `await`, so concurrent binds cannot race past the cap. |
+| `src/browser/camoufox/profiles.mjs` | `closeProfileSession` | A persistent profile's `.lock` is released only after the process exit is confirmed, because Firefox allows one process per profile. |
 | `src/browser/camoufox/driver.mjs` | `CamoufoxFrameDriver` | Page-scoped Juggler events go to the recorder with an undefined session id, so main-frame records carry no `in` and child-frame records `in:'iframe'`, as on Electron. |
 | `src/browser/camoufox/presentation.mjs` | Disconnect confirmation | Gecko's `confirmEx` always maps Escape and window close to `BUTTON_POS_1`; making it the default too means Enter, Escape and × cancel and only a click on Disconnect (button 0) revokes. |
 | `src/browser/camoufox/presentation.mjs` | `buildChromeToolbarBootstrap`, `ChromeToolbarClient` | The bootstrap is idempotent per token: a second evaluation by the same client returns the existing toolbar's mount count instead of rebuilding it, so a retry after a lost RDP reply keeps the toolbar and its SSE stream. |
@@ -235,8 +237,8 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/devtools/protocol.mjs` | `jugglerTimings` | Firefox channel timestamps are absolute microseconds; zero marks an unavailable endpoint even when the other endpoint is set. |
 | `src/browser/devtools/evidence.mjs` | `firefoxStack` | `SavedFrame.formatStack` positions are one-based UTF-16; Juggler `ScriptLocation` is zero-based. |
 | `src/browser/devtools/reads.mjs` | `generatedScriptBytes`, `responseBody` | Juggler `ResponseStorage` returns content-decoded bytes as base64 or marks the entry evicted; it does no charset decoding. |
-| `src/browser/camoufox/host.mjs` | `#withProfileRuntime` | `coord.activeOps++` and `#cancelProfileIdle` run before the first await, because an idle retirement queued in between would retire the runtime the caller is about to use. |
-| `src/browser/camoufox/host.mjs` | `#replayPermissionGrants` | `Browser.grantPermissions` grants live only in the running Camoufox process, so a woken or AC18-respawned runtime replays the `allow` grants of the same owner and profile that policy still permits. |
+| `src/browser/camoufox/profiles.mjs` | `withProfileRuntime` | `coord.activeOps++` and `#cancelProfileIdle` run before the first await, because an idle retirement queued in between would retire the runtime the caller is about to use. |
+| `src/browser/camoufox/profiles.mjs` | `#replayPermissionGrants` | `Browser.grantPermissions` grants live only in the running Camoufox process, so a woken or AC18-respawned runtime replays the `allow` grants of the same owner and profile that policy still permits. |
 | `src/browser/camoufox/juggler.mjs` | `CamoufoxProcess.start` | `MOZ_DISABLE_SAFE_MODE_KEY=1` is set because a Shift key held in another app while Camoufox launches otherwise opens Firefox Safe Mode. |
 | `src/browser/camoufox/juggler.mjs` | `CamoufoxProcess.start` | `CAMOU_CONFIG_1` is always set, hardened runner included, because without it Camoufox runs its full fallback probe in the parent and first content process (+3.2 s cold boot). |
 | `src/browser/camoufox/rdp.mjs` | `FirefoxRdpClient#onEvent` | An `evaluationResult` can arrive in the same TCP chunk as its `evaluateJSAsync` reply, before the waiter is registered, so unmatched results are buffered by `resultID` (`#earlyEvalResults`). |

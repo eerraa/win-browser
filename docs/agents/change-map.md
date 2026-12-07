@@ -8,7 +8,7 @@ Update when: a symbol named here is renamed, moved or removed, or a request gain
 a rule to keep.
 
 `E` = `src/browser/electron/`, `C` = `src/browser/camoufox/`, as in the `AGENTS.md` Edit
-table. "Both hosts" means `E/host.mjs` and `C/host.mjs`. R11, R15, R16, R20 and R26 have no
+table. "Both hosts" means `E/host.mjs` and `C/host.mjs`. R11, R15, R16 and R20 have no
 steps here.
 
 ## R1 `browse` action or argument
@@ -112,7 +112,7 @@ steps here.
 - Uploads: `E/host.mjs` `#nativeFilePicker`, `#validateFiles`, upload in `#perform`;
   `E/frames.mjs` `Page.fileChooserOpened`; `C/host.mjs` `#nativeFilePicker`, `#validateFiles`.
   Both hosts validate through `src/browser/common/host-common.mjs` `validateUploadFiles`.
-- Downloads: `E/host.mjs` `#newProfile` (`will-download`); `C/host.mjs` `#withProfileRuntime`
+- Downloads: `E/profiles.mjs` `newProfile` (`will-download`); `C/profiles.mjs` `withProfileRuntime`
   (`downloadOptions`) and `#onJugglerMessage` (`Browser.downloadCreated`,
   `Browser.downloadFinished`). Request registry: `src/browser/common/requests.mjs`
   `BrowserRequests`.
@@ -139,8 +139,8 @@ steps here.
 
 ## R7 Profiles, data directories, connection lifetime
 
-- Edit: `E/host.mjs` `#profile`, `#newProfile`; `C/host.mjs` `#defaultProfile`,
-  `#bindPersistentProfile`, `#withProfileRuntime`, `#retireIdleProfile`, `#closeProfileSession`;
+- Edit: `E/profiles.mjs` `profile`, `newProfile`; `C/profiles.mjs` `defaultProfile`,
+  `bindPersistentProfile`, `withProfileRuntime`, `#retireIdleProfile`, `closeProfileSession`;
   `src/shared/paths.mjs` (`pluginData`, `connectionPaths`, `persistentProfilesEnabled`);
   `src/shared/profile-lock.mjs` (`resolveOwnedProfileDir`, `acquireProfileLock`,
   `releaseProfileLock`, `inspectProfiles`); `src/companion/main.mjs` (`userData`,
@@ -277,13 +277,13 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - API: R1. The public `sessionId` is a browser `ctx<n>` handle, never the authenticated caller's
   `sessionId`. Only `open` and `close_session` select a browser session; tab actions keep `tabId`
   as their sole selector.
-- Electron storage and lifecycle: `E/host.mjs` `#newProfile`, `#profile`, `#selectedSession`,
-  `#sessionInfo`, `#disposeSession`, `#assertSessionCreation`, `#createPage`, `#registerPage`,
+- Electron storage and lifecycle: `E/profiles.mjs`, `E/host.mjs` `newProfile`, `profile`, `selectedSession`,
+  `sessionInfo`, `disposeSession`, `assertSessionCreation`, `#createPage`, `#registerPage`,
   `#execute`, `close`. Preserve the default `session.fromPath` and its existing directory.
   Temporary profiles use unique non-persistent partitions; popups inherit the exact profile.
-- Camoufox storage and lifecycle: `C/host.mjs` `#newProfile`, `#defaultProfile`,
-  `#bindPersistentProfile`, `#selectedSession`, `#sessionInfo`, `#assertSessionMutationAllowed`,
-  `#closeProfileSession`, `#createPage`, `#registerPage`; one Juggler `BrowserContext` per session;
+- Camoufox storage and lifecycle: `C/profiles.mjs`, `C/host.mjs` `newProfile`, `defaultProfile`,
+  `bindPersistentProfile`, `selectedSession`, `sessionInfo`, `assertSessionMutationAllowed`,
+  `closeProfileSession`, `#createPage`, `#registerPage`; one Juggler `BrowserContext` per session;
   named persistent profiles lock through `src/shared/profile-lock.mjs` (D32).
 - Close fences the profile synchronously, closes its pages, cancels its downloads, clears session
   data, auth, caches and connections in bounded stages and reports every failure. Re-check
@@ -431,3 +431,7 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - Keep: `contracts.md` Analysis (Exports, Investigations, Cases). Record every
   new evidence kind with `source` and `layer`, and every derived result with `algorithm`,
   `inputs` and `references`, so `verifyReport` can recompute it.
+
+## R26 Move or split a module
+
+Keep host entry points stable for companion imports and test hooks. Move state with its owner and run the owning engine fixtures after each split. Find host services in the engine tables in `architecture.md` Module map.

@@ -1,4 +1,3 @@
-import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { FenceQueue } from '../common/queue.mjs';
 import { bounded, pause } from '../../shared/async.mjs';
@@ -6,7 +5,6 @@ import { BrowserPolicy, camoufoxCapabilities } from '../../shared/policy.mjs';
 import { BrowserRequests } from '../common/requests.mjs';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
 import { DevToolsRecorder } from '../devtools/recorder.mjs';
-import { PrivacyWindows } from '../devtools/privacy.mjs';
 import { responseBody } from '../devtools/reads.mjs';
 import { AnalysisExporter } from '../analysis/export.mjs';
 import { Cases } from '../analysis/cases.mjs';
@@ -19,47 +17,42 @@ import { armNavigation, settle } from '../common/settle.mjs';
 import { CONTROL_SIGNALS, SignalQueue } from '../common/signals.mjs';
 import { runScript } from '../runner/run.mjs';
 import {
-  BrowserHostError, devtoolsActions, fail, freshId, inputActions, keys, matchesTarget, pageURL, RUN_BOUNDS, validateArgs,
+  BrowserHostError, devtoolsActions, fail, freshId, inputActions, keys, matchesTarget, pageURL, RUN_BOUNDS,
+  validateArgs,
 } from '../../shared/contract.mjs';
 import { saveUserPreferences } from '../../shared/preferences.mjs';
-import { acquireProfileLock, inspectProfiles, releaseProfileLock, slugFromDirName } from '../../shared/profile-lock.mjs';
+import { inspectProfiles, slugFromDirName } from '../../shared/profile-lock.mjs';
 import {
-  assertDescribedRef, assertLiveCaller, buildDialogFirst, buildPendingUncertain, buildUnobserved, canElevate,
-  classifyRunError, clipText, drainPageSignals, failStaleRef, hash, hostOf, lookupLiveRef, MAX_SESSION_TABS,
-  MAX_TEMPORARY_SESSIONS, MIN_POINT_OPACITY, NATIVE_REQUEST_ACK_GRACE_MS, ownerPages, presentModel, releaseClosedPage,
-  resolveFrameRef, retirePerceivedRefs, RETURN_TIMEOUT_MS, SHORT_PROBE_ACTIONS, SHORT_SETTLE, tagNotDispatchedError,
-  TILE, validateUploadFiles, waitForCondition,
+  assertDescribedRef, assertLiveCaller, buildDialogFirst, buildPendingUncertain, buildUnobserved,
+  canElevate, classifyRunError, clipText, drainPageSignals, failStaleRef, hostOf, lookupLiveRef,
+  MAX_SESSION_TABS, MAX_TEMPORARY_SESSIONS, MIN_POINT_OPACITY, NATIVE_REQUEST_ACK_GRACE_MS, ownerPages,
+  presentModel, releaseClosedPage, resolveFrameRef, retirePerceivedRefs, RETURN_TIMEOUT_MS,
+  SHORT_PROBE_ACTIONS, SHORT_SETTLE, tagNotDispatchedError, TILE, validateUploadFiles, waitForCondition,
 } from '../common/host-common.mjs';
-import { CamoufoxProcess } from './juggler.mjs';
-import { FirefoxRdpClient } from './rdp.mjs';
 import { CamoufoxFrameDriver } from './driver.mjs';
 import { decodePngPixels, pngClipMatchesTile } from './png.mjs';
-import { CamoufoxPresentation, ChromeToolbarClient } from './presentation.mjs';
+import { CamoufoxPresentation } from './presentation.mjs';
 import { createCamoufoxRunnerSandboxFactory } from './runner-sandbox.mjs';
+import { MAX_PERSISTENT_PROFILES, DEFAULT_IDLE_PROFILE_TIMEOUT_MS, ProfileSessions } from './profiles.mjs';
 
-const MAX_PERSISTENT_PROFILES = 8;
-const DEFAULT_IDLE_PROFILE_TIMEOUT_MS = 120000;
 const L = DEVTOOLS_LIMITS;
 
-function mapPermissionKind(kind) {
-  return kind === 'notifications' ? 'notifications' : kind === 'geolocation' ? 'geolocation' : null;
-}
-
 export class CamoufoxHost {
-  #pages = new Map();
-  #profiles = new Map();
-  #sessions = new Map();
-  #runtimes = new Map();
-  #runtimeStartFlights = new Map();
-  #slugCoords = new Map();
-  #profileBindFlights = new Map();
-  #sessionSequence = 0;
+  #connection = {
+    host: this,
+    pages: new Map(),
+    closed: false,
+    revoking: false,
+    closePageRecord: (...args) => this.#closePageRecord(...args),
+    onControlBarAction: (...args) => this.#onControlBarAction(...args),
+    onJugglerMessage: (...args) => this.#onJugglerMessage(...args),
+    ownerPages: (...args) => this.#ownerPages(...args),
+    pause: (...args) => this.#pause(...args),
+  };
   #queue = new FenceQueue();
-  #closed = false;
   #analysis;
   #investigation;
   #cases;
-  #revoking = false;
   #revokeFlight;
   #automationMode = 'standard';
   #configuredAutomationMode = 'standard';
@@ -71,10 +64,7 @@ export class CamoufoxHost {
   #signals = new SignalQueue();
   #tabSequence = 0;
   #snapshotSequence = 0;
-  #permissionGrants = new Map();
   #activeTabId = null;
-  #defaultProfilePersistence = 'ephemeral';
-  #defaultReleaseFlight = Promise.resolve();
   #firstWindowCued = false;
 
   constructor({
@@ -90,6 +80,7 @@ export class CamoufoxHost {
     idleProfileTimeoutMs = undefined,
     createProcess = null, createRdp = null, createRunnerSandbox = null,
   }) {
+    this.#connection.profiles = new ProfileSessions(this.#connection);
     if (typeof dataDir !== 'string' || !path.isAbsolute(dataDir) || typeof onRevokeConnection !== 'function') {
       throw new TypeError('Absolute dataDir and onRevokeConnection are required');
     }
@@ -115,7 +106,7 @@ export class CamoufoxHost {
       this.profilesRoot = null;
       this.persistentProfilesEnabled = false;
     }
-    this.#defaultProfilePersistence = this.persistentProfilesEnabled ? 'persistent-pending' : 'ephemeral';
+    this.#connection.profiles.defaultProfilePersistence = this.persistentProfilesEnabled ? 'persistent-pending' : 'ephemeral';
     this.executablePath = executablePath;
     this.camoufoxVersion = camoufoxVersion;
     this.headless = headless;
@@ -141,8 +132,8 @@ export class CamoufoxHost {
 
   #canElevate() {
     return canElevate({
-      closed: this.#closed,
-      revoking: this.#revoking,
+      closed: this.#connection.closed,
+      revoking: this.#connection.revoking,
       automationMode: this.#automationMode,
       pinned: this.#automationModePinned,
       reverted: this.#revertedThisConnection,
@@ -151,17 +142,17 @@ export class CamoufoxHost {
   }
 
   status() {
-    const rdpActive = [...this.#runtimes.values()].some(r => !r.closed && r.rdp?.connected);
+    const rdpActive = [...this.#connection.profiles.runtimes.values()].some(r => !r.closed && r.rdp?.connected);
     const namedPersistentSupported = Boolean(this.persistentProfilesEnabled && this.profilesRoot);
     return {
-      state: this.#closed ? 'closed' : this.#revoking ? 'terminating-revocation' : 'connected',
+      state: this.#connection.closed ? 'closed' : this.#connection.revoking ? 'terminating-revocation' : 'connected',
       engine: 'camoufox',
       runtime: `Camoufox ${this.camoufoxVersion}`,
       connectionId: this.connectionId,
       automationMode: this.#automationMode,
-      profilePersistence: this.#defaultProfilePersistence,
-      tabCount: [...this.#pages.values()].filter(p => !p.closed).length,
-      pausedCount: [...this.#pages.values()].filter(p => !p.closed && p.paused).length,
+      profilePersistence: this.#connection.profiles.defaultProfilePersistence,
+      tabCount: [...this.#connection.pages.values()].filter(p => !p.closed).length,
+      pausedCount: [...this.#connection.pages.values()].filter(p => !p.closed && p.paused).length,
       capabilities: camoufoxCapabilities({
         policy: this.policy,
         automationMode: this.#automationMode,
@@ -180,364 +171,6 @@ export class CamoufoxHost {
     };
   }
 
-  #activePersistentCount() {
-    const def = this.#runtimes.get('default');
-    const defCount = def && !def.closed && def.persistence === 'persistent' ? 1 : 0;
-    return defCount + this.#slugCoords.size;
-  }
-
-  #enqueueCoord(coord, fn) {
-    const next = coord.transition.then(fn, fn);
-    coord.transition = next.then(() => {}, () => {});
-    return next;
-  }
-
-  #cancelProfileIdle(coord) {
-    if (coord?.idleTimer) {
-      clearTimeout(coord.idleTimer);
-      coord.idleTimer = null;
-    }
-  }
-
-  #isProfileIdle(profile) {
-    if (!profile || this.#closed || this.#revoking) return false;
-    if (profile.isDefault || profile.persistence !== 'persistent' || profile.state !== 'open') return false;
-    const coord = profile.coord;
-    if (!coord || coord.closing || coord.activeOps > 0) return false;
-    const rt = profile.runtime;
-    if (!rt || rt.closed) return false;
-    if ([...this.#pages.values()].some(p => !p.closed && p.profile === profile)) return false;
-    if (rt.attachWaiters.size > 0 || rt.bufferedAttaches.size > 0) return false;
-    if ([...rt.downloadsByUuid.values()].some(d => d.item?.state === 'progressing')) return false;
-    return true;
-  }
-
-  #scheduleProfileIdle(profile) {
-    if (!profile?.coord || !(this.idleProfileTimeoutMs > 0)) return;
-    const coord = profile.coord;
-    this.#cancelProfileIdle(coord);
-    if (!this.#isProfileIdle(profile)) return;
-    const expectedGen = coord.runtimeGen;
-    coord.idleTimer = setTimeout(() => {
-      coord.idleTimer = null;
-      this.#retireIdleProfile(profile, expectedGen).catch(() => {});
-    }, this.idleProfileTimeoutMs);
-    coord.idleTimer.unref?.();
-  }
-
-  async #retireIdleProfile(profile, expectedGen) {
-    const coord = profile?.coord;
-    if (!coord || this.#closed || this.#revoking) return false;
-    return this.#enqueueCoord(coord, async () => {
-      if (coord.runtimeGen !== expectedGen || !this.#isProfileIdle(profile)) return false;
-      coord.runtimeGen++;
-      const rt = profile.runtime;
-      const disposed = await this.#disposeRuntime(rt, { keepLock: true });
-      if (!disposed.clean) {
-        return false;
-      }
-      profile.runtime = null;
-      coord.runtime = null;
-      profile.runtimeState = 'dormant';
-      return true;
-    });
-  }
-
-  async #replayPermissionGrants(profile, runtime) {
-    const grantPrefix = `${profile.owner}\0${profile.id}\0`;
-    for (const [k, state] of this.#permissionGrants) {
-      if (state !== 'allow' || !k.startsWith(grantPrefix)) continue;
-      const rest = k.slice(grantPrefix.length);
-      const sep = rest.lastIndexOf('\0');
-      if (sep < 0) continue;
-      const origin = rest.slice(0, sep);
-      const kind = rest.slice(sep + 1);
-      const mapped = mapPermissionKind(kind);
-      if (!mapped || !this.policy.permits(kind)) continue;
-      await runtime.proc.send('Browser.grantPermissions', { origin, permissions: [mapped] }).catch(() => {});
-    }
-  }
-
-  async #withProfileRuntime(profile, fn) {
-    const coord = profile?.coord;
-    if (!coord) {
-      const cur = profile?.runtime;
-      if (cur && !cur.closed && cur.proc && !cur.proc.closed) {
-        return fn(cur);
-      }
-      if (profile?.isDefault && profile.state === 'open' && !this.#closed && !this.#revoking) {
-        const liveOnProfile = [...this.#pages.values()].filter(p => !p.closed && p.profile === profile);
-        if (liveOnProfile.length === 0) {
-          const freshRt = await this.#ensureDefaultRuntime();
-          const dlRes = await freshRt.proc.send('Browser.setDownloadOptions', {
-            downloadOptions: { behavior: 'saveToDisk', downloadsDir: profile.downloadDir },
-          }).catch(err => ({ error: err?.message ?? String(err) }));
-          profile.downloadSetupError = dlRes?.error ?? null;
-          profile.runtime = freshRt;
-          profile.persistence = freshRt.persistence;
-          profile.profileSlug = freshRt.profileSlug;
-          profile.runtimeState = 'running';
-          await this.#replayPermissionGrants(profile, freshRt);
-          return fn(freshRt);
-        }
-      }
-      return fn(profile.runtime);
-    }
-    if (this.#closed || this.#revoking) fail('CONNECTION_CLOSED', 'Browser connection is closed or terminating revocation');
-    if (profile.state !== 'open' || coord.closing) fail('CLOSED_SESSION', `Browser session ${profile.id} is ${profile.state}`);
-    coord.activeOps++;
-    this.#cancelProfileIdle(coord);
-    try {
-      const rt = await this.#enqueueCoord(coord, async () => {
-        if (this.#closed || this.#revoking) fail('CONNECTION_CLOSED', 'Browser connection is closed or terminating revocation');
-        if (profile.state !== 'open' || coord.closing) fail('CLOSED_SESSION', `Browser session ${profile.id} is ${profile.state}`);
-        if (profile.runtime && !profile.runtime.closed && profile.runtime.proc && !profile.runtime.proc.closed) {
-          return profile.runtime;
-        }
-        if (!coord.lockHandle) fail('CLOSED_SESSION', `Persistent profile "${profile.profileSlug}" lock is no longer held`);
-        const woken = await this.#startRuntime({
-          key: `profile:${profile.profileSlug}`,
-          profileSlug: profile.profileSlug,
-          strictPersistent: true,
-          existingLockHandle: coord.lockHandle,
-        });
-        const dlRes = await woken.proc.send('Browser.setDownloadOptions', {
-          downloadOptions: { behavior: 'saveToDisk', downloadsDir: profile.downloadDir },
-        }).catch(err => ({ error: err?.message ?? String(err) }));
-        profile.downloadSetupError = dlRes?.error ?? null;
-        profile.runtime = woken;
-        coord.runtime = woken;
-        profile.runtimeState = 'running';
-        coord.runtimeGen++;
-        await this.#replayPermissionGrants(profile, woken);
-        return woken;
-      });
-      return await fn(rt);
-    } finally {
-      coord.activeOps--;
-      this.#scheduleProfileIdle(profile);
-    }
-  }
-
-  async #startRuntime({ key, profileSlug = null, strictPersistent = false, existingLockHandle = null }) {
-    if (this.#closed || this.#revoking) fail('CONNECTION_CLOSED', 'Browser connection is closed or terminating revocation');
-    if (key === 'default') await this.#defaultReleaseFlight;
-    const connProfilesRoot = path.join(this.dataDir, 'profiles');
-    await mkdir(connProfilesRoot, { recursive: true });
-
-    let lockHandle = null;
-    let ownsLockOnFailure = true;
-    let profileDir = null;
-    let persistence = 'ephemeral';
-    let boundSlug = null;
-
-    if (existingLockHandle) {
-      lockHandle = existingLockHandle;
-      ownsLockOnFailure = false;
-      profileDir = existingLockHandle.profileDir;
-      persistence = 'persistent';
-      boundSlug = profileSlug ?? existingLockHandle.slug;
-    } else if (strictPersistent) {
-      if (!this.persistentProfilesEnabled || !this.profilesRoot) {
-        fail('PERSISTENT_PROFILES_DISABLED', 'Persistent profiles are disabled for this connection');
-      }
-      const acquired = await acquireProfileLock(this.profilesRoot, profileSlug, { connectionId: this.connectionId });
-      if (!acquired.ok) {
-        if (acquired.reason === 'busy') {
-          fail('PROFILE_IN_USE', `Persistent profile "${profileSlug}" is currently held by another live browser process`);
-        }
-        fail('PROFILE_IO_ERROR', `Unable to acquire persistent profile "${profileSlug}": ${acquired.error?.message ?? 'I/O error'}`);
-      }
-      lockHandle = acquired;
-      profileDir = acquired.profileDir;
-      persistence = 'persistent';
-      boundSlug = profileSlug;
-      if (key === 'default') this.#defaultProfilePersistence = 'persistent';
-    } else if (this.persistentProfilesEnabled && this.profilesRoot) {
-      const acquired = await acquireProfileLock(this.profilesRoot, this.defaultProfileSlug, { connectionId: this.connectionId });
-      if (acquired.ok) {
-        lockHandle = acquired;
-        profileDir = acquired.profileDir;
-        persistence = 'persistent';
-        boundSlug = this.defaultProfileSlug;
-        this.#defaultProfilePersistence = 'persistent';
-        await writeFile(path.join(connProfilesRoot, 'camoufox.persistent.json'),
-          JSON.stringify({ profileDir, profile: boundSlug, persistent: true }), 'utf8').catch(() => {});
-      } else if (acquired.reason === 'busy') {
-        profileDir = path.join(connProfilesRoot, 'camoufox');
-        await mkdir(profileDir, { recursive: true });
-        persistence = 'ephemeral-busy';
-        boundSlug = null;
-        this.#defaultProfilePersistence = 'ephemeral-busy';
-      } else {
-        fail('PROFILE_IO_ERROR', `Unable to acquire persistent default profile: ${acquired.error?.message ?? 'I/O error'}`);
-      }
-    } else {
-      profileDir = path.join(connProfilesRoot, 'camoufox');
-      await mkdir(profileDir, { recursive: true });
-      persistence = 'ephemeral';
-      boundSlug = null;
-      this.#defaultProfilePersistence = 'ephemeral';
-    }
-
-    const runtime = {
-      key,
-      profileSlug: boundSlug,
-      profileDir,
-      persistence,
-      lockHandle,
-      proc: null,
-      rdp: null,
-      toolbar: null,
-      bySessionId: new Map(),
-      byTargetId: new Map(),
-      byBrowserContext: new Map(),
-      earlyMessages: new Map(),
-      downloadsByUuid: new Map(),
-      attachWaiters: new Map(),
-      bufferedAttaches: new Map(),
-      activeTabId: null,
-      closed: false,
-      closeFlight: null,
-    };
-
-    try {
-      const proc = this.createProcess
-        ? await this.createProcess({
-          profileDir, profileSlug: boundSlug, enableRdp: this.enableRdp, headless: this.headless, locale: this.locale,
-        })
-        : new CamoufoxProcess({
-          executablePath: this.executablePath, profileDir, headless: this.headless,
-          enableRdp: this.enableRdp, locale: this.locale,
-        });
-      runtime.proc = proc;
-      proc.on('message', (method, params, sessionId) => this.#onJugglerMessage(runtime, method, params, sessionId));
-      proc.on('close', () => {
-        runtime.closed = true;
-        for (const p of this.#pages.values()) {
-          if (!p.closed && p.runtime === runtime) {
-            p.connected = false;
-            this.#pause(p, 'presentation-lost');
-          }
-        }
-        try { runtime.toolbar?.close(); } catch {}
-        try { runtime.rdp?.close(); } catch {}
-        if (this.#runtimes.get(runtime.key) === runtime) this.#runtimes.delete(runtime.key);
-        if (!runtime.closeFlight) {
-          if (runtime.key === 'default' && runtime.lockHandle) {
-            const handle = runtime.lockHandle;
-            runtime.lockHandle = null;
-            this.#defaultReleaseFlight = this.#defaultReleaseFlight
-              .catch(() => {})
-              .then(() => releaseProfileLock(handle).catch(() => {}));
-          } else {
-            for (const coord of this.#slugCoords.values()) {
-              if (coord.runtime === runtime) {
-                coord.runtime = null;
-                coord.runtimeGen++;
-                if (coord.profile && coord.profile.state === 'open') {
-                  coord.profile.runtime = null;
-                  coord.profile.runtimeState = 'dormant';
-                }
-              }
-            }
-          }
-        }
-      });
-      await proc.start();
-      if (this.#closed || this.#revoking) {
-        const res = await proc.close().catch(() => ({ exited: false }));
-        if (ownsLockOnFailure && res?.exited !== false) await releaseProfileLock(lockHandle);
-        fail('CONNECTION_CLOSED', 'Browser connection closed during startup');
-      }
-      if (this.enableRdp && proc.rdpPort) {
-        runtime.rdp = this.createRdp ? this.createRdp(proc.rdpPort) : new FirefoxRdpClient(proc.rdpPort);
-      }
-      runtime.toolbar = new ChromeToolbarClient({
-        getRdp: () => runtime.rdp,
-        getExpectedNonce: () => runtime.proc?.launchNonce ?? '',
-        headless: this.headless || !this.enableRdp,
-        locale: this.locale,
-        onAction: (action, tabId, mode) => this.#onControlBarAction(action, tabId, mode, runtime),
-      });
-      this.#runtimes.set(key, runtime);
-      return runtime;
-    } catch (error) {
-      runtime.closed = true;
-      runtime.toolbar?.close();
-      runtime.rdp?.close();
-      const res = await runtime.proc?.close?.().catch(() => ({ exited: false }));
-      if (ownsLockOnFailure && res?.exited !== false) await releaseProfileLock(lockHandle);
-      throw error;
-    }
-  }
-
-  async #ensureRuntime(key, opts = {}) {
-    if (this.#closed || this.#revoking) fail('CONNECTION_CLOSED', 'Browser connection is closed or terminating revocation');
-    const existing = this.#runtimes.get(key);
-    if (existing && !existing.closed && existing.proc && !existing.proc.closed) return existing;
-    if (this.#runtimeStartFlights.has(key)) return this.#runtimeStartFlights.get(key);
-    const flight = this.#startRuntime({ key, ...opts }).finally(() => {
-      if (this.#runtimeStartFlights.get(key) === flight) this.#runtimeStartFlights.delete(key);
-    });
-    this.#runtimeStartFlights.set(key, flight);
-    return flight;
-  }
-
-  async #ensureDefaultRuntime({ strictPersistent = false } = {}) {
-    const existing = this.#runtimes.get('default');
-    if (existing && !existing.closed && existing.proc && !existing.proc.closed) {
-      if (strictPersistent && existing.persistence !== 'persistent') {
-        fail('PROFILE_IN_USE', `Persistent profile "${this.defaultProfileSlug}" is currently held by another live browser process`);
-      }
-      return existing;
-    }
-    return this.#ensureRuntime('default', { profileSlug: this.defaultProfileSlug, strictPersistent });
-  }
-
-  async #disposeRuntime(runtime, { keepLock = false } = {}) {
-    if (!runtime) return { clean: true, failures: [], exited: true };
-    if (runtime.closeFlight) {
-      const res = await runtime.closeFlight;
-      if (!keepLock && runtime.lockHandle && res.exited) {
-        const released = await releaseProfileLock(runtime.lockHandle);
-        if (released) runtime.lockHandle = null;
-        else return { clean: false, exited: res.exited, failures: [...res.failures, { stage: 'lock-release', reason: 'Profile lock token mismatch or unlink failed' }] };
-      }
-      return res;
-    }
-    runtime.closed = true;
-    runtime.closeFlight = (async () => {
-      const failures = [];
-      let exited = true;
-      try { runtime.toolbar?.close(); } catch (err) { failures.push({ stage: 'toolbar', reason: err.message }); }
-      try { runtime.rdp?.close(); } catch (err) { failures.push({ stage: 'rdp', reason: err.message }); }
-      if (runtime.proc) {
-        try {
-          const closeRes = await bounded(Promise.resolve(runtime.proc.close()), 8000, `Camoufox process close (${runtime.key})`);
-          if (closeRes?.exited === false || (typeof runtime.proc.exited === 'boolean' && !runtime.proc.exited)) {
-            exited = false;
-            failures.push({ stage: 'process-exit', reason: 'Camoufox process exit was not confirmed; lock retained' });
-          }
-        } catch (err) {
-          exited = false;
-          failures.push({ stage: 'process-exit', reason: err.message });
-        }
-      }
-      if (!keepLock && runtime.lockHandle && exited && failures.every(f => f.stage !== 'process-exit')) {
-        const released = await releaseProfileLock(runtime.lockHandle);
-        if (released) {
-          runtime.lockHandle = null;
-        } else {
-          failures.push({ stage: 'lock-release', reason: 'Profile lock token mismatch or unlink failed' });
-        }
-      }
-      if (this.#runtimes.get(runtime.key) === runtime) this.#runtimes.delete(runtime.key);
-      return { clean: failures.length === 0, failures, exited };
-    })();
-    return runtime.closeFlight;
-  }
-
   #profileBadgeLabel(runtime) {
     if (runtime.profileSlug) return runtime.profileSlug;
     if (runtime.persistence === 'ephemeral-busy') {
@@ -547,13 +180,13 @@ export class CamoufoxHost {
   }
 
   #syncControlBar(targetRuntime = null) {
-    if (this.#closed) return;
-    const targets = targetRuntime ? [targetRuntime] : [...this.#runtimes.values()];
+    if (this.#connection.closed) return;
+    const targets = targetRuntime ? [targetRuntime] : [...this.#connection.profiles.runtimes.values()];
     const elevated = this.#automationMode === 'elevated';
     const canElevate = this.#canElevate();
     for (const runtime of targets) {
       if (!runtime || runtime.closed || !runtime.toolbar) continue;
-      const tabs = [...this.#pages.values()]
+      const tabs = [...this.#connection.pages.values()]
         .filter(p => !p.closed && p.runtime === runtime)
         .map(p => p.presentation.barEntry({
           title: p.currentTitle,
@@ -566,7 +199,7 @@ export class CamoufoxHost {
       const payload = !tabs.length
         ? { elevated, canElevate, profileLabel, profilePersistent, activeId: '', tabs: [], visible: false, browserPid }
         : (() => {
-          const activePage = runtime.activeTabId ? this.#pages.get(runtime.activeTabId) : null;
+          const activePage = runtime.activeTabId ? this.#connection.pages.get(runtime.activeTabId) : null;
           if (!activePage || activePage.closed || activePage.runtime !== runtime) {
             runtime.activeTabId = tabs.at(-1).id;
           }
@@ -586,12 +219,12 @@ export class CamoufoxHost {
   }
 
   #flashControlBar(tabId = '') {
-    const p = tabId ? this.#pages.get(tabId) : null;
+    const p = tabId ? this.#connection.pages.get(tabId) : null;
     if (p && !p.closed && p.runtime?.toolbar) {
       p.runtime.toolbar.flash(tabId);
       return;
     }
-    for (const runtime of this.#runtimes.values()) {
+    for (const runtime of this.#connection.profiles.runtimes.values()) {
       if (!runtime.closed) runtime.toolbar?.flash(tabId);
     }
   }
@@ -601,7 +234,7 @@ export class CamoufoxHost {
   }
 
   #onControlBarAction(action, tabId, mode = null, sourceRuntime = null) {
-    if (this.#closed || this.#revoking) return false;
+    if (this.#connection.closed || this.#connection.revoking) return false;
     if (action === 'revoke') { this.#revoke().catch(() => {}); return true; }
     if (action === 'revert-standard') { return this.#revertToStandard(); }
     if (action === 'set-automation-mode') {
@@ -610,7 +243,7 @@ export class CamoufoxHost {
       return false;
     }
     if (action === 'resume-all') {
-      for (const q of this.#pages.values()) {
+      for (const q of this.#connection.pages.values()) {
         if (!q.closed && (q.presentation.mode !== 'automation' || q.paused)) {
           this.#resume(q).catch(() => {});
         }
@@ -619,11 +252,11 @@ export class CamoufoxHost {
     }
     let p = null;
     if (tabId) {
-      p = this.#pages.get(tabId) ?? null;
+      p = this.#connection.pages.get(tabId) ?? null;
       if (!p || p.closed || (sourceRuntime && p.runtime !== sourceRuntime)) return false;
     } else {
       const candidateId = sourceRuntime?.activeTabId ?? this.#activeTabId;
-      p = candidateId ? this.#pages.get(candidateId) : null;
+      p = candidateId ? this.#connection.pages.get(candidateId) : null;
       if (p && (p.closed || (sourceRuntime && p.runtime !== sourceRuntime))) p = null;
     }
     if (!p || p.closed) return false;
@@ -644,13 +277,13 @@ export class CamoufoxHost {
   }
 
   #revertToStandard() {
-    if (this.#closed || this.#revoking) return false;
+    if (this.#connection.closed || this.#connection.revoking) return false;
     const wasElevated = this.#automationMode === 'elevated';
     this.#revertedThisConnection = true;
     if (wasElevated) {
       this.#automationMode = 'standard';
       this.#automationModeSource = 'revoked-by-user';
-      for (const q of this.#pages.values()) {
+      for (const q of this.#connection.pages.values()) {
         if (q.closed) continue;
         this.#signal(q, { kind: 'state', state: 'automation mode reverted to standard by person' });
       }
@@ -675,7 +308,7 @@ export class CamoufoxHost {
     this.#automationMode = 'elevated';
     this.#automationModeSource = 'user-preference';
     this.#automationPreferenceReason = null;
-    for (const q of this.#pages.values()) {
+    for (const q of this.#connection.pages.values()) {
       if (q.closed) continue;
       this.#signal(q, { kind: 'state', state: 'automation mode elevated by person (saved)' });
     }
@@ -684,12 +317,12 @@ export class CamoufoxHost {
   }
 
   #assertCaller(caller, signal) {
-    assertLiveCaller(caller, signal, this.#closed || this.#revoking);
+    assertLiveCaller(caller, signal, this.#connection.closed || this.#connection.revoking);
   }
 
   #owned(tabId, caller, signal, input = false, allowDisconnected = false, dialogCleanup = false) {
     this.#assertCaller(caller, signal);
-    const p = this.#pages.get(tabId);
+    const p = this.#connection.pages.get(tabId);
     if (!p || p.closed) fail('CLOSED_TAB', 'Unknown or closed tab');
     if (p.owner !== caller.sessionId) fail('FOREIGN_TAB', 'Tab is owned by another session');
     if (p.profile.state !== 'open') fail('CLOSED_SESSION', 'Browser session is closing or closed');
@@ -709,7 +342,7 @@ export class CamoufoxHost {
 
   #devtoolsMode(p) {
     p.profile.devtoolsPrivacy.update();
-    for (const q of this.#pages.values()) {
+    for (const q of this.#connection.pages.values()) {
       if (!q.closed && q.profile === p.profile) {
         q.devtools?.boundary();
         this.#investigation.invalidate(q);
@@ -747,206 +380,7 @@ export class CamoufoxHost {
     if (!syncedByPresentation) this.#syncControlBar(p.runtime);
   }
 
-  #ownerPages(owner) { return ownerPages(this.#pages, owner); }
-
-  #assertSessionMutationAllowed(owner, targetProfile = null) {
-    const pages = targetProfile ? this.#ownerPages(owner).filter(p => p.profile === targetProfile) : this.#ownerPages(owner);
-    const blocked = pages.find(p => p.paused || p.presentation.mode !== 'automation');
-    if (blocked) {
-      fail('AUTOMATION_PAUSED', `Cannot change browser sessions while ${blocked.id} is paused or under human control (${blocked.paused ?? blocked.presentation.mode})`);
-    }
-  }
-
-  async #newProfile(owner, { name, temporary, runtime = null, profileSlug = null, isDefault = !temporary, coord = null }) {
-    const rt = runtime ?? await this.#ensureDefaultRuntime();
-    if (temporary) {
-      const created = [...this.#sessions.values()].filter(s => s.owner === owner && s.temporary).length;
-      if (created >= MAX_TEMPORARY_SESSIONS) fail('SESSION_LIMIT', `At most ${MAX_TEMPORARY_SESSIONS} temporary browser sessions may be created per caller`);
-    }
-    const id = `ctx${++this.#sessionSequence}`;
-    const downloadDir = path.join(this.dataDir, 'downloads', hash(temporary ? `${owner}\0${id}` : profileSlug ? `${owner}\0profile:${profileSlug}` : owner));
-    await mkdir(downloadDir, { recursive: true });
-
-    const needIsolatedContext = temporary || (isDefault && this.#profiles.size > 0);
-    let browserContextId = undefined;
-    if (needIsolatedContext) {
-      const created = await rt.proc.send('Browser.createBrowserContext', { removeOnDetach: true });
-      browserContextId = created.browserContextId;
-    }
-    const dlRes = await rt.proc.send('Browser.setDownloadOptions', {
-      ...(browserContextId ? { browserContextId } : {}),
-      downloadOptions: { behavior: 'saveToDisk', downloadsDir: downloadDir },
-    }).catch(err => ({ error: err?.message ?? String(err) }));
-    const effectivePersistence = temporary || needIsolatedContext ? 'ephemeral' : rt.persistence;
-    const effectiveSlug = temporary || needIsolatedContext ? null : (profileSlug ?? rt.profileSlug ?? null);
-    const profile = {
-      id,
-      owner,
-      name: name?.trim() || (temporary ? `Session ${id}` : effectiveSlug && !isDefault ? effectiveSlug : 'Default'),
-      temporary,
-      isDefault,
-      profileSlug: effectiveSlug,
-      persistence: effectivePersistence,
-      runtime: rt,
-      runtimeState: 'running',
-      coord,
-      state: 'open',
-      browserContextId,
-      downloadDir,
-      downloadSetupError: dlRes?.error ?? null,
-      activeDownloads: new Set(),
-      closeFlight: null,
-      devtoolsPrivacy: new PrivacyWindows(() => this.#ownerPages(owner).filter(p => p.profile === profile)
-        .every(p => p.presentation.mode === 'automation')),
-    };
-    this.#sessions.set(id, profile);
-    if (browserContextId) rt.byBrowserContext.set(browserContextId, profile);
-    return profile;
-  }
-
-  async #defaultProfile(owner, { strictPersistent = false } = {}) {
-    let profile = this.#profiles.get(owner);
-    if (profile) {
-      if (strictPersistent && profile.persistence !== 'persistent') {
-        fail('PROFILE_IN_USE', `Persistent profile "${this.defaultProfileSlug}" is currently held by another live browser process`);
-      }
-      return profile;
-    }
-    const rt = await this.#ensureDefaultRuntime({ strictPersistent });
-    profile = await this.#newProfile(owner, {
-      name: 'Default',
-      temporary: false,
-      runtime: rt,
-      profileSlug: rt.profileSlug,
-      isDefault: true,
-    });
-    this.#profiles.set(owner, profile);
-    return profile;
-  }
-
-  async #bindPersistentProfile(owner, slug, displayName) {
-    if (!this.persistentProfilesEnabled || !this.profilesRoot) {
-      fail('PERSISTENT_PROFILES_DISABLED', 'Named persistent profiles are disabled (remove WB_PERSISTENT_PROFILE=0)');
-    }
-    if (slug === this.defaultProfileSlug) {
-      const existingOwn = [...this.#sessions.values()].find(
-        s => s.owner === owner && s.state === 'open' && s.persistence === 'persistent' && s.profileSlug === slug,
-      );
-      if (existingOwn) return existingOwn;
-      const existingOther = [...this.#sessions.values()].find(
-        s => s.owner !== owner && s.state === 'open' && s.persistence === 'persistent' && s.profileSlug === slug,
-      );
-      if (existingOther) {
-        fail('PROFILE_IN_USE', `Persistent profile "${slug}" is currently in use by another caller`);
-      }
-      const flightKey = `${owner}\0${slug}`;
-      if (this.#profileBindFlights.has(flightKey)) return this.#profileBindFlights.get(flightKey);
-      const flight = this.#defaultProfile(owner, { strictPersistent: true }).finally(() => {
-        if (this.#profileBindFlights.get(flightKey) === flight) this.#profileBindFlights.delete(flightKey);
-      });
-      this.#profileBindFlights.set(flightKey, flight);
-      return flight;
-    }
-
-    const existingCoord = this.#slugCoords.get(slug);
-    if (existingCoord) {
-      if (existingCoord.owner !== owner) {
-        fail('PROFILE_IN_USE', `Persistent profile "${slug}" is currently in use by another caller`);
-      }
-      if (existingCoord.closing) {
-        fail('PROFILE_IN_USE', `Persistent profile "${slug}" is currently closing; wait and retry`);
-      }
-      if (existingCoord.profile && existingCoord.profile.state === 'open') {
-        return existingCoord.profile;
-      }
-      if (existingCoord.bindFlight) {
-        return existingCoord.bindFlight;
-      }
-    }
-    if (this.#activePersistentCount() >= MAX_PERSISTENT_PROFILES) {
-      fail('PROFILE_LIMIT', `At most ${MAX_PERSISTENT_PROFILES} persistent profiles may be open simultaneously in one connection`);
-    }
-
-    const coord = {
-      slug,
-      owner,
-      profile: null,
-      lockHandle: null,
-      runtime: null,
-      runtimeGen: 0,
-      activeOps: 0,
-      idleTimer: null,
-      closing: false,
-      bindFlight: null,
-      transition: Promise.resolve(),
-    };
-    this.#slugCoords.set(slug, coord);
-
-    const flight = this.#enqueueCoord(coord, async () => {
-      let rt = null;
-      try {
-        rt = await this.#startRuntime({ key: `profile:${slug}`, profileSlug: slug, strictPersistent: true });
-        coord.lockHandle = rt.lockHandle;
-        coord.runtime = rt;
-        coord.runtimeGen++;
-        const profile = await this.#newProfile(owner, {
-          name: displayName?.trim() || slug,
-          temporary: false,
-          runtime: rt,
-          profileSlug: slug,
-          isDefault: false,
-          coord,
-        });
-        coord.profile = profile;
-        this.#scheduleProfileIdle(profile);
-        return profile;
-      } catch (error) {
-        if (rt) {
-          const disposed = await this.#disposeRuntime(rt, { keepLock: false });
-          if (disposed.clean) coord.lockHandle = null;
-        } else if (coord.lockHandle) {
-          await releaseProfileLock(coord.lockHandle);
-          coord.lockHandle = null;
-        }
-        if (!coord.lockHandle && this.#slugCoords.get(slug) === coord) {
-          this.#slugCoords.delete(slug);
-        }
-        throw error;
-      } finally {
-        if (coord.bindFlight === flight) coord.bindFlight = null;
-      }
-    });
-    coord.bindFlight = flight;
-    return flight;
-  }
-
-  async #selectedSession(owner, sessionId) {
-    if (!sessionId) return this.#defaultProfile(owner);
-    const profile = this.#sessions.get(sessionId);
-    if (!profile) fail('CLOSED_SESSION', `Unknown browser session ${sessionId}`);
-    if (profile.owner !== owner) fail('FOREIGN_SESSION', `Browser session ${sessionId} belongs to another caller`);
-    if (profile.state !== 'open') fail('CLOSED_SESSION', `Browser session ${sessionId} is ${profile.state}`);
-    return profile;
-  }
-
-  #sessionInfo(profile) {
-    const runtimeState = profile.state !== 'open'
-      ? 'closed'
-      : profile.runtime && !profile.runtime.closed ? 'running' : 'dormant';
-    return {
-      sessionId: profile.id,
-      name: profile.name,
-      profile: profile.profileSlug ?? null,
-      persistent: profile.persistence === 'persistent',
-      persistence: profile.persistence,
-      runtimeState,
-      temporary: profile.temporary,
-      isolated: true,
-      isDefault: profile.isDefault,
-      state: profile.state,
-      tabCount: [...this.#pages.values()].filter(p => !p.closed && p.profile === profile).length,
-    };
-  }
+  #ownerPages(owner) { return ownerPages(this.#connection.pages, owner); }
 
   #onJugglerMessage(runtime, method, params, sessionId) {
     if (method === 'Browser.attachedToTarget') {
@@ -1020,7 +454,7 @@ export class CamoufoxHost {
       if (!item.private && !p.closed) {
         this.#signal(p, { kind: 'download', id: item.id, name: item.filename, state: item.state, bytes: item.receivedBytes });
       }
-      this.#scheduleProfileIdle(p.profile);
+      this.#connection.profiles.scheduleProfileIdle(p.profile);
       return;
     }
     if (sessionId) {
@@ -1101,7 +535,7 @@ export class CamoufoxHost {
       if (p.closed || p.presentation.mode !== 'automation') return;
       this.#nativeFilePicker(p, evt);
     };
-    this.#pages.set(id, p);
+    this.#connection.pages.set(id, p);
     runtime.bySessionId.set(sessionId, p);
     runtime.byTargetId.set(targetId, p);
     const early = runtime.earlyMessages.get(sessionId);
@@ -1232,7 +666,7 @@ export class CamoufoxHost {
     this.#queue.abort(p.id, new BrowserHostError('CLOSED_TAB', 'Tab closed'));
     p.presentation.destroy();
     releaseClosedPage(p);
-    this.#scheduleProfileIdle(p.profile);
+    this.#connection.profiles.scheduleProfileIdle(p.profile);
   }
 
   #validateFiles(files, multiple) {
@@ -1244,7 +678,7 @@ export class CamoufoxHost {
     if (this.#ownerPages(owner).length >= MAX_SESSION_TABS) {
       fail('TAB_LIMIT', `At most ${MAX_SESSION_TABS} open tabs are allowed per caller`);
     }
-    return this.#withProfileRuntime(profile, async runtime => {
+    return this.#connection.profiles.withProfileRuntime(profile, async runtime => {
       if (!runtime || runtime.closed || !runtime.proc || runtime.proc.closed) {
         fail('CLOSED_SESSION', `Browser runtime for session ${profile.id} is closed`);
       }
@@ -1263,7 +697,7 @@ export class CamoufoxHost {
           runtime.attachWaiters.delete(targetId);
         }
       }
-      if (profile.state !== 'open' || runtime.closed || this.#closed || this.#revoking) {
+      if (profile.state !== 'open' || runtime.closed || this.#connection.closed || this.#connection.revoking) {
         await runtime.proc.send('Page.close', {}, attachedInfo.sessionId, { timeoutMs: 3000 }).catch(() => {});
         fail('CLOSED_SESSION', 'Browser session closed during page creation');
       }
@@ -1316,7 +750,7 @@ export class CamoufoxHost {
 
   async #perceive(p, caller, signal, returning = false) {
     if (caller) this.#owned(p.id, caller, signal);
-    else if (p.closed || this.#closed || this.#revoking) fail('CONNECTION_CLOSED', 'Page closed during trusted return');
+    else if (p.closed || this.#connection.closed || this.#connection.revoking) fail('CONNECTION_CLOSED', 'Page closed during trusted return');
     signal?.throwIfAborted();
     p.presentation.assertObservable(returning);
     const generation = p.presentation.generation;
@@ -1348,7 +782,7 @@ export class CamoufoxHost {
       refs: this.#refs,
       signals: this.#signals,
       nativeRequests: this.nativeRequests,
-      pages: this.#pages,
+      pages: this.#connection.pages,
       nextSnapshotId: () => `s${++this.#snapshotSequence}`,
       takeScreenshot: (page, m, sid) => this.#screenshot(page, m, sid),
     });
@@ -1367,7 +801,7 @@ export class CamoufoxHost {
   }
 
   #liveRef(p, ref) {
-    return lookupLiveRef(p, ref, { refs: this.#refs, pages: this.#pages });
+    return lookupLiveRef(p, ref, { refs: this.#refs, pages: this.#connection.pages });
   }
 
   #staleRef(p, entry, reason) {
@@ -1375,7 +809,7 @@ export class CamoufoxHost {
   }
 
   #frameOf(p, ref) {
-    return resolveFrameRef(p, ref, { refs: this.#refs, pages: this.#pages });
+    return resolveFrameRef(p, ref, { refs: this.#refs, pages: this.#connection.pages });
   }
 
   async #targetEntry(p, target, caller, signal) {
@@ -1563,11 +997,11 @@ export class CamoufoxHost {
 
   async #revoke() {
     if (this.#revokeFlight) return this.#revokeFlight;
-    this.#revoking = true;
+    this.#connection.revoking = true;
     this.#investigation.close();
     this.#cases.close();
     this.#analysis.close();
-    for (const p of this.#pages.values()) {
+    for (const p of this.#connection.pages.values()) {
       if (!p.closed) this.#pause(p, 'permission-revocation');
     }
     const disposition = {
@@ -1584,7 +1018,7 @@ export class CamoufoxHost {
   async execute(unchecked, caller, signal) {
     try {
       const result = await this.#execute(validateArgs(unchecked), caller, signal);
-      const p = this.#pages.get(result?.tabId ?? unchecked?.tabId);
+      const p = this.#connection.pages.get(result?.tabId ?? unchecked?.tabId);
       return p && result && typeof result === 'object' ? { ...result, sessionId: p.profile.id, sessionName: p.profile.name } : result;
     } catch (error) {
       tagNotDispatchedError(error, unchecked);
@@ -1620,88 +1054,6 @@ export class CamoufoxHost {
     }
   }
 
-  async #closeProfileSession(caller, profile) {
-    if (profile.closeFlight) return profile.closeFlight;
-    if (profile.state !== 'open') {
-      return {
-        disposition: 'executed',
-        ...this.#sessionInfo(profile),
-        ...(profile.persistence === 'persistent' ? { storagePreserved: true } : {}),
-        closedTabIds: [],
-        cleanupComplete: profile.state === 'closed',
-      };
-    }
-    this.#assertSessionMutationAllowed(caller.sessionId, profile);
-    profile.state = 'closing';
-    const coord = profile.coord;
-    if (coord) {
-      coord.closing = true;
-      this.#cancelProfileIdle(coord);
-    }
-    const pages = this.#ownerPages(caller.sessionId).filter(q => q.profile === profile);
-    const closedTabIds = pages.map(q => q.id);
-
-    const runClose = async () => {
-      const failures = [];
-      const rt = profile.runtime;
-      for (const p of pages) {
-        p.closedByAgent = true;
-        if (rt?.proc && !rt.proc.closed) {
-          try { await rt.proc.send('Page.close', {}, p.sessionId, { timeoutMs: 5000 }); }
-          catch (err) { failures.push({ stage: `tab ${p.id}`, reason: err.message }); }
-        }
-        this.#closePageRecord(p);
-      }
-      if (rt?.proc && !rt.proc.closed) {
-        for (const dl of profile.activeDownloads) {
-          if (dl.state === 'progressing') {
-            await rt.proc.send('Browser.cancelDownload', { uuid: dl.id }, undefined, { timeoutMs: 3000 }).catch(() => {});
-          }
-        }
-      }
-      if (profile.temporary) {
-        if (profile.browserContextId && rt?.proc && !rt.proc.closed) {
-          try {
-            await rt.proc.send('Browser.removeBrowserContext', { browserContextId: profile.browserContextId }, undefined, { timeoutMs: 5000 });
-          } catch (err) {
-            failures.push({ stage: 'removeBrowserContext', reason: err.message });
-          }
-          rt.byBrowserContext.delete(profile.browserContextId);
-        }
-      } else {
-        if (rt && !rt.closed) {
-          const disposed = await this.#disposeRuntime(rt, { keepLock: false });
-          failures.push(...disposed.failures);
-          if (coord && disposed.clean) coord.lockHandle = null;
-        } else if (coord?.lockHandle) {
-          const released = await releaseProfileLock(coord.lockHandle);
-          if (released) coord.lockHandle = null;
-          else failures.push({ stage: 'lock-release', reason: 'Profile lock token mismatch or unlink failed' });
-        }
-        profile.runtime = null;
-        if (coord) {
-          coord.runtime = null;
-          if (!coord.lockHandle && this.#slugCoords.get(coord.slug) === coord) {
-            this.#slugCoords.delete(coord.slug);
-          }
-        }
-      }
-      profile.runtimeState = 'closed';
-      profile.state = failures.length ? 'cleanup-failed' : 'closed';
-      return {
-        disposition: failures.length ? 'failed' : 'executed',
-        ...this.#sessionInfo(profile),
-        ...(!profile.temporary ? { storagePreserved: true } : {}),
-        closedTabIds,
-        cleanupComplete: failures.length === 0,
-        ...(failures.length ? { code: 'SESSION_CLEANUP_FAILED', replaySafe: false, failures } : {}),
-      };
-    };
-
-    profile.closeFlight = coord ? this.#enqueueCoord(coord, runClose) : runClose();
-    return profile.closeFlight;
-  }
-
   async #execute(args, caller, requestSignal) {
     this.#assertCaller(caller, requestSignal);
     const signal = requestSignal ? AbortSignal.any([caller.signal, requestSignal]) : caller.signal;
@@ -1712,7 +1064,7 @@ export class CamoufoxHost {
 
     if (action === 'list_profiles') {
       const activeBySlug = new Map();
-      for (const s of this.#sessions.values()) {
+      for (const s of this.#connection.profiles.sessions.values()) {
         if (s.state !== 'open' || s.persistence !== 'persistent' || !s.profileSlug) continue;
         if (s.owner === caller.sessionId) {
           activeBySlug.set(s.profileSlug, {
@@ -1727,12 +1079,12 @@ export class CamoufoxHost {
         activeBySlug,
         persistenceEnabled: Boolean(this.persistentProfilesEnabled && this.profilesRoot),
       });
-      for (const s of this.#sessions.values()) {
+      for (const s of this.#connection.profiles.sessions.values()) {
         if (s.state !== 'open' || s.persistence !== 'persistent' || !s.profileSlug || s.owner === caller.sessionId) continue;
         const entry = profiles.find(row => row.profile === s.profileSlug);
         if (entry) entry.state = 'in-use-other';
       }
-      for (const [slug, coord] of this.#slugCoords) {
+      for (const [slug, coord] of this.#connection.profiles.slugCoords) {
         if (coord.owner === caller.sessionId) continue;
         const entry = profiles.find(row => row.profile === slug);
         if (entry) entry.state = 'in-use-other';
@@ -1746,25 +1098,25 @@ export class CamoufoxHost {
     }
 
     if (action === 'create_session') {
-      this.#assertSessionMutationAllowed(caller.sessionId);
+      this.#connection.profiles.assertSessionMutationAllowed(caller.sessionId);
       const profile = args.profile !== undefined
-        ? await this.#bindPersistentProfile(caller.sessionId, args.profile, args.name)
-        : await this.#newProfile(caller.sessionId, { name: args.name, temporary: true });
-      return { disposition: 'executed', ...this.#sessionInfo(profile) };
+        ? await this.#connection.profiles.bindPersistentProfile(caller.sessionId, args.profile, args.name)
+        : await this.#connection.profiles.newProfile(caller.sessionId, { name: args.name, temporary: true });
+      return { disposition: 'executed', ...this.#connection.profiles.sessionInfo(profile) };
     }
     if (action === 'list_sessions') {
-      await this.#defaultProfile(caller.sessionId);
-      const sessions = [...this.#sessions.values()]
+      await this.#connection.profiles.defaultProfile(caller.sessionId);
+      const sessions = [...this.#connection.profiles.sessions.values()]
         .filter(s => s.owner === caller.sessionId && s.state !== 'closed')
-        .map(s => this.#sessionInfo(s));
+        .map(s => this.#connection.profiles.sessionInfo(s));
       return { sessions };
     }
     if (action === 'close_session') {
-      const profile = this.#sessions.get(args.sessionId);
+      const profile = this.#connection.profiles.sessions.get(args.sessionId);
       if (!profile) fail('CLOSED_SESSION', `Unknown browser session ${args.sessionId}`);
       if (profile.owner !== caller.sessionId) fail('FOREIGN_SESSION', `Browser session ${args.sessionId} belongs to another caller`);
       if (profile.isDefault) fail('DEFAULT_SESSION', 'The default browser session cannot be closed');
-      return this.#closeProfileSession(caller, profile);
+      return this.#connection.profiles.closeProfileSession(caller, profile);
     }
 
     if (action === 'list_tabs') {
@@ -1785,8 +1137,8 @@ export class CamoufoxHost {
     }
 
     if (action === 'open') {
-      if (args.sessionId) this.#assertSessionMutationAllowed(caller.sessionId);
-      const profile = await this.#selectedSession(caller.sessionId, args.sessionId);
+      if (args.sessionId) this.#connection.profiles.assertSessionMutationAllowed(caller.sessionId);
+      const profile = await this.#connection.profiles.selectedSession(caller.sessionId, args.sessionId);
       const url = pageURL(args.url);
       const p = await this.#createPage(caller, profile, url, signal);
       if (!this.#firstWindowCued) {
@@ -1814,7 +1166,7 @@ export class CamoufoxHost {
         execute: (opArgs, opCaller) => this.execute(opArgs, opCaller, opCaller.signal),
         createSandbox: this.createRunnerSandbox,
         tabState: id => {
-          const t = this.#pages.get(id);
+          const t = this.#connection.pages.get(id);
           return t && !t.closed && t.owner === caller.sessionId ? { paused: t.paused, mode: t.presentation.mode } : null;
         },
         finalView: async (id, viewSignal) => {
@@ -1942,7 +1294,7 @@ export class CamoufoxHost {
       const prefix = `${p.owner}\0${p.profile.id}\0`;
       const defaultPrefix = `${p.owner}\0default\0`;
       const grants = [];
-      for (const [k, state] of this.#permissionGrants.entries()) {
+      for (const [k, state] of this.#connection.profiles.permissionGrants.entries()) {
         const matchedPrefix = k.startsWith(prefix) ? prefix : (p.profile.isDefault && k.startsWith(defaultPrefix) ? defaultPrefix : null);
         if (!matchedPrefix) continue;
         const rest = k.slice(matchedPrefix.length);
@@ -2363,65 +1715,30 @@ export class CamoufoxHost {
     }
   }
 
-  async grantPermission(owner, origin, kind, targetProfile = null) {
-    const mapped = mapPermissionKind(kind);
-    if (!mapped) fail('UNSUPPORTED_PERMISSION', `Permission ${kind} is not supported on Camoufox/Firefox`);
-    if (!this.policy.permits(kind)) fail('POLICY_DENIED', `Policy does not delegate ${kind}`);
-    if (targetProfile?.coord) {
-      if (targetProfile.owner !== owner) fail('FOREIGN_SESSION', 'Cannot grant permissions on another caller session');
-      await this.#withProfileRuntime(targetProfile, async runtime => {
-        await runtime.proc.send('Browser.grantPermissions', { origin, permissions: [mapped] });
-      });
-      this.#permissionGrants.set(`${owner}\0${targetProfile.id}\0${origin}\0${kind}`, 'allow');
-      return;
-    }
-    const runtime = targetProfile?.runtime ?? await this.#ensureDefaultRuntime();
-    await runtime.proc.send('Browser.grantPermissions', {
-      origin, permissions: [mapped],
-      ...(targetProfile?.browserContextId ? { browserContextId: targetProfile.browserContextId } : {}),
-    });
-    this.#permissionGrants.set(`${owner}\0${targetProfile?.id ?? 'default'}\0${origin}\0${kind}`, 'allow');
+  grantPermission(owner, origin, kind, targetProfile = null) {
+    return this.#connection.profiles.grantPermission(owner, origin, kind, targetProfile);
   }
 
   endSession(callerSessionId) {
     this.#signals.end(callerSessionId);
-    for (const p of this.#pages.values()) {
+    for (const p of this.#connection.pages.values()) {
       if (p.owner === callerSessionId) this.nativeRequests.withdrawPage(p);
     }
   }
 
   async close() {
-    if (this.#closed) return;
-    this.#closed = true;
+    if (this.#connection.closed) return;
+    this.#connection.closed = true;
     const analysisClosed = this.#analysis.close();
     const investigationClosed = this.#investigation.close();
     this.#cases.close();
     this.nativeRequests.close();
-    for (const coord of this.#slugCoords.values()) {
-      coord.closing = true;
-      this.#cancelProfileIdle(coord);
-    }
-    for (const p of this.#pages.values()) {
+    this.#connection.profiles.fenceProfiles();
+    for (const p of this.#connection.pages.values()) {
       if (!p.closed) { p.closedByAgent = true; this.#closePageRecord(p); }
     }
-    await Promise.allSettled([
-      ...this.#runtimeStartFlights.values(),
-      ...this.#profileBindFlights.values(),
-      ...[...this.#slugCoords.values()].map(c => c.transition),
+    await this.#connection.profiles.closeRuntimes(() => [
+      analysisClosed, investigationClosed, Promise.resolve(this.createRunnerSandbox?.close?.()),
     ]);
-    await Promise.allSettled([
-      ...this.#runtimes.values().map(runtime => this.#disposeRuntime(runtime)),
-      this.#defaultReleaseFlight,
-      analysisClosed,
-      investigationClosed,
-      Promise.resolve(this.createRunnerSandbox?.close?.()),
-    ]);
-    await Promise.allSettled([...this.#slugCoords.values()].map(async coord => {
-      if (coord.lockHandle && (!coord.runtime || coord.runtime.closed)) {
-        const released = await releaseProfileLock(coord.lockHandle);
-        if (released) coord.lockHandle = null;
-      }
-    }));
-    this.#slugCoords.clear();
   }
 }
