@@ -22,6 +22,9 @@ host registration or notice section changes.
 
 Not needed: Visual Studio, ATL/MFC, depot_tools, a custom Electron build.
 
+On Linux x86_64, `npm run build:native` uses the system C compiler and libc to build
+`build/bridge`. The launcher needs procfs with child lists, pidfd support and `close_range`.
+
 ## Pipeline
 
 | Step | Command | Produces |

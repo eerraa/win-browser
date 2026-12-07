@@ -110,7 +110,7 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
     const missing = resolveCamoufox(managedPkg, {});
     assert.equal(missing.found, false);
     assert.equal(missing.expectedVersion, '158.0.1-beta.41');
-    if (process.platform !== 'win32') assert.match(missing.setupCommand, /setup:camoufox/);
+    if (process.platform !== 'win32') assert.match(missing.setupCommand, /current\/bin\/bridge" --setup-camoufox$/);
     else assert.match(missing.setupCommand, /current[\\/]bin[\\/]bridge\.exe" --setup-camoufox$/);
 
     const legacyDir = path.join(tmp, 'Apps', 'win-browser-runtime', 'camoufox');

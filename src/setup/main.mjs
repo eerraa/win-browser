@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { bridgeName } from '../shared/paths.mjs';
 import { setupCamoufox } from './camoufox.mjs';
 
 function parseArgs(argv) {
@@ -26,7 +27,7 @@ async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.help) {
     process.stdout.write(
-      'Usage: bridge.exe --setup-camoufox [--zip <absolute-zip-path>] [--dest <absolute-dir>]\n'
+      `Usage: ${bridgeName} --setup-camoufox [--zip <absolute-zip-path>] [--dest <absolute-dir>]\n`
       + 'Downloads (or verifies a local --zip of) the pinned Camoufox runtime using licenses/camoufox/provenance.json.\n',
     );
     return;

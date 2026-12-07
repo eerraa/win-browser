@@ -225,6 +225,7 @@ The inspection sources have different fidelity:
 
 | Path | Role | Key symbols |
 | --- | --- | --- |
+| `native/bridge-linux.c` | Linux x86_64 launcher resolves its executable through procfs. A session-isolated subreaper observes the launcher pidfd and reaps owned descendants, including children in new sessions, before normal exit. | `launch`, `supervise`, `drain` |
 | `native/bridge.cpp` | launcher modes `--mcp`, `--browser`, `--browser-electron`, `--setup-camoufox`; final-path package root; child created in its Job | `wmain`, `packageRoot`, `quoteArg` |
 | `native/consent.cpp` | Windows `UserConsentVerifier` helper (`--availability` or prompt) and `--input-idle` aggregate input state | — |
 

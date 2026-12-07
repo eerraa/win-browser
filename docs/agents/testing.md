@@ -156,6 +156,7 @@ marker. Camoufox tests run `CamoufoxHost` in the test process on the runtime fro
 | gateway PSK authentication, companion shutdown | `tests/companion/termination.test.mjs` |
 | SDK patch | `tests/scripts/sdk-adapter.test.mjs` |
 | local install and legacy migration | `tests/scripts/install-local.test.mjs` |
+| Linux launcher real path, argument validation, normal EOF, forced launcher death and detached descendant cleanup | `tests/native/linux/bridge.test.mjs` on Linux x86_64 with a C compiler |
 | Camoufox setup URL, ZIP entries, SHA-256, platform executable and idempotent reuse (Linux fixtures use Info-ZIP zip and unzip) | `tests/setup/camoufox.test.mjs` |
 | Electron CDP, frames, workers, geometry, `presented()`, `inputReady()` | `tests/browser/frames.test.mjs` |
 | walker composition, model, refs, text projection, diff, find, settle, signals (pure) | `tests/browser/perception.test.mjs` |

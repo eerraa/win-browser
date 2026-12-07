@@ -107,14 +107,15 @@ export function legacyInstallRoot(root) {
   return path.dirname(versionsParent);
 }
 
+export const bridgeName = process.platform === 'win32' ? 'bridge.exe' : 'bridge';
+
 export function camoufoxSetupCommand(root) {
   const home = managedInstallHome(root);
-  if (process.platform !== 'win32') return 'npm run setup:camoufox -- --dest <absolute-directory>';
   const bridge = home
-    ? path.join(home, 'current', 'bin', 'bridge.exe')
+    ? path.join(home, 'current', 'bin', bridgeName)
     : root
-      ? path.join(path.resolve(root), 'bin', 'bridge.exe')
-      : 'bin\\bridge.exe';
+      ? path.join(path.resolve(root), 'bin', bridgeName)
+      : path.join('bin', bridgeName);
   return `"${bridge}" --setup-camoufox`;
 }
 

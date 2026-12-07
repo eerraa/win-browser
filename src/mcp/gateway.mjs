@@ -11,7 +11,7 @@ import { fail, validateArgs } from '../shared/contract.mjs';
 import { inspectionRegistration } from '../shared/inspection-policy.mjs';
 import { analysisCapabilities, analysisHelp, assertAnalysisEngine, isReportRead, validateAnalysisArgs } from '../shared/analysis/contract.mjs';
 import { openReport, readReport, reportRecord, verifyReport } from '../shared/analysis/case-report.mjs';
-import { automationMode, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
+import { automationMode, bridgeName, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
 import { BrowserPolicy, ELECTRON_LIST_PROFILES, camoufoxCapabilities, electronCapabilities } from '../shared/policy.mjs';
 import { inspectProfiles } from '../shared/profile-lock.mjs';
 import { loadUserPreferences, resolveAutomationMode } from '../shared/preferences.mjs';
@@ -84,7 +84,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
     await mkdir(path.dirname(paths.directory), { recursive: true });
     await mkdir(paths.directory);
     let startup = '', errors = '';
-    const proc = spawn(path.join(root, 'bin', 'bridge.exe'), [flag], {
+    const proc = spawn(path.join(root, 'bin', bridgeName), [flag], {
       cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, WB_INSPECTION: inspectionRegistration.enabled ? '1' : '0', WB_MASK_FIELDS: inspectionRegistration.fields.join(','), WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_TRAFFIC_FIXTURE: fixture?.href ?? '', WB_ANALYSIS: analysis ? '1' : '0' },
     });
