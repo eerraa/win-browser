@@ -1,6 +1,7 @@
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { bounded } from '../../shared/async.mjs';
 import { containsVisible } from '../common/redact.mjs';
+import { streamedEntitySource } from './cdp-body-streams.mjs';
 import { inspectEntity, inspectResponse, responseEntity } from './inspection-entity.mjs';
 import { DEVTOOLS_LIMITS as L } from './limits.mjs';
 import { inspectSocketMessage } from './socket-frames.mjs';
@@ -100,7 +101,7 @@ export async function inspectTraffic(page, args, caller, signal, own, readHeader
       }
       headers = enriched ?? headers;
     }
-    let body, source;
+    let body, source, stream;
     if (options.op === 'search' && !options.body) body = { status: 'not-requested' };
     else if (target.ws) {
       const inspected = inspectSocketMessage(target.ws, side, options.codec);
@@ -114,8 +115,11 @@ export async function inspectTraffic(page, args, caller, signal, own, readHeader
         body = inspectEntity({ text: body.text, codec: options.codec });
       }
     } else if (target.st === 'done' && !target.exportResponseFailed) {
+      stream = streamedEntitySource(target);
       const captured = captures.get(target);
-      if (captured && captured.token.rev === token.rev && captured.token.investigationRevision === token.investigationRevision
+      const wantsText = options.op === 'read' && options.view === 'source';
+      if (!wantsText || stream?.original !== undefined) source = stream;
+      if (!source && captured && captured.token.rev === token.rev && captured.token.investigationRevision === token.investigationRevision
         && captured.token.sharedRevision === token.sharedRevision) source = captured.source;
       if (source && wantsOriginal && options.op === 'read') body = { status: 'captured' };
       else {
@@ -123,13 +127,14 @@ export async function inspectTraffic(page, args, caller, signal, own, readHeader
           L.commandMs, 'Inspection body', active); }
         catch { body = { status: 'unavailable' }; }
         check();
-        source ??= sourceOf(body);
+        source ??= sourceOf(body) ?? stream;
       }
     } else body = { status: 'unavailable' };
     sources[index] = source;
     const headerCoverage = headers?.scope === 'browser-exposed' ? 'browser-projection' : headers?.scope ?? 'unavailable';
     const bodyScope = side === 'response' && headers?.status === 304 && target.s === 200 ? 'revalidated-cache-entity' : undefined;
-    records.push({ id: token.id, headers, headerCoverage, ...(bodyScope ? { bodyScope } : {}), body });
+    records.push({ id: token.id, headers, headerCoverage, ...(bodyScope ? { bodyScope } : {}),
+      ...(stream && source === stream ? { bodyEvidence: 'cdp-response-stream' } : {}), body });
   }
   check();
   for (const [index, token] of tokens.entries()) {

@@ -160,7 +160,8 @@ export class FrameDriver {
   #record(sessionId, type, replays) {
     const recorder = this.page.devtools;
     if (!recorder) return Promise.resolve();
-    return Promise.allSettled(recorder.attach(sessionId, type, replays).map(([method, params]) =>
+    const openInspectionStream = requestId => this.devtoolsCommand('Network.streamResourceContent', { requestId }, sessionId);
+    return Promise.allSettled(recorder.attach(sessionId, type, replays, openInspectionStream).map(([method, params]) =>
       this.devtoolsCommand(method, params, sessionId, undefined, DEVTOOLS_LIMITS.enableMs)));
   }
   devtoolsFlush() {

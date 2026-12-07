@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { inspectionFixture, verifyInspection, verifySocketInspection, socketCanary } from '../fixtures/inspection.mjs';
 import { headerInspectionFixture, verifyHeaderInspection } from '../fixtures/inspection-headers.mjs';
+import { entityInspectionFixture, verifyEntityInspection } from '../fixtures/inspection-entities.mjs';
 import { waitForAnalysis } from '../fixtures/analysis.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 
 export async function runInspectionScenarios({ engine, createHost, control, driver, bodyMethod }) {
   const fixture = await inspectionFixture();
   const headerFixture = await headerInspectionFixture();
+  const entityFixture = await entityInspectionFixture();
   const host = createHost();
   const caller = { sessionId: 'inspection', callId: 'inspection', signal: new AbortController().signal, assertLive() {} };
   const browse = args => host.execute(args, caller);
@@ -16,10 +18,26 @@ export async function runInspectionScenarios({ engine, createHost, control, driv
   try {
     const { tabId } = await browse({ action: 'open', url });
     const network = args => browse({ action: 'network', tabId, ...args });
-    const id = await verifyInspection(network, engine);
+    const id = await verifyInspection(network);
     const headerTab = await browse({ action: 'open', url: headerFixture.url + '/' });
     await verifyHeaderInspection(args => browse({ action: 'network', tabId: headerTab.tabId, ...args }), engine, headerFixture);
     await browse({ action: 'close_tab', tabId: headerTab.tabId });
+    const entityTab = await browse({ action: 'open', url: entityFixture.url + '/' });
+    await verifyEntityInspection(args => browse({ action: 'network', tabId: entityTab.tabId, ...args }), engine);
+    await browse({ action: 'close_tab', tabId: entityTab.tabId });
+    const heldUrl = entityFixture.url + '/hold.html';
+    const heldTab = await browse({ action: 'open', url: heldUrl });
+    const heldNetwork = args => browse({ action: 'network', tabId: heldTab.tabId, ...args });
+    const holding = await waitForAnalysis(async () => (await heldNetwork({})).rows?.find(row => row.u.endsWith('/held-entity') && row.s === 200 && row.st === 'run'),
+      'held HTTP entity started');
+    await control(host, heldTab.tabId, heldUrl, 'stop-automation');
+    assert.equal(entityFixture.releaseHeld(), true);
+    await control(host, heldTab.tabId, heldUrl, 'resume');
+    const afterStop = await waitForAnalysis(() => heldNetwork({ id: holding.id, inspection: { op: 'read', view: 'source-hex' } })
+      .catch(() => false), 'held entity after Stop and return');
+    assert.equal(afterStop.records[0].body.status, 'unavailable');
+    assert.equal(afterStop.records[0].bodyEvidence, undefined);
+    await browse({ action: 'close_tab', tabId: heldTab.tabId });
     {
       const ws = await browse({ action: 'open', url: fixture.url + '/socket-unicode.html' });
       await waitForAnalysis(async () => {
@@ -86,5 +104,6 @@ export async function runInspectionScenarios({ engine, createHost, control, driv
     await host.close();
     await fixture.close();
     await headerFixture.close();
+    await entityFixture.close();
   }
 }

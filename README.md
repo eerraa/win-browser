@@ -275,6 +275,8 @@ For WebSocket rows on Camoufox or Electron, inspection reads the latest outgoing
 
 HTTP inspection reports the header source in `headerCoverage`. A verified HTTP/1 header block or Firefox's original field list can preserve duplicate rows. Redirect headers can be inspected by their own record ID. During cache revalidation, `headers.status` may report 304 and `bodyScope` identifies the cached entity.
 
+On Electron, `bodyEvidence:"cdp-response-stream"` identifies a verified response stream used for byte comparison. It covers the entity after decompression and before character decoding. Ordinary body reads use the engine's text view with the existing masks.
+
 Use `WB_MASK_FIELDS=x-customer,account` on the MCP registration to mask additional HTTP headers and JSON fields. Unstructured bodies are withheld when field rules are set.
 
 ## Safety Model & Configuration

@@ -274,6 +274,8 @@ Camoufox와 Electron의 WebSocket 행은 `side`에 따라 가장 최근에 보�
 
 HTTP 검사 결과의 `headerCoverage`는 헤더 출처를 표시합니다. 검증된 HTTP/1 헤더 블록이나 Firefox의 원래 헤더 목록에서 중복 행을 볼 수 있습니다. 리디렉션 헤더는 해당 응답의 레코드 ID로 확인합니다. 캐시 재검증 시 `headers.status`에 304가 표시될 수 있으며, `bodyScope`는 캐시된 본문을 식별합니다.
 
+Electron 검사 결과의 `bodyEvidence:"cdp-response-stream"`은 바이트 비교에 검증된 응답 스트림을 사용했음을 뜻합니다. 이 바이트는 압축 해제 후, 문자셋 변환 전의 본문입니다. 일반 본문 읽기는 엔진이 해석한 텍스트에 기존 마스크를 적용합니다.
+
 MCP 등록에 `WB_MASK_FIELDS=x-customer,account`를 지정하면 해당 HTTP 헤더와 JSON 필드가 가려집니다. 필드 규칙을 설정하면 비구조화 본문도 숨깁니다.
 
 ## 안전 모델 및 설정

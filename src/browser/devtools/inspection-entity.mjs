@@ -138,6 +138,12 @@ export function inspectRequest(type, encoded, text, expected, hasBody) {
   return retainSource(projection, entitySource(entity, L.postData, projection));
 }
 
+export function responseEntityLength(headers) {
+  const encoding = header(headers, 'content-encoding');
+  const length = header(headers, 'content-length');
+  return (!encoding || /^identity$/i.test(encoding)) && /^\d+$/.test(length ?? '') ? Number(length) : undefined;
+}
+
 export async function responseEntity(driver, entry, limit, signal) {
   if (entry.modifiedBy?.edits?.split(',').includes('body') && !['declined', 'released'].includes(entry.modifiedBy.outcome)) {
     return { status: 'fixture-body-edit' };
@@ -160,9 +166,8 @@ export async function responseEntity(driver, entry, limit, signal) {
   if (!encoded && Buffer.byteLength(data) > limit) return { status: 'over-limit' };
   const entity = encoded ? base64Entity(data, limit) : { text: data };
   if (entity.bytes) {
-    const length = header(entry.resHeaders, 'content-length');
-    const encoding = header(entry.resHeaders, 'content-encoding');
-    if (/^\d+$/.test(length ?? '') && (!encoding || /^identity$/i.test(encoding)) && Number(length) !== entity.bytes.length) {
+    const length = responseEntityLength(entry.resHeaders);
+    if (length !== undefined && length !== entity.bytes.length) {
       return { status: 'incomplete' };
     }
   }

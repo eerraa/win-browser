@@ -12,7 +12,7 @@ procedure changes.
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
 | `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/{termination,reverse-http}.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter, session-archive), `tests/setup/camoufox.test.mjs` | 53 | `node_modules` | no |
-| `npm run test:browser` | the 21 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 297 | `node_modules` | no |
+| `npm run test:browser` | the 22 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 302 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 36 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
@@ -32,6 +32,7 @@ procedure changes.
 - Packaged inspection checks default refusal, projected and original hex, original equality across distinct records, masked-only differences, search, binary WebSocket message comparison and handoff refusal, a masked HAR on both engines and a verified masked case report on Camoufox.
 - `inspection-source` checks repeated headers, binary and decoded-text provenance, truncation and post-eviction evidence, including an interrupted capture.
 - `inspection-headers` checks ordered field validation, masked fallback after a malformed header block, CDP redirect and cache provenance, and Firefox actor identity and cancellation. The live and packaged fixtures use mixed-case duplicate headers, a single Latin-1 octet, a redirect and a cache revalidation on both engines.
+- `inspection-streams` checks prefix and chunk completeness, delayed stream acknowledgment, failure, privacy and slot retirement. Live and packaged fixtures compare binary, legacy charset, gzip and chunked entities, read an unchanged UTF-8 source sample and refuse byte evidence for a truncated response. The live fixture also finishes a held response after Stop and checks that the stream yields no evidence.
 - `inspection-sockets` checks attachment retirement, tab privacy, directional retention across transcript eviction, record capacity, base64 and UTF-8 validation, size and event budgets, protocol shape and the unchanged HTTP report budget.
 - The `inspection-masks` unit sets exact-name registration masks before importing the recorder projection modules.
 - The shared RPC tests use the production endpoint. On Unix they also check directory ownership, mode, address length and removal of the socket on close.

@@ -27,8 +27,8 @@ export async function inspectionFixture() {
   const json = n => '{ "value":' + n + ',"account":{"private":"' + marker + '"},"token":"'+marker+'" }';
   const routes = new Map([
     ['/one', ['application/json', json('9007199254740993')]], ['/two', ['application/json', json('9007199254740992')]],
-    ['/public', ['application/json', publicBody]],
-    ['/public-next', ['application/json', publicBody.replace('9007199254740997', '9007199254740998')]],
+    ['/public', ['application/json; charset=utf-8', publicBody]],
+    ['/public-next', ['application/json; charset=utf-8', publicBody.replace('9007199254740997', '9007199254740998')]],
     ['/sse', ['text/event-stream', 'data: {"visible":"event","account":"' + marker + '"}\n\n']],
     ['/binary', ['application/grpc', Buffer.from([0, 0, 0, 0, 3, 0x12, 1, 255])]],
     ['/large-a', ['text/plain', 'x'.repeat(17000) + 'a']], ['/large-b', ['text/plain', 'x'.repeat(17000) + 'b']],
@@ -42,7 +42,8 @@ export async function inspectionFixture() {
       req.resume();
       res.writeHead(200, { 'content-type': route[0], 'content-length': Buffer.byteLength(route[1]), 'x-public-tag': 'fixture',
         'x-customer': req.url === '/masked-header' ? marker.replace(/.$/, '5') : marker, 'cache-control': 'no-store', date: 'Sun, 01 Jan 2023 00:00:00 GMT' });
-      res.end(route[1]);
+      res.flushHeaders();
+      setTimeout(() => res.end(route[1]), 60);
     } else if (req.url === '/socket.html' || req.url === '/socket-unicode.html') {
       const label = req.url === '/socket.html' ? 'event' : '한글';
       res.setHeader('content-type', 'text/html; charset=utf-8');
@@ -67,7 +68,7 @@ export async function inspectionFixture() {
       res.writeHead(204);
       res.end();
     } else if (req.url === '/') {
-      const script = 'for (const path of ' + JSON.stringify([...routes.keys()]) + ') fetch(path, {method:"POST",headers:{"content-type":"application/json","x-customer":path==="/masked-header"?"sample-B":"sample-A"},body:JSON.stringify({token:path==="/masked-body"?"sample-B":"sample-A",value:"posted"})}).then(r=>r.arrayBuffer())';
+      const script = 'void (async () => { for (const path of ' + JSON.stringify([...routes.keys()]) + ') await fetch(path, {method:"POST",headers:{"content-type":"application/json","x-customer":path==="/masked-header"?"sample-B":"sample-A"},body:JSON.stringify({token:path==="/masked-body"?"sample-B":"sample-A",value:"posted"})}).then(r=>r.arrayBuffer()); })()';
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end('<title>Inspection fixture</title><p>Fixture ready</p><script>' + script + '</script>');
     } else { res.writeHead(404); res.end(); }
@@ -89,7 +90,7 @@ export async function inspectionFixture() {
     async close() { echo.closeAll(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } };
 }
 
-export async function verifyInspection(network, engine) {
+export async function verifyInspection(network) {
   const rows = await waitForAnalysis(async () => {
     const result = (await network({})).rows ?? [];
     return ['/one', '/two', '/sse', '/binary', '/large-a', '/large-b', '/masked-body', '/masked-header', '/copy', '/public', '/public-next'].every(s => result.some(r => r.u.endsWith(s) && r.s === 200 && !r.st)) && result;
@@ -101,8 +102,7 @@ export async function verifyInspection(network, engine) {
   const source = check(await read('/public', { view: 'source' }));
   assert.equal(source.text, publicBody);
   const sourceHex = check(await read('/public', { view: 'source-hex' }));
-  if (engine === 'camoufox') assert.equal(sourceHex.hex, Buffer.from(publicBody).toString('hex'));
-  else assert.equal(sourceHex.status, 'bytes-unavailable');
+  assert.equal(sourceHex.hex, Buffer.from(publicBody).toString('hex'));
   assert.equal(check(await read('/one', { view: 'source-hex' })).status, 'masked');
   const hex = check(await read('/one', { view: 'hex' }));
   assert.equal(hex.representation, 'projected-utf8');
@@ -126,8 +126,8 @@ export async function verifyInspection(network, engine) {
   const original = (await compare('/public', '/public-next', 'response')).source.body;
   assert.equal(original.verdict, 'different');
   assert.equal(original.method, 'direct');
-  assert.equal(original.basis, engine === 'camoufox' ? 'entity-bytes' : 'decoded-text');
-  assert.equal(original.firstByte, engine === 'camoufox' ? Buffer.byteLength(publicBody.slice(0, publicBody.lastIndexOf('7'))) : undefined);
+  assert.equal(original.basis, 'entity-bytes');
+  assert.equal(original.firstByte, Buffer.byteLength(publicBody.slice(0, publicBody.lastIndexOf('7'))));
   const diff = await compare('/one', '/two', 'response');
   assert.equal(diff.verdict, 'different');
   assert.equal(diff.bodyDifference.firstByte, Buffer.byteLength('{ "value":900719925474099'));

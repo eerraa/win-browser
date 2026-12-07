@@ -1,5 +1,6 @@
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { CdpHeaderChains } from './cdp-header-chains.mjs';
+import { CdpBodyStreams } from './cdp-body-streams.mjs';
 import { inspectHeaders, inspectRequest } from './inspection-entity.mjs';
 import { clip, redactBody, redactHeaders, redactURL } from '../common/redact.mjs';
 import { header, requestJson, safeMime } from './evidence.mjs';
@@ -16,20 +17,27 @@ export class CdpRecorder {
   #nextAttachment = 0;
   #attached = false;
   #headerChains;
+  #bodyStreams;
 
   constructor(recording, targets, styles) {
     this.#recording = recording;
     this.#targets = targets;
     this.#styles = styles;
     this.#headerChains = new CdpHeaderChains(recording);
+    this.#bodyStreams = new CdpBodyStreams(recording.isCurrentInspectionEntity);
   }
 
-  attach(sessionId, type, replays = false) {
+  attach(sessionId, type, replays = false, openInspectionStream) {
     const key = sessionKey(sessionId);
     const previous = this.#attachmentIds.get(key);
     this.#recording.retireInspectionSockets(previous);
-    if (previous !== undefined) this.#headerChains.discard(previous);
-    this.#attachmentIds.set(key, ++this.#nextAttachment);
+    if (previous !== undefined) {
+      this.#headerChains.discard(previous);
+      this.#bodyStreams.detach(previous);
+    }
+    const attachment = ++this.#nextAttachment;
+    this.#attachmentIds.set(key, attachment);
+    if (inspectionRegistration.enabled) this.#bodyStreams.attach(attachment, openInspectionStream);
     if (sessionId === undefined) { replays ||= this.#attached; this.#attached = true; }
     if (replays) this.#cutoffs.set(key, Date.now()); else this.#cutoffs.delete(key);
     this.#styles.css.delete(key);
@@ -47,7 +55,10 @@ export class CdpRecorder {
     const key = sessionKey(sessionId);
     const retiring = this.#attachmentIds.get(key);
     this.#recording.retireInspectionSockets(retiring);
-    if (retiring !== undefined) this.#headerChains.discard(retiring);
+    if (retiring !== undefined) {
+      this.#headerChains.discard(retiring);
+      this.#bodyStreams.detach(retiring);
+    }
     this.#attachmentIds.delete(key);
     this.#buffers.delete(key);
     this.#cutoffs.delete(key);
@@ -64,8 +75,13 @@ export class CdpRecorder {
     return time !== undefined && time < (this.#cutoffs.get(sessionKey(sessionId)) ?? -Infinity);
   }
 
-  discardInspectionHeaders(sharedOnly = false) {
+  discardInspection(sharedOnly = false) {
     this.#headerChains.discard(undefined, sharedOnly);
+    this.#bodyStreams.discard(sharedOnly);
+  }
+
+  retireInspectionBody(entry) {
+    this.#bodyStreams.retire(entry);
   }
 
   record(method, params, sessionId) {
@@ -112,6 +128,7 @@ export class CdpRecorder {
       const previous = this.#recording.request(key);
       let redirect;
       if (params.redirectResponse && previous?.st === 'run') {
+        this.#bodyStreams.finish(this.attachmentId(sessionId), key);
         const hop = this.#recording.liveRequest(sessionId, key);
         if (hop) {
           this.#respond(hop, params.redirectResponse);
@@ -125,6 +142,7 @@ export class CdpRecorder {
         if (entry) { entry.in = this.#targets.target(sessionId, params.frameId) ?? entry.in; this.#recording.updateRequest(entry); }
         return;
       } else if (previous?.st === 'run') {
+        this.#bodyStreams.retire(previous);
         previous.st = 'incomplete';
         this.#recording.finishRequest(previous);
       }
@@ -155,7 +173,11 @@ export class CdpRecorder {
       }
     } else if (method === 'Network.requestServedFromCache') {
       const entry = this.#recording.liveRequest(sessionId, params.requestId);
-      if (entry) { entry.c = 'memory'; this.#recording.updateRequest(entry); }
+      if (entry) {
+        entry.c = 'memory';
+        this.#bodyStreams.retire(entry);
+        this.#recording.updateRequest(entry);
+      }
     } else if (method === 'Network.responseReceived') {
       const entry = this.#recording.liveRequest(sessionId, params.requestId);
       if (!entry) return;
@@ -163,9 +185,15 @@ export class CdpRecorder {
       entry.ty = params.type?.toLowerCase() ?? entry.ty;
       if (inspectionRegistration.enabled) this.#headerChains.response(entry, params.hasExtraInfo);
       this.#recording.updateRequest(entry);
+      if (inspectionRegistration.enabled) this.#bodyStreams.open(entry, this.attachmentId(sessionId));
+    } else if (inspectionRegistration.enabled && method === 'Network.dataReceived') {
+      this.#bodyStreams.data(this.#recording.request(params.requestId), this.attachmentId(sessionId), params);
     } else if (method === 'Network.loadingFinished') {
       const entry = this.#recording.liveRequest(sessionId, params.requestId);
-      if (!entry) return;
+      if (!entry) {
+        this.#bodyStreams.finish(this.attachmentId(sessionId), params.requestId);
+        return;
+      }
       entry.st = 'done';
       entry.sz = params.encodedDataLength;
       entry.exportTransferSize = params.encodedDataLength;
@@ -173,8 +201,10 @@ export class CdpRecorder {
         entry.exportTimings.receiveMs = (params.timestamp - entry.exportHeadersEnd) * 1000;
       }
       if (inspectionRegistration.enabled) this.#headerChains.finish(entry);
+      this.#bodyStreams.finish(this.attachmentId(sessionId), params.requestId, entry);
       this.#recording.finishRequest(entry, params.timestamp);
     } else if (method === 'Network.loadingFailed') {
+      this.#bodyStreams.finish(this.attachmentId(sessionId), params.requestId);
       const entry = this.#recording.liveRequest(sessionId, params.requestId);
       if (!entry) return;
       entry.st = 'fail';
@@ -259,7 +289,8 @@ export class CdpRecorder {
   #respond(entry, response) {
     Object.assign(entry, {
       s: response.status, statusText: clip(response.statusText, 100), mt: response.mimeType,
-      ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(response.headers, { status: response.status }) } : {}),
+      ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(response.headers, { status: response.status }),
+        inspectionCharset: response.charset } : {}),
       resHeaders: redactHeaders(response.headers),
       correlation: this.#recording.mergeCorrelation(entry.correlation, 'response', response.headers),
       c: response.fromDiskCache ? 'disk' : response.fromServiceWorker ? 'sw' : response.fromPrefetchCache ? 'prefetch' : entry.c,

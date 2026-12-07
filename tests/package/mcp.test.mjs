@@ -18,6 +18,7 @@ import { importSaz } from '../../src/browser/analysis/saz-import.mjs';
 import { sessionArchive } from '../fixtures/session-archive.mjs';
 import { inspectionFixture, verifyInspection, verifySocketInspection } from '../fixtures/inspection.mjs';
 import { headerInspectionFixture, verifyHeaderInspection } from '../fixtures/inspection-headers.mjs';
+import { entityInspectionFixture, verifyEntityInspection } from '../fixtures/inspection-entities.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';
@@ -455,7 +456,7 @@ for (const engine of ['camoufox', 'electron']) {
       const result = await enabled.call({ action: 'network', tabId, ...args });
       assert.equal(result.isError, false, textOf(result));
       return dataOf(result);
-    }, engine);
+    });
     const headerSite = await headerInspectionFixture();
     t.after(() => headerSite.close());
     const headerPage = await enabled.call({ action: 'open', url: headerSite.url + '/' });
@@ -467,6 +468,17 @@ for (const engine of ['camoufox', 'electron']) {
       return dataOf(result);
     }, engine, headerSite);
     await enabled.call({ action: 'close_tab', tabId: headerTab });
+    const entitySite = await entityInspectionFixture();
+    t.after(() => entitySite.close());
+    const entityPage = await enabled.call({ action: 'open', url: entitySite.url + '/' });
+    assert.equal(entityPage.isError, false, textOf(entityPage));
+    const entityTab = tabOf(entityPage);
+    await verifyEntityInspection(async args => {
+      const result = await enabled.call({ action: 'network', tabId: entityTab, ...args });
+      assert.equal(result.isError, false, textOf(result));
+      return dataOf(result);
+    }, engine);
+    await enabled.call({ action: 'close_tab', tabId: entityTab });
     const socketPage = await enabled.call({ action: 'open', url: site.url + '/socket-binary.html' });
     assert.equal(socketPage.isError, false, textOf(socketPage));
     const socketTab = tabOf(socketPage);

@@ -128,6 +128,7 @@ export class DevToolsRecorder {
       retireInspectionSockets: attachment => this.#retireInspectionSockets(attachment),
       hasInspectionHeaderEntry: entry => this.#ids.get(entry.id) === entry && !this.#frozen.has(entry.key)
         && this.#cdp.attachmentId(entry.session) === entry.attachmentId,
+      isCurrentInspectionEntity: entry => this.#isCurrentInspectionEntity(entry),
       recordConsole: (row, evidence) => this.#log(row, evidence),
     };
     const recorder = this;
@@ -138,8 +139,8 @@ export class DevToolsRecorder {
     this.#camoufox = new CamoufoxRecorder(recording, this.#targets);
   }
 
-  attach(sessionId, type, replays = false) {
-    return this.#cdp.attach(sessionId, type, replays);
+  attach(sessionId, type, replays = false, openInspectionStream) {
+    return this.#cdp.attach(sessionId, type, replays, openInspectionStream);
   }
 
   detach(sessionId) {
@@ -205,13 +206,13 @@ export class DevToolsRecorder {
     const page = this.#windows.update();
     if (page !== this.#pageAllowed) {
       this.#humanTransition(page);
-      if (!page) this.#cdp.discardInspectionHeaders();
+      if (!page) this.#cdp.discardInspection();
     }
     const sharedWasAllowed = this.#sharedAllowed;
     this.#sharedAllowed = this.shared === this.#windows ? page : this.shared.update();
     if (sharedWasAllowed !== this.#sharedAllowed) {
       this.#sharedRevision++;
-      if (!this.#sharedAllowed) this.#cdp.discardInspectionHeaders(true);
+      if (!this.#sharedAllowed) this.#cdp.discardInspection(true);
     }
     if (!page || !this.#sharedAllowed) {
       for (const entry of this.#running) if (!page || entry.shared) this.#freeze(entry);
@@ -258,7 +259,14 @@ export class DevToolsRecorder {
     entry.rev = ++this.#rev;
     this.#running.delete(entry);
     this.#remember(entry.key, entry.source === 'cdp-socket' ? this.#socketFrozen : this.#frozen);
+    this.#cdp.retireInspectionBody(entry);
     this.#camoufox.freeze(entry);
+  }
+
+  #isCurrentInspectionEntity(entry) {
+    return this.boundary() && (!entry.shared || this.#sharedAllowed) && (entry.st === 'run' || entry.st === 'done')
+      && this.#ids.get(entry.id) === entry && this.#requests.get(entry.key) === entry && !this.#frozen.has(entry.key)
+      && this.#cdp.attachmentId(entry.session) === entry.attachmentId;
   }
   #remember(key, frozen = this.#frozen) {
     frozen.delete(key);
@@ -387,6 +395,7 @@ export class DevToolsRecorder {
       else {
         if (Number.isFinite(evicted.wall)) this.#evictedUntil = Math.max(this.#evictedUntil ?? evicted.wall, evicted.wall);
         this.#camoufox.evict(evicted);
+        this.#cdp.retireInspectionBody(evicted);
         this.#dropped.network++;
       }
     }
