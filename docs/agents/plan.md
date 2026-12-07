@@ -38,7 +38,7 @@ Windows-specific; each needs a counterpart verified on the target system:
 | Part | Windows today | Needed |
 | --- | --- | --- |
 | Launcher | `native/bridge.cpp`: Job object teardown, final-path package root, `wmain` | Linux subreaper launcher resolves the release and reaps descendants; verify both packaged engines. macOS needs a launcher and host |
-| Consent and input idle | `native/consent.cpp`: `UserConsentVerifier`, `GetAsyncKeyState` | platform consent and idle queries, or the documented absence of each |
+| Consent and input idle | `native/consent.cpp`: `UserConsentVerifier`, `GetAsyncKeyState` | Linux reports native verification and physical input-idle queries unavailable; validate desktop return behavior and add target helpers when available |
 | IPC | named pipe `\\.\pipe\independent-browser-…` (`src/shared/paths.mjs` `connectionPaths`) | owner-only Unix socket directory implemented; verify packaged launcher/companion lifecycle on the target OS |
 | Camoufox runtime | Windows x64 pin in `third_party/camoufox/provenance.json`, `src/setup/camoufox.mjs` | Linux x86_64 pin and archive setup in source; verify the packaged engine and add a macOS pin on a target host |
 | Package and install | `scripts/package.mjs`, `scripts/clean-package.mjs`, `scripts/install-local.mjs` (junctions) | Linux x86_64 candidate and release layout; stable symlink installs covered by local fixtures; verify GUI capabilities and the packaged engines |

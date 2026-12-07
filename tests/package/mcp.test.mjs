@@ -22,7 +22,7 @@ import { installOperatorMap, investigationFixture, runInvestigationWorkflow } fr
 const artifact = process.env.WB_PACKAGE_DIR;
 assert.ok(artifact && path.isAbsolute(artifact), 'Set WB_PACKAGE_DIR to the exact packaged win-browser folder');
 const repoVersion = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')).version;
-const executable = path.join(artifact, 'bin/bridge.exe');
+const executable = path.join(artifact, 'bin', process.platform === 'win32' ? 'bridge.exe' : 'bridge');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const dataOf = result => JSON.parse(result.content.find(part => part.type === 'text').text);
 const textOf = result => result.content.find(part => part.type === 'text').text;
@@ -64,10 +64,11 @@ function processes(name) {
 async function connectionEnvironment(t, { omitAuthority = false } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'browser-package-한글-'));
   const env = {};
-  for (const key of ['SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'USERPROFILE', 'COMSPEC', 'WB_CAMOUFOX_PATH']) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
-  env.PATH = path.join(process.env.SYSTEMROOT, 'System32');
+  const windows = process.platform === 'win32';
+  const keys = windows ? ['SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'USERPROFILE', 'COMSPEC']
+    : ['HOME', 'DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'TMPDIR'];
+  for (const key of keys) if (process.env[key]) env[key] = process.env[key];
+  env.PATH = windows ? path.join(process.env.SYSTEMROOT, 'System32') : '/usr/bin:/bin';
   env.ELECTRON_RUN_AS_NODE = '1';
   if (!omitAuthority) env.WB_AUTHORITY = 'connection';
   env.WB_DATA_DIR = directory;

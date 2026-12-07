@@ -29,6 +29,7 @@ export function electronCapabilities({
   const elevated = automationMode === 'elevated';
   return {
     engine: 'electron',
+    ...(process.platform === 'linux' ? { nativeVerification: 'unavailable', nativeInputIdle: 'unavailable' } : {}),
     automation: {
       mode: automationMode,
       configuredMode: configuredAutomationMode,

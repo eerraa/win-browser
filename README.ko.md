@@ -281,6 +281,8 @@ MCP 등록에 `WB_MASK_FIELDS=x-customer,account`를 지정하면 해당 HTTP �
 
 ---
 
+Linux x86_64 후보의 데스크톱 검증 환경은 X11입니다. Linux용 Electron에서 OS 본인 확인이 필요한 권한은 거부됩니다. 물리 입력이 멈췄는지 확인할 수 없어 해당 확인이 필요한 제어권 반환은 보류됩니다.
+
 ## 제한 사항
 
 - 현재는 Windows x64 전용입니다. macOS와 Linux는 계획되어 있으며 해당 환경에서 검증한 뒤 제공합니다.

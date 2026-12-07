@@ -282,6 +282,8 @@ For full details on persistent profiles, human handoff & return recovery, DevToo
 
 ---
 
+Linux x86_64 candidates use X11 for desktop checks. Electron has no native identity verification or physical input-idle helper on Linux. Requests requiring verification are denied, and return checks that need physical idle evidence report it as unknown.
+
 ## Limitations
 
 - Windows x64 only for now. macOS and Linux are planned and ship once they are verified on those systems.

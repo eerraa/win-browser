@@ -21,6 +21,7 @@ export class ConsentSurface {
   }
   async prompt(descriptor, revalidate, decide) {
     if (this.closed) throw new Error('Consent surface is closed');
+    if (!this.helperPath) { decide(descriptor.id, 'deny'); return; }
     const prompt = { cancelled: false };
     const window = new BrowserWindow({
       width: 560, height: 260, show: false, title: 'Independent Browser — permission',
@@ -95,7 +96,7 @@ export class ConsentSurface {
   async inputIdle(window, signal) {
     signal?.throwIfAborted();
     const unknown = { known: false, idle: false };
-    if (this.closed || window.isDestroyed()) return unknown;
+    if (!this.helperPath || this.closed || window.isDestroyed()) return unknown;
     let child;
     try {
       const handle = window.getNativeWindowHandle();

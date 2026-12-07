@@ -273,7 +273,7 @@ export class PagePresentation {
   async showInactive(signal) {
     signal?.throwIfAborted();
     const generation = this.generation;
-    if (!this.frame.isVisible()) {
+    if (!this.frame.isVisible() && process.platform === 'win32') {
       this.placementFlight ??= placeHiddenWindow(this.frame, this.placementHelperPath).finally(() => { this.placementFlight = null; });
       await this.placementFlight;
       signal?.throwIfAborted();

@@ -15,6 +15,7 @@ const envAutomationMode = automationMode();
 const dataRoot = pluginData();
 const paths = connectionPaths(dataRoot, channel);
 
+const windowsHelper = process.platform === 'win32' ? path.join(root, 'bin', 'native-consent.exe') : null;
 const userData = path.join(paths.directory, 'electron');
 mkdirSync(userData, { recursive: true });
 app.setPath('userData', userData);
@@ -37,8 +38,8 @@ const server = createCompanionServer({
       channel,
       dataRoot,
       connectionId: validChannel(connectionId) ? connectionId : null,
-      placementHelperPath: path.join(root, 'bin', 'native-consent.exe'),
-      consentHelperPath: path.join(root, 'bin', 'native-consent.exe'),
+      placementHelperPath: windowsHelper,
+      consentHelperPath: windowsHelper,
       toolbarPreloadPath: path.join(root, 'app', 'toolbar-preload.cjs'),
       runnerPreloadPath: path.join(root, 'app', 'runner-preload.cjs'),
       policy,

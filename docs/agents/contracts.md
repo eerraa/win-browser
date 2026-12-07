@@ -236,6 +236,8 @@ Gates per page: `paused` (null or a reason) blocks input; the presentation mode 
 
 ## Native requests and permissions
 
+On Linux the Electron companion has no Windows consent or physical input-idle helper. A request requiring native verification is denied; an idle check returns unknown, preserving the existing return gate.
+
 Reasons: D4, D6, D10.
 
 - `requests` lists; `respond` takes `requestRef` and exactly one of `optionRef`, `files` or `cancel:true` (`text` only for a prompt option). Refs are handles, not approvals.

@@ -1807,6 +1807,19 @@ test('native selection and authorization are irreversibly withdrawn at browser t
   }
 });
 
+test('missing native verification denies a human grant and reports physical input idle as unknown', async () => {
+  const { host, tab } = await setup();
+  try {
+    const surface = host.permissions.surface;
+    surface.helperPath = null;
+    const decisions = [];
+    await surface.prompt({ id: 'test' }, () => true, (...args) => decisions.push(args));
+    assert.deepEqual(decisions, [['test', 'deny']]);
+    assert.deepEqual(await surface.inputIdle(tab.frame), { known: false, idle: false });
+    assert.equal(surface.prompts.size, 0);
+  } finally { await host.close(); }
+});
+
 test('generic permissions retain their separate trusted consent path', async () => {
   const { host, tab } = await setup();
   const profile = tab.profile;
