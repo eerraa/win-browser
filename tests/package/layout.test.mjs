@@ -25,7 +25,7 @@ test('folder includes its launch/runtime/policy dependencies and original redist
     ...(linux ? ['bin/bridge', 'runtime/electron'] : ['bin/bridge.exe', 'bin/native-consent.exe', 'runtime/electron.exe']),
     'runtime/LICENSE', 'runtime/LICENSES.chromium.html', 'runtime/resources.pak',
     'runtime/resources/default_app.asar',
-    'app/mcp.cjs', 'app/capture.cjs', 'app/archive.cjs', 'app/companion.cjs', 'app/companion-camoufox.cjs', 'app/setup.cjs', 'app/toolbar-preload.cjs', 'app/runner-preload.cjs',
+    'app/mcp.cjs', 'app/capture.cjs', 'app/archive.cjs', 'app/report-service.cjs', 'app/companion.cjs', 'app/companion-camoufox.cjs', 'app/setup.cjs', 'app/toolbar-preload.cjs', 'app/runner-preload.cjs',
     'browser-policy.json', 'README.md', 'README.ko.md',
     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/mixdog/LICENSE', 'licenses/mixdog/NOTICE.md', 'licenses/mixdog/provenance.json',
     'licenses/camoufox/NOTICE.md', 'licenses/camoufox/provenance.json',

@@ -28,6 +28,7 @@ for (const [entry, name] of [
   ['src/setup/main.mjs', 'setup'],
   ['src/capture/main.mjs', 'capture'],
   ['src/capture/archive-main.mjs', 'archive'],
+  ['src/capture/report-main.mjs', 'report-service'],
 ]) {
   const result = await build({
     absWorkingDir: root, entryPoints: [entry], outfile: `build/app/${name}.cjs`,

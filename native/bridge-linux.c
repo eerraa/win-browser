@@ -115,6 +115,9 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "--reverse-http")) {
         if (argc != 4) return 64;
         entry = "app/capture.cjs";
+    } else if (!strcmp(argv[1], "--serve-reports")) {
+        if (argc != 3) return 64;
+        entry = "app/report-service.cjs";
     } else if (!strcmp(argv[1], "--archive")) {
         if (argc != 5) return 64;
         entry = "app/archive.cjs";

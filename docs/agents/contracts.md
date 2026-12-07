@@ -290,3 +290,7 @@ Each accepted request writes one JSON outcome with method, upstream status or nu
 ## Encrypted session files
 
 The operator can preserve an existing HAR or SAZ byte for byte with `--archive seal` and restore it with `--archive open`. Accept up to 32 MiB of original data. Read a single password line from piped stdin, with a 1024-byte password limit. Store one WinZip AES-256 member named `session.har` or `session.saz`. Require the expected member name, type, expanded size and authentication before creating a restored file. Publish with a new hard link on the destination volume to avoid replacing an existing file. ZIP member names reveal the file type.
+
+## Shared report service
+
+`--serve-reports` binds to 127.0.0.1 and reads only the person-managed library under the explicit absolute `WB_DATA_DIR`. Its `access.json` authorizes up to 64 named users by SHA-256 of a 64-character lowercase hex bearer token. The user's report map grants `summary` or `evidence` per report ID. Reject invalid or duplicate identities. Re-read grants on each request and recheck before delivering report contents. Send verified reports only, with no-store caching. GET /reports lists the caller's grants. GET /reports/<id> returns findings and title. GET /reports/<id>/evidence returns the complete verified report JSON with the evidence grant. Other report IDs and insufficient rights return 404. No route mutates a report.

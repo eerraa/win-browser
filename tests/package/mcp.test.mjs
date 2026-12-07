@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { cp, mkdtemp, readFile, readdir, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -705,6 +705,31 @@ test('packaged incident cases publish a verified report that another connection 
   assert.equal(reopened.location, 'library');
   assert.equal(reopened.verification, 'ok');
   assert.equal((await analyze(other, { action: 'get', reportId: published.reportId, id: bad.id })).status, 500);
+
+  const viewer = randomBytes(32).toString('hex'), reviewer = randomBytes(32).toString('hex');
+  const grant = (name, token, right) => ({ name, tokenSha256: createHash('sha256').update(token).digest('hex'),
+    reports: { [published.reportId]: right } });
+  const access = path.join(context.directory, 'analysis-library', 'access.json');
+  await writeFile(access, JSON.stringify({ users: [grant('reader', viewer, 'summary'), grant('reviewer', reviewer, 'evidence')] }));
+  const service = spawn(executable, ['--serve-reports', '0'], { env: context.env, stdio: 'pipe', windowsHide: true });
+  const exited = new Promise((resolve, reject) => { service.once('exit', resolve); service.once('error', reject); });
+  t.after(() => { service.stdin.end(); if (service.exitCode === null) service.kill(); });
+  const lines = createInterface({ input: service.stdout })[Symbol.asyncIterator]();
+  const { listening } = JSON.parse((await lines.next()).value);
+  const get = (route, token) => fetch(listening + route, { headers: token ? { authorization: 'Bearer ' + token } : {} });
+  const reportRoute = '/reports/' + published.reportId;
+  assert.equal((await get('/reports')).status, 401);
+  assert.deepEqual((await (await get('/reports', viewer)).json()).reports, { [published.reportId]: 'summary' });
+  const summary = await (await get(reportRoute, viewer)).json();
+  assert.equal(summary.reportId, published.reportId);
+  assert.equal(summary.evidence, undefined);
+  assert.equal((await get(reportRoute + '/evidence', viewer)).status, 404);
+  assert.ok((await (await get(reportRoute + '/evidence', reviewer)).json()).evidence.some(record => record.id === bad.id));
+  await writeFile(access, JSON.stringify({ users: [grant('reader', viewer, 'summary')] }));
+  assert.equal((await get(reportRoute, reviewer)).status, 401);
+  assert.equal((await get('/reports/rpt_' + randomUUID(), viewer)).status, 404);
+  service.stdin.end();
+  assert.equal(await exited, 0);
 
   const electronContext = await connectionEnvironment(t);
   Object.assign(electronContext.env, { WB_ANALYSIS: '1', WB_ENGINE: 'electron', WB_DATA_DIR: context.directory });
