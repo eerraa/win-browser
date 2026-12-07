@@ -44,6 +44,40 @@ export function summarize(record) {
   }
 }
 
+function waterfall(evidence) {
+  const groups = new Map();
+  for (const record of evidence) {
+    if (record.kind !== 'network') continue;
+    if (!groups.has(record.snapshotId)) groups.set(record.snapshotId, []);
+    groups.get(record.snapshotId).push(record);
+  }
+  if (!groups.size) return [];
+  const lines = ['', '## Request waterfall', ''];
+  for (const [snapshotId, rows] of groups) {
+    const hasStart = row => Number.isFinite(row.wall) && row.wall > 0;
+    const hasDuration = row => Number.isFinite(row.elapsed) && row.elapsed >= 0;
+    const timed = rows.filter(hasStart).sort((a, b) => a.wall - b.wall);
+    const origin = timed[0]?.wall;
+    const span = Math.max(0, ...timed.map(row => row.wall - origin + (hasDuration(row) ? row.elapsed : 0)));
+    const width = 32;
+    lines.push('### ' + snapshotId, '', '~~~text', 'Start ms | Duration ms | Timeline (0 to ' + span + ' ms) | Evidence');
+    for (const row of [...timed, ...rows.filter(row => !hasStart(row))]) {
+      const start = hasStart(row) ? row.wall - origin : null;
+      const duration = hasDuration(row) ? row.elapsed : null;
+      let bar = '?';
+      if (start !== null) {
+        const left = Math.min(width - 1, Math.floor(start * width / (span || 1)));
+        const end = Math.min(width, Math.ceil((start + (duration ?? 0)) * width / (span || 1)));
+        const mark = duration === null ? '?' : duration === 0 ? '|' : '#'.repeat(Math.max(1, end - left));
+        bar = ' '.repeat(left) + mark;
+      }
+      lines.push((start ?? '?') + ' | ' + (duration ?? '?') + ' | ' + bar.padEnd(width) + ' | ' + row.id);
+    }
+    lines.push('~~~', '');
+  }
+  return lines;
+}
+
 function markdown(report) {
   const byId = new Map([...report.evidence, ...report.derived].map(record => [record.id, record]));
   const lines = [`# ${report.title}`, '', `- Report: ${report.reportId}`, `- Case: ${report.caseId}`,
@@ -62,7 +96,7 @@ function markdown(report) {
     lines.push(`- ${snapshot.snapshotId} ${snapshot.label ?? ''} tab ${snapshot.tabId} session ${snapshot.sessionId} captured ${snapshot.capturedAt}; `
       + `withheld ${JSON.stringify(coverage.withheld ?? {})}, dropped ${JSON.stringify(coverage.dropped ?? {})}, incomplete ${coverage.incomplete ?? 0}`);
   }
-  lines.push('', '## Evidence', '');
+  lines.push(...waterfall(report.evidence), '', '## Evidence', '');
   for (const record of report.evidence) lines.push(`- ${record.id} [${record.source}] ${summarize(record)}`);
   lines.push('', '## Verify', '', 'Check SHA256SUMS with sha256sum, Get-FileHash or certutil.',
     'Call analyze {"action":"report","op":"verify","reportId":"' + report.reportId + '"} after copying this folder to WB_DATA_DIR/analysis-library.', '');

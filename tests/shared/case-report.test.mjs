@@ -111,3 +111,17 @@ test('sealed case reports verify and reveal tampering of files, records and deri
   assert.deepEqual(labels.problems, [{ id: 'f1', problem: 'observation-without-observed-evidence' }]);
   assert.equal(canonical({ b: 1, a: undefined, c: [undefined] }), '{"b":1,"c":[null]}');
 });
+
+test('report waterfall orders measured requests per snapshot and distinguishes missing and zero timings', () => {
+  const report = sampleReport();
+  report.evidence = [network('n2', 200, { wall: 105, elapsed: 0 }), network('n1', 200, { wall: 100, elapsed: 10 }),
+    network('n3', 200, { elapsed: 12 }), network('n4', 200, { wall: 120, elapsed: null, snapshotId: 'snap_b' })];
+  const files = sealReport({ report, har: {} });
+  const section = files['report.md'].split('## Request waterfall')[1].split('## Evidence')[0];
+  assert.match(section, /0 \| 10 \| #{32} \| n1/);
+  assert.match(section, /5 \| 0 \| {17}\| +\| n2/);
+  assert.match(section, /\? \| 12 \| \? +\| n3/);
+  assert.match(section, /### snap_b[\s\S]*0 \| \? \| \? +\| n4/);
+  assert.ok(section.indexOf('n1') < section.indexOf('n2'));
+  assert.doesNotMatch(section, /app\.test/);
+});

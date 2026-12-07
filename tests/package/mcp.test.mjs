@@ -537,6 +537,8 @@ test('packaged incident cases publish a verified report that another connection 
 
   const other = await plainClient(t, context);
   assert.equal(dataOf(await call(other, { action: 'report', op: 'verify', reportId: published.reportId })).code, 'REPORT_UNAVAILABLE');
+  const markdown = await readFile(path.join(context.directory, published.directory, 'report.md'), 'utf8');
+  assert.match(markdown, /## Request waterfall[\s\S]*Start ms \| Duration ms/);
   await cp(path.join(context.directory, published.directory), path.join(context.directory, 'analysis-library', published.reportId),
     { recursive: true });
   const reopened = await analyze(other, { action: 'report', op: 'open', reportId: published.reportId });
