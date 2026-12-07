@@ -466,7 +466,8 @@ export class DevToolsRecorder {
       const row = { ...exportHttp(entry, url, bodies, this.#sharedRevision), investigationRevision: entry.investigationRevision ?? 0,
         state: entry.redirectTo ? 'redirected' : entry.st, resource: entry.ty, provenance, shared, completedAt: entry.completedAt,
         correlation: entry.correlation, oauth: oauthOf(entry.url, header(entry.resHeaders, 'location')), seq: Number(entry.id.slice(1)),
-        requestHeaders: evidenceHeaders(entry.reqHeaders), responseHeaders: evidenceHeaders(entry.resHeaders) };
+        requestHeaders: evidenceHeaders(entry.reqHeaders), responseHeaders: evidenceHeaders(entry.resHeaders),
+        setCookieAttributes: entry.setCookieAttributes };
       if (eligible && HTTP_TERMINAL.has(entry.st)) network.push(row);
       if (sources && scope.urlKey && scope.frame !== undefined && row.resource === 'script') {
         const key = `${scope.frame}:${scope.urlKey}`;

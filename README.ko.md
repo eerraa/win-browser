@@ -242,6 +242,7 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
    비교합니다. `reproduce`는 `run`을 붙인 기준·오류·수정 시도를 시나리오로 판정합니다.
 4. `report {op:"publish",caseId,findings}`가 봉인된 보고서를 씁니다. 결론은
    `observation`, `inference`(`confidence` 필요), `gap`이며 근거 ID를 인용합니다.
+   Camoufox의 네트워크 증거에서 HttpOnly, SameSite 등 서버가 보낸 쿠키 속성을 확인할 수 있습니다. 쿠키 이름·값·경로는 가립니다.
    `report.md`의 요청 타임라인에서 스냅샷별로 인용된 요청의 상대 시작 시각과 소요 시간(ms)을 확인할 수 있습니다. 물음표는 측정값이 없다는 뜻입니다.
    다른 연결에서 보려면 보고서 폴더를 `WB_DATA_DIR/analysis-library/`에 복사하세요.
    그러면 `report {op:"verify"}`가 두 엔진 모두에서 브라우저를 띄우지 않고 검증합니다.

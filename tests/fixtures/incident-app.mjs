@@ -74,6 +74,7 @@ export async function incidentApp(root) {
       return reply(503, { error: { code: 'AUTH-503', message: 'Sign-in is temporarily unavailable' } });
     }
     if (url.pathname === '/api/orders') {
+      response.setHeader('set-cookie', 'sample=FIXTURE_COOKIE_VALUE; Path=/cookie-fixture; HttpOnly; SameSite=Lax');
       if (url.searchParams.get('account') === 'work') {
         line.errorCode = 'ORDERS_SCOPE';
         return reply(500, { error: { code: 'ORDERS_SCOPE', message: 'missing scope' } });

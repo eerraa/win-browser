@@ -3,7 +3,7 @@ import test from 'node:test';
 
 process.env.WB_MASK_FIELDS = 'custom,x-request-id,realm,error,code';
 const { redactHeaders, redactURL, redactBody, maskCompleteJson } = await import('../../src/browser/common/redact.mjs');
-const { mergeCorrelation, errorCodesOf, oauthOf, textExcerpt } = await import('../../src/browser/devtools/evidence.mjs');
+const { mergeCorrelation, errorCodesOf, oauthOf, textExcerpt, setCookieAttributes } = await import('../../src/browser/devtools/evidence.mjs');
 
 test('registration masks reach header, URL, body and derived report evidence before serialization', () => {
   const marker = 'PrivateFixtureMarker';
@@ -17,4 +17,7 @@ test('registration masks reach header, URL, body and derived report evidence bef
   }
   assert.deepEqual(mergeCorrelation({}, 'request', { 'x-request-id': marker }).request['x-request-id'], { status: 'masked' });
   assert.ok(redactBody(body, 200).includes('visible'));
+  const cookies = setCookieAttributes([{ name: 'Set-Cookie', value: 'custom=' + marker + '; HttpOnly' },
+    { name: 'Set-Cookie', value: 'visible=' + marker + '; SameSite=' + marker + '; Domain=' + marker }]);
+  assert.deepEqual(cookies, { rows: [{ samesite: 'unrecognized', domain: true }], omitted: 1 });
 });

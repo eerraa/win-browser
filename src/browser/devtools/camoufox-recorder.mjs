@@ -3,7 +3,7 @@ import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { retainSource, entitySource } from './inspection-source.mjs';
 import { inspectEntity, inspectHeaders, inspectRequest } from './inspection-entity.mjs';
 import { clip, redactBody, redactHeaders, redactText, redactURL } from '../common/redact.mjs';
-import { header, safeMime, SOURCE_URL_CHARS, mergeCorrelation, firefoxPosition, firefoxStack, requestJson } from './evidence.mjs';
+import { header, safeMime, SOURCE_URL_CHARS, mergeCorrelation, firefoxPosition, firefoxStack, requestJson, setCookieAttributes } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L, compact, firstLine } from './limits.mjs';
 import { CONSOLE_LEVELS, jugglerDuration, jugglerTimings, mapJugglerCause, consoleText, location } from './protocol.mjs';
 
@@ -281,6 +281,7 @@ export class CamoufoxRecorder {
         fixtureAllowsHead: entry.fixtureEpoch !== undefined && (header(headers, 'allow') ?? '').split(',').some(method => method.trim() === 'HEAD'),
         ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(params.headers) } : {}),
         resHeaders: redactHeaders(headers),
+        setCookieAttributes: setCookieAttributes(params.headers),
         correlation: mergeCorrelation(entry.correlation, 'response', headers),
         c: params.fromServiceWorker ? 'sw' : params.fromCache ? 'cache' : entry.c,
         ip: params.remoteIPAddress ? (params.remotePort ? `${params.remoteIPAddress}:${params.remotePort}` : params.remoteIPAddress) : entry.ip,
@@ -509,7 +510,7 @@ export class CamoufoxRecorder {
     if (e.source === 'rdp' && e.rdpActor && !e.rdpEnriched && e.st !== 'incomplete') return e.rdpActor;
     return null;
   }
-  enrichRdp(e, { reqHeaders, resHeaders, reqBody } = {}) {
+  enrichRdp(e, { reqHeaders, resHeaders, reqBody, setCookieAttributes: cookieAttributes } = {}) {
     if (!e || e.st === 'incomplete') return;
     if (inspectionRegistration.enabled) {
       if (reqHeaders) e.inspectionRequestHeaders = inspectHeaders(reqHeaders);
@@ -517,6 +518,7 @@ export class CamoufoxRecorder {
     }
     if (reqHeaders && !e.reqHeaders) e.reqHeaders = redactHeaders(reqHeaders);
     if (resHeaders && !e.resHeaders) e.resHeaders = redactHeaders(resHeaders);
+    if (cookieAttributes) e.setCookieAttributes = cookieAttributes;
     if (reqHeaders) e.correlation = mergeCorrelation(e.correlation, 'request', reqHeaders);
     if (resHeaders) e.correlation = mergeCorrelation(e.correlation, 'response', resHeaders);
     if (reqBody !== undefined && e.body === undefined) {

@@ -53,6 +53,39 @@ export function evidenceHeaders(headers) {
     .map(([name, value]) => [name, redactClip(value, L.header, redactInvestigationText)]));
 }
 
+const COOKIE_FLAGS = new Set(['secure', 'httponly', 'partitioned']);
+const COOKIE_SCOPES = new Set(['domain', 'path', 'max-age', 'expires']);
+
+export function setCookieAttributes(headers) {
+  if (!headers || inspectionRegistration.masks('set-cookie')) return undefined;
+  const rows = [];
+  let omitted = 0;
+  for (const field of headers) {
+    if (field.name?.toLowerCase() !== 'set-cookie') continue;
+    if (typeof field.value !== 'string' || field.value.length > 8192) { omitted++; continue; }
+    for (const line of field.value.split(/\r?\n/)) {
+      if (rows.length >= 16 || /,\s*[^;,=\s]+\s*=/.test(line)) { omitted++; continue; }
+      const [pair, ...attributes] = line.split(';');
+      const equals = pair.indexOf('=');
+      if (equals < 1 || inspectionRegistration.masks(pair.slice(0, equals).trim())) { omitted++; continue; }
+      const row = {};
+      for (const attribute of attributes) {
+        const split = attribute.indexOf('=');
+        const name = (split < 0 ? attribute : attribute.slice(0, split)).trim().toLowerCase();
+        if (inspectionRegistration.masks(name)) continue;
+        if (COOKIE_FLAGS.has(name) && split < 0) row[name] = true;
+        if (COOKIE_SCOPES.has(name) && split >= 0) row[name] = true;
+        if (name === 'samesite' && split >= 0) {
+          const value = attribute.slice(split + 1).trim().toLowerCase();
+          row.samesite = ['none', 'lax', 'strict'].includes(value) ? value : 'unrecognized';
+        }
+      }
+      rows.push(row);
+    }
+  }
+  return rows.length || omitted ? { rows, omitted } : undefined;
+}
+
 const CORRELATION_HEADERS = new Set(['x-request-id', 'x-correlation-id', 'request-id', 'x-amzn-requestid',
   'x-amz-request-id', 'x-amz-cf-id', 'x-amzn-trace-id', 'x-ms-request-id', 'x-cloud-trace-context', 'traceparent', 'b3',
   'x-b3-traceid', 'x-trace-id', 'cf-ray', 'server-timing', 'date', 'retry-after', 'age', 'x-cache', 'cf-cache-status',

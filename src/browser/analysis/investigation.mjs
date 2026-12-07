@@ -126,6 +126,7 @@ function freezeEvidence(snapshotId, evidence) {
     bodySize: row.bodySize, transferSize: row.transferSize, contentSize: row.contentSize,
     requestType: row.requestType, hasRequestBody: row.hasRequestBody, requestJson: row.requestJson, responseJson: row.responseJson,
     requestHeaders: row.requestHeaders, responseHeaders: row.responseHeaders, provenance: provenance(row),
+    ...(row.setCookieAttributes ? { setCookieAttributes: row.setCookieAttributes } : {}),
     correlation: row.correlation, errorSignals: errorSignalsOf(row),
     redirectFrom: networkIds.get(row.redirectFrom), redirectTo: networkIds.get(row.redirectTo),
     redirectFromOmitted: Boolean(row.redirectFrom && !networkIds.has(row.redirectFrom)),
@@ -173,6 +174,7 @@ function networkDetail(row) {
   return { ...networkSummary(row), mimeType: row.type || null, protocol: row.protocol, elapsedMs: row.elapsed,
     timings: row.timings, redirects, redirectEvidenceOmitted: row.redirectFromOmitted || row.redirectToOmitted,
     requestHeaders: row.requestHeaders, responseHeaders: row.responseHeaders, initiator: 'engine-unavailable',
+    ...(row.setCookieAttributes ? { setCookieAttributes: row.setCookieAttributes } : {}),
     ...(row.correlation ? { correlation: row.correlation } : {}), ...(row.errorSignals ? { errorSignals: row.errorSignals } : {}) };
 }
 

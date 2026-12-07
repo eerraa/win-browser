@@ -169,6 +169,7 @@ function networkRecord(snapshot, row, bodies) {
     url: row.url, method: row.method, status: row.status, state: row.state, resource: row.resource, type: row.type,
     protocol: row.protocol, wall: row.wall, elapsed: row.elapsed, timings: row.timings, provenance: row.provenance,
     correlation: row.correlation, errorSignals: row.errorSignals, requestHeaders: row.requestHeaders, responseHeaders: row.responseHeaders,
+    ...(row.setCookieAttributes ? { setCookieAttributes: row.setCookieAttributes } : {}),
     redirectFrom: row.redirectFrom, redirectTo: row.redirectTo, redirectFromOmitted: row.redirectFromOmitted,
     redirectToOmitted: row.redirectToOmitted, requestShape: record.requestShape, responseShape: record.responseShape,
     ...(bodies ? { requestJson: row.requestJson, responseJson: row.responseJson } : {}),

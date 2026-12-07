@@ -104,6 +104,23 @@ function fixture(root = null) {
     setWorkerGate(open) { sharedOpen = open; recorder.boundary(); manager.invalidate(page); } };
 }
 
+test('snapshot detail preserves separately reported Set-Cookie flags without cookie or scope values', async () => {
+  const f = fixture();
+  f.prepare('settings');
+  f.record('Network.responseReceived', { requestId: 'settings', status: 200, headers: [
+    { name: 'Set-Cookie', value: 'private_name=SECRET; Path=/PRIVATE; Secure; SameSite=None' },
+    { name: 'set-cookie', value: 'other=SECRET; HttpOnly; Expires=Tue, 07 Aug 2030 12:00:00 GMT; Domain=PRIVATE' },
+    { name: 'set-cookie', value: 'folded=SECRET, second=SECRET; Secure' },
+  ] });
+  f.finish('settings');
+  const { snapshotId } = await f.capture();
+  const id = f.list(snapshotId).rows[0].id;
+  const detail = f.read({ action: 'get', snapshotId, id });
+  assert.deepEqual(detail.setCookieAttributes, { rows: [{ path: true, secure: true, samesite: 'none' },
+    { httponly: true, expires: true, domain: true }], omitted: 1 });
+  assert.doesNotMatch(JSON.stringify(detail), /private_name|SECRET|PRIVATE/);
+});
+
 test('investigation pagination is stable after recorder eviction and cursor filters are normalized', async () => {
   const f = fixture();
   for (let i = 0; i < 205; i++) {

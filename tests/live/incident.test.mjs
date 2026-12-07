@@ -81,6 +81,7 @@ test('real Camoufox cases correlate a withheld sign-in, compare tabs, reproduce 
   assert.deepEqual(comparison.status, { before: 200, after: 500, changed: true });
   assert.deepEqual(comparison.errorCodes.after, ['ORDERS_SCOPE']);
   const detail = await analyze({ action: 'get', snapshotId: failing.snapshotId, id: bad.id });
+  assert.deepEqual(detail.setCookieAttributes, { rows: [{ path: true, httponly: true, samesite: 'lax' }], omitted: 0 });
   assert.equal(detail.correlation.response['x-request-id'], site.log().find(line => line.errorCode === 'ORDERS_SCOPE').requestId);
   await browse({ action: 'close_tab', tabId: t1 });
   assert.equal((await analyze({ action: 'get', caseId: incident.caseId, id: ok.id })).status, 200);
@@ -120,7 +121,7 @@ test('real Camoufox cases correlate a withheld sign-in, compare tabs, reproduce 
   assert.equal(site.requests(), requests, 'analysis sent no request to the application');
 
   const own = await readReport(root, channel, incidentReport.reportId);
-  assert.doesNotMatch(Object.values(own.files).join('\n'), /CANARY-PASSWORD|person@example\.test/);
+  assert.doesNotMatch(Object.values(own.files).join('\n'), /CANARY-PASSWORD|person@example\.test|FIXTURE_COOKIE_VALUE|cookie-fixture/);
   await host.close();
   host = null;
   const library = path.join(root, 'analysis-library', incidentReport.reportId);

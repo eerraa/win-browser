@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
+import { setCookieAttributes } from '../devtools/evidence.mjs';
 import { clip, redactURL } from '../common/redact.mjs';
 import { fail } from '../../shared/contract.mjs';
 
@@ -688,7 +689,8 @@ export class FirefoxRdpClient {
       this.#transport.request(actor, 'getResponseHeaders', {}, { signal }).catch(() => null),
     ]);
     const toMap = list => Object.fromEntries((list ?? []).map(h => [h.name, h.value]));
-    return { reqHeaders: req?.headers ? toMap(req.headers) : undefined, resHeaders: res?.headers ? toMap(res.headers) : undefined };
+    return { reqHeaders: req?.headers ? toMap(req.headers) : undefined, resHeaders: res?.headers ? toMap(res.headers) : undefined,
+      setCookieAttributes: setCookieAttributes(res?.headers) };
   }
 
   async getNetworkPostData(actor, signal) {
