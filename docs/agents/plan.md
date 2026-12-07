@@ -31,6 +31,10 @@ they map to are named per phase.
 Open decisions for the owner: whether reports are signed, and where a shared report service
 is hosted.
 
+## F1 original response gate
+
+Use a fixture that counts its own requests and returns a known status, header and data body. A response breakpoint must fire after that count reaches one and before the page consumes the response. Verify the edited result in the page, the original count in the fixture and the modification in the snapshot. Stop while held must release browser resources without sending a second request. Run the same checks over packaged MCP before advertising an original-response effect.
+
 ## X1 macOS and Linux
 
 The package and its verification are Windows-only today because these parts are

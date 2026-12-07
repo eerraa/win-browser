@@ -135,6 +135,13 @@ test('packaged fixture traffic stays opt-in and confined to one temporary tab', 
   assert.equal(dataOf(await traffic(send)).replayOf, original.id);
   assert.match(textOf(await traffic(send)), /TRAFFIC_SPENT/);
   assert.equal(site.received, 2);
+  const throttle = dataOf(await traffic({ action: 'arm', effect: 'throttle', bytesPerSecond: 32768 }));
+  const updated = await connection.call({ action: 'observe', tabId, mode: 'full' });
+  const loaded = await connection.call({ action: 'click', tabId, ref: refOf(updated, 'button', 'Read sample') });
+  assert.ok(!loaded.isError, textOf(loaded));
+  await until(async () => dataOf(await connection.call({ action: 'network', tabId })).rows.some(row =>
+    row.modifiedBy?.ruleId === throttle.ruleId && row.modifiedBy.outcome === 'throttled'), 'packaged fixture throttle');
+  assert.equal(site.received, 3);
 });
 
 for (const engine of ['camoufox', 'electron']) {

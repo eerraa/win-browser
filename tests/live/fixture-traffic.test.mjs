@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { bounded } from '../../src/shared/async.mjs';
@@ -135,6 +135,23 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
     const { actor: watcher } = await transport.request(actor, 'getWatcher', { isServerTargetSwitchingEnabled: true });
     await transport.request(watcher, 'watchResources', { resourceTypes: ['network-event'] });
     const { network } = await transport.request(watcher, 'getNetworkParentActor');
+    const override = path.join(dataDir, 'local-sample.txt');
+    await writeFile(override, 'overridden sample');
+    const beforeOverride = site.received;
+    await transport.request(network.actor, 'override', { url: site.endpoint.href, path: override });
+    try {
+      await click(target);
+      const outcome = await waitForAnalysis(async () => {
+        const view = await browse({ action: 'observe', mode: 'full', tabId: target.tabId });
+        return view.text.includes('overridden sample') ? 'overridden' : view.text.includes('original sample') ? 'original' : null;
+      }, 'local override disposition');
+      const serverReceipts = site.received - beforeOverride;
+      console.log('Local override original-response probe', { outcome, serverReceipts });
+      assert.equal(serverReceipts, outcome === 'original' ? 1 : 0,
+        'recheck original-response capability if the server receives one request and the page receives replacement data');
+    } finally {
+      await transport.request(network.actor, 'removeOverride', { url: site.endpoint.href });
+    }
     const measure = async (tab, resource) => {
       const expression = `(async () => { const t = performance.now(); const r = await fetch(${JSON.stringify(resource)}); const bytes = await r.arrayBuffer(); return { bytes: bytes.byteLength, ms: performance.now() - t }; })()`;
       const { value } = await browse({ action: 'evaluate', tabId: tab.tabId, expression });
@@ -194,7 +211,16 @@ test('fixture traffic through the host marks only the synthetic response and exp
   const original = (await rows(b))[0];
   const send = () => host.traffic({ action: 'send', tabId: b.tabId, from: original.id, accept: 'application/json' }, caller);
   assert.equal((await send()).status, 200);
+  assert.deepEqual(site.lastRead, { method: 'GET', accept: 'application/json', hasCookie: false });
   assert.equal((await rows(b)).at(-1).replayOf, original.id);
+  const snapshotRows = async tab => {
+    const { snapshotId } = await host.analyze({ action: 'snapshot', tabId: tab.tabId }, caller);
+    return (await host.analyze({ action: 'list', snapshotId, kind: 'network', filter: { path: '/sample' } }, caller)).rows;
+  };
+  assert.equal((await snapshotRows(a))[0].modifiedBy.ruleId, rule.ruleId);
+  const frozen = await snapshotRows(b);
+  assert.equal(frozen.length, 2);
+  assert.equal(frozen[1].replayOf, frozen[0].id);
   await assert.rejects(send(), { code: 'TRAFFIC_SPENT' });
   assert.equal(site.received, 2);
   await arm(a);

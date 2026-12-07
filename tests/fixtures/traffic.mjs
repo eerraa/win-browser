@@ -2,7 +2,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 
 export async function trafficFixture() {
-  let received = 0;
+  let received = 0, lastRead;
   const server = http.createServer((req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (req.url === '/payload' || req.url === '/other-payload') {
@@ -11,6 +11,7 @@ export async function trafficFixture() {
     }
     if (req.url === '/sample') {
       received++;
+      lastRead = { method: req.method, accept: req.headers.accept, hasCookie: Object.hasOwn(req.headers, 'cookie') };
       res.writeHead(200, { 'Content-Type': 'text/plain', 'X-WB-Fixture-Data': 'replayable' }).end('original sample');
       return;
     }
@@ -20,6 +21,6 @@ export async function trafficFixture() {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
-  return { origin, endpoint: new URL('/sample', origin), get received() { return received; },
+  return { origin, endpoint: new URL('/sample', origin), get received() { return received; }, get lastRead() { return lastRead; },
     close: () => new Promise(resolve => server.close(resolve)) };
 }
