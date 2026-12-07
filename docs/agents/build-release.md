@@ -25,6 +25,13 @@ Not needed: Visual Studio, ATL/MFC, depot_tools, a custom Electron build.
 On Linux x86_64, `npm run build:native` uses the system C compiler and libc to build
 `build/bridge`. The launcher needs procfs with child lists, pidfd support and `close_range`.
 
+Linux x86_64 uses its native Electron npm distribution and the same bundle, notices and
+package layout. On a Linux checkout with dependencies installed, `npm run package:clean`
+builds a new candidate. `-- --release` archives HEAD in `dist/releases/linux-x64/v<ver>/`
+as a tar.gz so executable modes survive extraction. The installer checks the release
+platform, preserves executable modes when deduplicating, and switches the owned
+`current` symlink by rename. Linux pruning inspects this user's executable paths in procfs.
+
 ## Pipeline
 
 | Step | Command | Produces |

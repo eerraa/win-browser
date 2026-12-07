@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
+const linux = process.platform === 'linux';
 const artifact = process.env.WB_PACKAGE_DIR;
 assert.ok(artifact && path.isAbsolute(artifact), 'Set WB_PACKAGE_DIR to the exact packaged plugin folder');
 const json = async relative => JSON.parse(await readFile(path.join(artifact, relative), 'utf8'));
@@ -21,14 +22,14 @@ test('folder includes its launch/runtime/policy dependencies and original redist
   assert.equal(policy.lifetime, 'caller-generation');
   assert.equal(policy.newGrants, true);
   for (const relative of [
-    'bin/bridge.exe', 'bin/native-consent.exe', 'runtime/electron.exe',
+    ...(linux ? ['bin/bridge', 'runtime/electron'] : ['bin/bridge.exe', 'bin/native-consent.exe', 'runtime/electron.exe']),
     'runtime/LICENSE', 'runtime/LICENSES.chromium.html', 'runtime/resources.pak',
     'runtime/resources/default_app.asar',
     'app/mcp.cjs', 'app/companion.cjs', 'app/companion-camoufox.cjs', 'app/setup.cjs', 'app/toolbar-preload.cjs', 'app/runner-preload.cjs',
     'browser-policy.json', 'README.md', 'README.ko.md',
     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/mixdog/LICENSE', 'licenses/mixdog/NOTICE.md', 'licenses/mixdog/provenance.json',
     'licenses/camoufox/NOTICE.md', 'licenses/camoufox/provenance.json',
-    'sources/native/bridge.cpp', 'sources/native/consent.cpp',
+    ...(linux ? ['sources/native/bridge-linux.c'] : ['sources/native/bridge.cpp', 'sources/native/consent.cpp']),
   ]) await present(relative);
   for (const gone of [
     'plugin.json', 'hooks/hooks.json', 'app/hook.cjs', 'skills/independent-browser/SKILL.md',

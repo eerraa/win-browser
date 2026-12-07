@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, link, lstat, mkdir, readFile, readdir, readlink, rename, rm, rmdir, stat, symlink, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { camoufoxMetaMatchesPin, camoufoxPinId, loadCamoufoxProvenance } from '../src/shared/paths.mjs';
+import { camoufoxBinaryName, camoufoxMetaMatchesPin, camoufoxPinId, loadCamoufoxProvenance } from '../src/shared/paths.mjs';
 
 export const HOME = 'win-browser';
 export const CURRENT = 'current';
@@ -14,6 +14,10 @@ export const LEGACY_VERSIONS = 'win-browser-versions';
 export const LEGACY_RUNTIME = 'win-browser-runtime';
 export const VERSIONS = LEGACY_VERSIONS;
 export const RUNTIME = LEGACY_RUNTIME;
+
+const windows = process.platform === 'win32';
+const linkType = windows ? 'junction' : 'dir';
+const pathKey = file => windows ? file.toLowerCase() : file;
 
 const VERSION_DIR = /^v\d+\.\d+\.\d+$/;
 
@@ -66,7 +70,7 @@ async function stageReleaseFiles({ sourceDir, destDir, expected, siblingDirs }) 
       const candidate = path.join(sibling, ...relative.split('/'));
       try {
         const candStat = await lstat(candidate);
-        if (!candStat.isFile() || candStat.size !== srcStat.size) continue;
+        if (!candStat.isFile() || candStat.size !== srcStat.size || (!windows && (candStat.mode & 0o777) !== (srcStat.mode & 0o777))) continue;
         if (await sha256(candidate) !== expectedHash) continue;
         await link(candidate, dstFile);
         linked = true;
@@ -108,7 +112,17 @@ async function mirrorDirectoryHardLink(srcDir, dstDir) {
   return { hardLinked, copied };
 }
 
-export function runningImages() {
+export async function runningImages() {
+  if (process.platform === 'linux') {
+    const images = [];
+    for (const pid of await readdir('/proc')) {
+      if (!/^\d+$/.test(pid)) continue;
+      try {
+        if ((await stat('/proc/' + pid)).uid === process.getuid()) images.push(await readlink('/proc/' + pid + '/exe'));
+      } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error; }
+    }
+    return images;
+  }
   const shell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
     + '@(Get-CimInstance Win32_Process | Where-Object ExecutablePath | Select-Object -ExpandProperty ExecutablePath) | ConvertTo-Json -Compress';
@@ -138,12 +152,12 @@ async function inspectHome(homeDir) {
   return 'other';
 }
 
-const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+const same = (a, b) => pathKey(path.resolve(a)) === pathKey(path.resolve(b));
 
-async function readCamoufoxVersionMeta(dir) {
+async function readCamoufoxVersionMeta(dir, provenance) {
   try {
-    const exeStat = await stat(path.join(dir, 'camoufox.exe'));
-    if (!exeStat.isFile()) return null;
+    const exeStat = await stat(path.join(dir, camoufoxBinaryName(provenance)));
+    if (!exeStat.isFile() || (!windows && !(exeStat.mode & 0o111))) return null;
     const raw = JSON.parse(await readFile(path.join(dir, 'version.json'), 'utf8'));
     const rel = raw.release || raw.build;
     return {
@@ -178,9 +192,9 @@ async function swapJunction(linkPath, targetPath) {
   if (previous && same(previous, targetPath)) return previous;
 
   const next = `${linkPath}.next-${randomUUID()}`;
-  await symlink(targetPath, next, 'junction');
+  await symlink(targetPath, next, linkType);
   try {
-    if (kind === 'junction') {
+    if (windows && kind === 'junction') {
       const old = `${linkPath}.old-${randomUUID()}`;
       await rename(linkPath, old);
       try { await rename(next, linkPath); }
@@ -206,7 +220,7 @@ async function pruneVersionDirs(parentDir, { keepVersion = null, images }) {
     }
     if (!entry.isDirectory() || !VERSION_DIR.test(entry.name) || entry.name === keepVersion) continue;
     const directory = path.join(parentDir, entry.name);
-    const prefix = directory.toLowerCase() + path.sep;
+    const prefix = pathKey(directory) + path.sep;
     if (images.some(image => image.startsWith(prefix))) { inUse.push(entry.name); continue; }
     const trash = path.join(parentDir, `.trash-${randomUUID()}`);
     try { await rename(directory, trash); } catch { inUse.push(entry.name); continue; }
@@ -221,7 +235,7 @@ async function adoptCamoufoxInto({ enginesRoot, provenance, explicitSource, lega
   const camoufoxParent = path.join(enginesRoot, 'camoufox');
   const destDir = path.join(camoufoxParent, pinId);
 
-  const existingMeta = await readCamoufoxVersionMeta(destDir);
+  const existingMeta = await readCamoufoxVersionMeta(destDir, provenance);
   if (existingMeta && camoufoxMetaMatchesPin(existingMeta, provenance, { requireSha256: true })) {
     return { path: destDir, pin: pinId, status: 'reused', hardLinked: 0, copied: 0 };
   }
@@ -233,14 +247,14 @@ async function adoptCamoufoxInto({ enginesRoot, provenance, explicitSource, lega
   let sourceKind = null;
   if (explicitSource) {
     if (!path.isAbsolute(explicitSource)) throw new Error('camoufoxSource must be an absolute directory');
-    const meta = await readCamoufoxVersionMeta(explicitSource);
+    const meta = await readCamoufoxVersionMeta(explicitSource, provenance);
     if (!meta || !camoufoxMetaMatchesPin(meta, provenance, { requireSha256: true })) {
-      throw new Error(`camoufoxSource ${explicitSource} does not contain verified pinned Camoufox ${pinId} (requires camoufox.exe and matching version.json with sha256)`);
+      throw new Error(`camoufoxSource ${explicitSource} does not contain verified pinned Camoufox ${pinId} (requires ${camoufoxBinaryName(provenance)} and matching version.json with sha256)`);
     }
     sourceDir = explicitSource;
     sourceKind = 'explicit';
   } else if (legacyRuntimeDir) {
-    const meta = await readCamoufoxVersionMeta(legacyRuntimeDir);
+    const meta = await readCamoufoxVersionMeta(legacyRuntimeDir, provenance);
     if (meta && camoufoxMetaMatchesPin(meta, provenance, { requireSha256: true })) {
       sourceDir = legacyRuntimeDir;
       sourceKind = 'legacy-adopted';
@@ -252,7 +266,7 @@ async function adoptCamoufoxInto({ enginesRoot, provenance, explicitSource, lega
   const staging = path.join(camoufoxParent, `.staging-${randomUUID()}`);
   try {
     const counts = await mirrorDirectoryHardLink(sourceDir, staging);
-    const stagedMeta = await readCamoufoxVersionMeta(staging);
+    const stagedMeta = await readCamoufoxVersionMeta(staging, provenance);
     if (!stagedMeta || !camoufoxMetaMatchesPin(stagedMeta, provenance, { requireSha256: true })) {
       throw new Error(`Staged Camoufox runtime failed pin verification (${pinId})`);
     }
@@ -267,7 +281,8 @@ async function adoptCamoufoxInto({ enginesRoot, provenance, explicitSource, lega
 
 export async function install({ root, release, running = runningImages, camoufoxSource = null, prune = true }) {
   if (!path.isAbsolute(root) || !path.isAbsolute(release)) throw new Error('Install root and release dir must be absolute');
-  const { version } = JSON.parse(await readFile(path.join(release, 'release.json'), 'utf8'));
+  const { version, platform = 'windows-x64' } = JSON.parse(await readFile(path.join(release, 'release.json'), 'utf8'));
+  if (platform !== (windows ? 'windows-x64' : process.platform + '-' + process.arch)) throw new Error('Release platform mismatch: ' + platform);
   if (!VERSION_DIR.test(`v${version}`)) throw new Error(`Invalid release version ${version}`);
   const sums = await readFile(path.join(release, `win-browser-v${version}-files.sha256`), 'utf8');
   const expected = parseSums(sums);
@@ -327,7 +342,7 @@ export async function install({ root, release, running = runningImages, camoufox
         await rename(home, oldJunction);
         try {
           await rename(nextHome, home);
-          await symlink(finalTarget, currentLink, 'junction');
+          await symlink(finalTarget, currentLink, linkType);
         } catch (error) {
           await rm(currentLink, { force: true }).catch(() => {});
           if (await kindOf(home) === 'dir') await rename(home, nextHome).catch(() => {});
@@ -335,9 +350,12 @@ export async function install({ root, release, running = runningImages, camoufox
           throw error;
         }
         await unlink(oldJunction);
-      } else {
+      } else if (windows) {
         await rename(nextHome, home);
-        await symlink(finalTarget, currentLink, 'junction');
+        await symlink(finalTarget, currentLink, linkType);
+      } else {
+        await symlink(finalTarget, path.join(nextHome, CURRENT), linkType);
+        await rename(nextHome, home);
       }
 
       if (camoufoxEngine) {
@@ -418,7 +436,7 @@ export async function install({ root, release, running = runningImages, camoufox
       for (const entry of await readdir(camoufoxEnginesParent, { withFileTypes: true }).catch(() => [])) {
         if (!entry.isDirectory() || entry.name.startsWith('.') || pinnedIds.has(entry.name)) continue;
         const dir = path.join(camoufoxEnginesParent, entry.name);
-        const prefix = dir.toLowerCase() + path.sep;
+        const prefix = pathKey(dir) + path.sep;
         if (images.some(image => image.startsWith(prefix))) continue;
         const trash = path.join(camoufoxEnginesParent, `.trash-${randomUUID()}`);
         try { await rename(dir, trash); } catch { continue; }
@@ -429,7 +447,7 @@ export async function install({ root, release, running = runningImages, camoufox
 
     const legacyRuntimeRoot = path.join(root, LEGACY_RUNTIME);
     if (legacyInUse.length === 0 && await kindOf(legacyVersionsDir) === 'none' && await kindOf(legacyRuntimeRoot) === 'dir') {
-      const prefix = legacyRuntimeRoot.toLowerCase() + path.sep;
+      const prefix = pathKey(legacyRuntimeRoot) + path.sep;
       if (!images.some(image => image.startsWith(prefix))) {
         const trash = path.join(root, `.trash-${LEGACY_RUNTIME}-${randomUUID()}`);
         try {
@@ -474,7 +492,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   }
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const { version } = JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8'));
-  const source = release && release !== '-' ? path.resolve(release) : path.join(repo, 'dist', 'releases', `v${version}`);
+  const source = release && release !== '-' ? path.resolve(release) : path.join(repo, 'dist', 'releases', ...(windows ? [] : ['linux-x64']), `v${version}`);
   console.log(JSON.stringify(await install({
     root,
     release: source,

@@ -6,14 +6,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const [licenses, ...flags] = process.argv.slice(2);
-if (!licenses || !path.isAbsolute(licenses) || flags.some(flag => flag !== '--release')) {
+const linux = process.platform === 'linux';
+const flags = process.argv.slice(2);
+const licenses = linux ? null : flags.shift();
+if ((!linux && (!licenses || !path.isAbsolute(licenses))) || flags.some(flag => flag !== '--release')) {
   throw new Error('Usage: node scripts/clean-package.mjs <absolute MinGW licenses dir> [--release]');
 }
 const release = flags.includes('--release');
 const SOURCES = ['src', 'scripts', 'native', 'third_party', 'browser-policy.json',
   'README.md', 'README.ko.md', 'THIRD_PARTY_NOTICES.md', 'package.json', 'LICENSE'];
-const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+const tar = linux ? '/usr/bin/tar' : path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
 
 function run(command, args, cwd) {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
@@ -78,14 +80,14 @@ try {
   if (!server.includes(`const VERSION = '${version}';`)) {
     throw new Error(`Version ${version} differs between package.json and src/mcp/main.mjs`);
   }
-  const out = path.join(root, 'dist', 'releases', `v${version}`);
+  const out = path.join(root, 'dist', 'releases', ...(linux ? ['linux-x64'] : []), `v${version}`);
   if (release && await exists(out)) throw new Error(`${out} already exists; releases are never replaced`);
   await mkdir(path.join(temp, 'node_modules'));
   for (const entry of await readdir(path.join(root, 'node_modules'))) {
     if (entry === 'electron') await symlink(path.join(root, 'node_modules', 'electron'), electron, 'junction');
     else await cp(path.join(root, 'node_modules', entry), path.join(temp, 'node_modules', entry), { recursive: true });
   }
-  run(process.execPath, ['scripts/build-native.mjs', licenses], temp);
+  run(process.execPath, ['scripts/build-native.mjs', ...(linux ? [] : [licenses])], temp);
   run(process.execPath, ['scripts/build.mjs'], temp);
   const packaged = JSON.parse(run(process.execPath, ['scripts/package.mjs'], temp).trim().split(/\r?\n/).at(-1));
 
@@ -100,8 +102,8 @@ try {
     await mkdir(out);
     const directory = path.join(out, 'win-browser');
     await cp(packaged.directory, directory, { recursive: true });
-    const zip = `win-browser-v${version}-windows-x64.zip`;
-    run(tar, ['-a', '-c', '-f', zip, 'win-browser'], out);
+    const zip = linux ? `win-browser-v${version}-linux-x64.tar.gz` : `win-browser-v${version}-windows-x64.zip`;
+    run(tar, [linux ? '-z' : '-a', '-c', '-f', zip, 'win-browser'], out);
     const zipSha256 = await sha256(path.join(out, zip));
     await writeFile(path.join(out, `${zip}.sha256`), `${zipSha256}  ${zip}\n`);
     const listing = [];
@@ -110,9 +112,9 @@ try {
     await writeFile(path.join(out, sums), `${listing.join('\n')}\n`);
     await writeFile(path.join(out, 'release.json'), `${JSON.stringify({
       version, commit, source: 'git archive of the commit', runtime: packaged.runtime,
-      package: 'win-browser', zip, zipSha256, files: listing.length, fileSums: sums,
+      package: 'win-browser', ...(linux ? { archive: zip, archiveSha256: zipSha256, platform: 'linux-x64' } : { zip, zipSha256 }), files: listing.length, fileSums: sums,
     }, null, 2)}\n`);
-    result = { directory, version, commit, runtime: packaged.runtime, zip: path.join(out, zip), zipSha256, files: listing.length };
+    result = { directory, version, commit, runtime: packaged.runtime, ...(linux ? { archive: path.join(out, zip), archiveSha256: zipSha256 } : { zip: path.join(out, zip), zipSha256 }), files: listing.length };
   }
 } finally {
   try {

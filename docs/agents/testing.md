@@ -26,6 +26,7 @@ procedure changes.
 - `inspection-source` checks repeated headers, binary and decoded-text provenance, truncation and post-eviction evidence, including an interrupted capture.
 - The `inspection-masks` unit sets exact-name registration masks before importing the recorder projection modules.
 - The shared RPC tests use the production endpoint. On Unix they also check directory ownership, mode, address length and removal of the socket on close.
+- Linux candidate layout uses `WB_PACKAGE_DIR=<absolute package> node --test tests/package/layout.test.mjs`.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the
   high-bit scan fixture; it never raises a prompt or injects a key.

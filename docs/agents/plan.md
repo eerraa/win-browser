@@ -41,7 +41,7 @@ Windows-specific; each needs a counterpart verified on the target system:
 | Consent and input idle | `native/consent.cpp`: `UserConsentVerifier`, `GetAsyncKeyState` | platform consent and idle queries, or the documented absence of each |
 | IPC | named pipe `\\.\pipe\independent-browser-…` (`src/shared/paths.mjs` `connectionPaths`) | owner-only Unix socket directory implemented; verify packaged launcher/companion lifecycle on the target OS |
 | Camoufox runtime | Windows x64 pin in `third_party/camoufox/provenance.json`, `src/setup/camoufox.mjs` | Linux x86_64 pin and archive setup in source; verify the packaged engine and add a macOS pin on a target host |
-| Package and install | `scripts/package.mjs`, `scripts/clean-package.mjs`, `scripts/install-local.mjs` (junctions) | per-OS layout and symlinked install |
+| Package and install | `scripts/package.mjs`, `scripts/clean-package.mjs`, `scripts/install-local.mjs` (junctions) | Linux x86_64 candidate and release layout; stable symlink installs covered by local fixtures; verify GUI capabilities and the packaged engines |
 | Tests | `tests/native/`, launcher and junction tests in `tests/package/mcp.test.mjs` | per-OS equivalents |
 
 ## E1 Real-host evaluation

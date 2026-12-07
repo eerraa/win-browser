@@ -13,12 +13,16 @@ import {
   VERSIONS_DIR,
   install,
 } from '../../scripts/install-local.mjs';
-import { DEFAULT_CAMOUFOX_PROVENANCE } from '../../src/shared/paths.mjs';
+import { DEFAULT_CAMOUFOX_PROVENANCE, bridgeName, camoufoxBinaryName } from '../../src/shared/paths.mjs';
+
+const platform = process.platform === 'linux' ? 'linux-x64' : 'windows-x64';
+const cfx = camoufoxBinaryName(DEFAULT_CAMOUFOX_PROVENANCE);
+const pathKey = file => process.platform === 'win32' ? file.toLowerCase() : file;
 
 const PIN_ID = `${DEFAULT_CAMOUFOX_PROVENANCE.version}-${DEFAULT_CAMOUFOX_PROVENANCE.build}`;
 const PIN_SHA = DEFAULT_CAMOUFOX_PROVENANCE.asset.sha256;
 
-async function release(parent, version, files = { 'bin/bridge.exe': `bridge ${version}`, 'browser-policy.json': `{"version":1,"mode":"delegated","release":"${version}"}` }) {
+async function release(parent, version, files = { [`bin/${bridgeName}`]: `bridge ${version}`, 'browser-policy.json': `{"version":1,"mode":"delegated","release":"${version}"}` }) {
   const directory = path.join(parent, `release-v${version}`);
   const sums = [];
   for (const [name, content] of Object.entries(files)) {
@@ -26,7 +30,7 @@ async function release(parent, version, files = { 'bin/bridge.exe': `bridge ${ve
     await writeFile(path.join(directory, 'win-browser', name), content);
     sums.push(`${createHash('sha256').update(content).digest('hex')}  win-browser/${name}`);
   }
-  await writeFile(path.join(directory, 'release.json'), JSON.stringify({ version }));
+  await writeFile(path.join(directory, 'release.json'), JSON.stringify({ version, platform }));
   await writeFile(path.join(directory, `win-browser-v${version}-files.sha256`), sums.join('\n') + '\n');
   return directory;
 }
@@ -52,7 +56,7 @@ test('first install creates single-root win-browser home and points current junc
   assert.equal((await lstat(homeOf(root))).isSymbolicLink(), false, 'home is a real directory');
   assert.ok((await lstat(currentOf(root))).isSymbolicLink(), 'current is a junction');
   assert.equal(await resolved(root), installed(root, '1.0.0').toLowerCase());
-  assert.equal(await readFile(path.join(currentOf(root), 'bin', 'bridge.exe'), 'utf8'), 'bridge 1.0.0');
+  assert.equal(await readFile(path.join(currentOf(root), 'bin', bridgeName), 'utf8'), 'bridge 1.0.0');
   assert.deepEqual(await readdir(root), [HOME], 'only a single win-browser directory sits in the install root');
 });
 
@@ -70,10 +74,10 @@ test('a newer install switches current junction and removes an idle earlier vers
 test('an earlier version that still runs a process is kept for that process', async t => {
   const { directory, root } = await workspace(t);
   await install({ root, release: await release(directory, '1.0.0'), running: idle });
-  const runningOld = () => [path.join(installed(root, '1.0.0'), 'bin', 'bridge.exe').toLowerCase()];
+  const runningOld = () => [pathKey(path.join(installed(root, '1.0.0'), 'bin', bridgeName))];
   const result = await install({ root, release: await release(directory, '1.0.1'), running: runningOld });
   assert.deepEqual(result.inUse, ['v1.0.0']);
-  assert.equal(await readFile(path.join(installed(root, '1.0.0'), 'bin', 'bridge.exe'), 'utf8'), 'bridge 1.0.0');
+  assert.equal(await readFile(path.join(installed(root, '1.0.0'), 'bin', bridgeName), 'utf8'), 'bridge 1.0.0');
   assert.equal(await resolved(root), installed(root, '1.0.1').toLowerCase(), 'new connections still start the new version');
   const later = await install({ root, release: await release(directory, '1.0.1'), running: idle });
   assert.equal(later.copied, false, 'an intact installed version is reused');
@@ -84,7 +88,7 @@ test('a release whose files differ from its digests is refused before anything c
   const { directory, root } = await workspace(t);
   await install({ root, release: await release(directory, '1.0.0'), running: idle });
   const tampered = await release(directory, '1.0.1');
-  await writeFile(path.join(tampered, 'win-browser', 'bin', 'bridge.exe'), 'changed');
+  await writeFile(path.join(tampered, 'win-browser', 'bin', bridgeName), 'changed');
   await assert.rejects(install({ root, release: tampered, running: idle }), /differs from the release/);
   const extra = await release(directory, '1.0.2');
   await writeFile(path.join(extra, 'win-browser', 'unlisted.txt'), 'x');
@@ -105,17 +109,17 @@ test('verified Camoufox engine installs under win-browser/engines/camoufox/<pin>
   const { directory, root } = await workspace(t);
   const cfxSrc = path.join(directory, 'camoufox-src');
   await mkdir(cfxSrc, { recursive: true });
-  await writeFile(path.join(cfxSrc, 'camoufox.exe'), 'cfx-bin');
+  await writeFile(path.join(cfxSrc, cfx), 'cfx-bin', { mode: 0o755 });
   await writeFile(path.join(cfxSrc, 'version.json'), JSON.stringify({ version: '158.0.1', build: 'beta.41', sha256: PIN_SHA }));
 
   const first = await install({ root, release: await release(directory, '1.0.0'), running: idle, camoufoxSource: cfxSrc });
   const expectedEngine = path.join(homeOf(root), ENGINES_DIR, 'camoufox', PIN_ID);
   assert.equal(first.sharedCamoufox, expectedEngine);
-  assert.equal(await readFile(path.join(expectedEngine, 'camoufox.exe'), 'utf8'), 'cfx-bin');
+  assert.equal(await readFile(path.join(expectedEngine, cfx), 'utf8'), 'cfx-bin');
 
   const badSrc = path.join(directory, 'camoufox-bad');
   await mkdir(badSrc, { recursive: true });
-  await writeFile(path.join(badSrc, 'camoufox.exe'), 'bad');
+  await writeFile(path.join(badSrc, cfx), 'bad');
   await writeFile(path.join(badSrc, 'version.json'), JSON.stringify({ version: '158.0.1', build: 'beta.41' }));
   await assert.rejects(
     install({ root: path.join(directory, 'OtherApps'), release: await release(directory, '1.0.2'), running: idle, camoufoxSource: badSrc }),
@@ -126,7 +130,7 @@ test('verified Camoufox engine installs under win-browser/engines/camoufox/<pin>
   assert.equal(second.sharedCamoufox, expectedEngine);
   assert.equal(second.camoufoxEngine.status, 'reused');
   assert.deepEqual(second.pruned, ['v1.0.0']);
-  assert.equal(await readFile(path.join(expectedEngine, 'camoufox.exe'), 'utf8'), 'cfx-bin');
+  assert.equal(await readFile(path.join(expectedEngine, cfx), 'utf8'), 'cfx-bin');
 });
 
 test('migrates legacy v0.7.0 junction layout safely while live processes run, adopting Camoufox via hard links and pruning once idle', async t => {
@@ -140,19 +144,19 @@ test('migrates legacy v0.7.0 junction layout safely while live processes run, ad
   await mkdir(path.join(legacyV7, 'bin'), { recursive: true });
   await mkdir(legacyV6, { recursive: true });
   await mkdir(legacyCfx, { recursive: true });
-  await writeFile(path.join(legacyV7, 'bin', 'bridge.exe'), 'bridge 0.7.0');
+  await writeFile(path.join(legacyV7, 'bin', bridgeName), 'bridge 0.7.0');
   await writeFile(path.join(legacyV7, 'runtime', 'electron.exe'), sharedElectron);
-  await writeFile(path.join(legacyCfx, 'camoufox.exe'), 'camoufox-158-bin');
+  await writeFile(path.join(legacyCfx, cfx), 'camoufox-158-bin', { mode: 0o755 });
   await writeFile(path.join(legacyCfx, 'version.json'), JSON.stringify({ version: '158.0.1', build: 'beta.41', sha256: PIN_SHA }));
   await symlink(legacyV7, homeOf(root), 'junction');
 
   const rel8 = await release(directory, '0.8.0', {
-    'bin/bridge.exe': 'bridge 0.8.0',
+    [`bin/${bridgeName}`]: 'bridge 0.8.0',
     'browser-policy.json': '{"version":1,"release":"0.8.0"}',
     'runtime/electron.exe': sharedElectron,
   });
 
-  const runningV7 = () => [path.join(legacyV7, 'runtime', 'electron.exe').toLowerCase()];
+  const runningV7 = () => [pathKey(path.join(legacyV7, 'runtime', 'electron.exe'))];
   const migrated = await install({ root, release: rel8, running: runningV7 });
 
   assert.equal(migrated.migratedFromLegacy, true);
@@ -163,12 +167,12 @@ test('migrates legacy v0.7.0 junction layout safely while live processes run, ad
   assert.deepEqual(migrated.legacyInUse, ['v0.7.0']);
   assert.equal(migrated.legacyRuntimeRemoved, undefined, 'legacy win-browser-runtime stays while v0.7.0 is in use');
 
-  const adoptedCfx = path.join(homeOf(root), ENGINES_DIR, 'camoufox', PIN_ID, 'camoufox.exe');
+  const adoptedCfx = path.join(homeOf(root), ENGINES_DIR, 'camoufox', PIN_ID, cfx);
   assert.equal(migrated.camoufoxEngine.status, 'legacy-adopted');
-  const stOldCfx = await stat(path.join(legacyCfx, 'camoufox.exe'), { bigint: true });
+  const stOldCfx = await stat(path.join(legacyCfx, cfx), { bigint: true });
   const stNewCfx = await stat(adoptedCfx, { bigint: true });
   assert.equal(stOldCfx.ino, stNewCfx.ino, 'adopted Camoufox shares NTFS inode with legacy copy');
-  assert.equal(await readFile(path.join(legacyCfx, 'camoufox.exe'), 'utf8'), 'camoufox-158-bin');
+  assert.equal(await readFile(path.join(legacyCfx, cfx), 'utf8'), 'camoufox-158-bin');
 
   const cleanup = await install({ root, release: rel8, running: idle });
   assert.equal(cleanup.copied, false);
@@ -182,13 +186,13 @@ test('side-by-side upgrade deduplicates byte-identical runtime files via NTFS ha
   const { directory, root } = await workspace(t);
   const sharedElectron = 'electron-44.9.1-binary-payload'.repeat(1024);
   const rel1 = await release(directory, '1.0.0', {
-    'bin/bridge.exe': 'bridge 1.0.0',
+    [`bin/${bridgeName}`]: 'bridge 1.0.0',
     'browser-policy.json': '{"version":1,"release":"1.0.0"}',
     'runtime/electron.exe': sharedElectron,
     'runtime/icudtl.dat': 'icu-data-identical',
   });
   const rel2 = await release(directory, '1.0.1', {
-    'bin/bridge.exe': 'bridge 1.0.1',
+    [`bin/${bridgeName}`]: 'bridge 1.0.1',
     'browser-policy.json': '{"version":1,"release":"1.0.1"}',
     'runtime/electron.exe': sharedElectron,
     'runtime/icudtl.dat': 'icu-data-identical',
@@ -198,7 +202,7 @@ test('side-by-side upgrade deduplicates byte-identical runtime files via NTFS ha
   assert.equal(first.copiedFiles, 4);
   assert.equal(first.hardLinkedFiles, 0);
 
-  const runningOld = () => [path.join(installed(root, '1.0.0'), 'bin', 'bridge.exe').toLowerCase()];
+  const runningOld = () => [pathKey(path.join(installed(root, '1.0.0'), 'bin', bridgeName))];
   const second = await install({ root, release: rel2, running: runningOld });
   assert.deepEqual(second.inUse, ['v1.0.0']);
   assert.equal(second.hardLinkedFiles, 2, 'unchanged runtime files are hard-linked from verified v1.0.0');
@@ -210,8 +214,8 @@ test('side-by-side upgrade deduplicates byte-identical runtime files via NTFS ha
   assert.equal(st1.ino, st2.ino, 'identical runtime file shares the same NTFS inode across side-by-side versions');
   assert.equal((await lstat(path.join(installed(root, '1.0.1'), 'runtime'))).isSymbolicLink(), false, 'runtime stays a real directory, not a junction');
 
-  const stBridge1 = await stat(path.join(installed(root, '1.0.0'), 'bin', 'bridge.exe'), { bigint: true });
-  const stBridge2 = await stat(path.join(installed(root, '1.0.1'), 'bin', 'bridge.exe'), { bigint: true });
+  const stBridge1 = await stat(path.join(installed(root, '1.0.0'), 'bin', bridgeName), { bigint: true });
+  const stBridge2 = await stat(path.join(installed(root, '1.0.1'), 'bin', bridgeName), { bigint: true });
   assert.notEqual(stBridge1.ino, stBridge2.ino, 'changed files remain distinct inodes');
 
   const third = await install({ root, release: rel2, running: idle });

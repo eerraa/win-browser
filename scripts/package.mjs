@@ -2,6 +2,7 @@ import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const linux = process.platform === 'linux';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 await mkdir(path.join(root, 'dist'), { recursive: true });
 const allocation = await mkdtemp(path.join(root, 'dist/win-browser-'));
@@ -16,11 +17,15 @@ for (const name of ['browser-policy.json', 'README.md', 'README.ko.md', 'THIRD_P
 await cp(path.join(root, 'node_modules/electron/dist'), path.join(destination, 'runtime'), { recursive: true });
 await cp(path.join(root, 'build/app'), path.join(destination, 'app'), { recursive: true });
 await cp(path.join(root, 'build/licenses'), path.join(destination, 'licenses'), { recursive: true });
-await put('build/bridge.exe', 'bin/bridge.exe');
-await put('build/native-consent.exe', 'bin/native-consent.exe');
+if (linux) {
+  await put('build/bridge', 'bin/bridge');
+} else {
+  await put('build/bridge.exe', 'bin/bridge.exe');
+  await put('build/native-consent.exe', 'bin/native-consent.exe');
+}
 for (const name of ['LICENSE', 'NOTICE.md', 'provenance.json']) await put(`third_party/mixdog/${name}`, `licenses/mixdog/${name}`);
 for (const name of ['NOTICE.md', 'provenance.json']) await put(`third_party/camoufox/${name}`, `licenses/camoufox/${name}`);
-for (const name of ['consent.cpp', 'bridge.cpp']) await put(`native/${name}`, `sources/native/${name}`);
+for (const name of linux ? ['bridge-linux.c'] : ['consent.cpp', 'bridge.cpp']) await put(`native/${name}`, `sources/native/${name}`);
 
 const inputs = JSON.parse(await readFile(path.join(root, 'build/bundle-inputs.json'), 'utf8'));
 const packageRoots = new Map();
