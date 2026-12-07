@@ -94,6 +94,32 @@ async function plainClient(t, context) {
   return { client, descriptor, channel, call, status };
 }
 
+async function withFixtureToolbar(context, tabId, run) {
+  const profileRoot = (context.directory + path.sep).toLowerCase();
+  const port = await until(async () => {
+    const browser = (await processes('camoufox.exe')).find(process =>
+      process.CommandLine?.toLowerCase().includes(profileRoot) && process.CommandLine.includes('-juggler-pipe'));
+    return Number(browser?.CommandLine.match(/--start-debugger-server\s+(\d+)/)?.[1]);
+  }, 'fixture Camoufox toolbar');
+  const rdp = new FirefoxRdpClient(port);
+  try {
+    assert.equal(await rdp.ensureConnected(), true);
+    const clickToolbar = action => rdp.chromeEval(`(() => {
+      const window = Services.wm.getMostRecentWindow('navigator:browser');
+      const bar = window?.document.getElementById('wb-agent-nav-bar');
+      if (bar?._wbTabId !== ${JSON.stringify(tabId)}) return false;
+      const button = ${JSON.stringify(action)} === 'stop' ? bar._wbStop
+        : bar._wbPrimaryAction === 'resume' ? bar._wbPrimary : null;
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()`);
+    await run(clickToolbar);
+  } finally {
+    rdp.close();
+  }
+}
+
 test('packaged fixture traffic stays opt-in and confined to one temporary tab', { timeout: 60000 }, async t => {
   const site = await trafficFixture();
   site.enableHead();
@@ -165,6 +191,73 @@ test('packaged fixture traffic stays opt-in and confined to one temporary tab', 
   assert.ok(textOf(afterHandoff).includes('cancelled'), textOf(afterHandoff));
   const withdrawn = await traffic({ action: 'resolve', ruleId: pending.ruleId, effect: 'continue' });
   assert.match(textOf(withdrawn), /TRAFFIC_NOT_HELD/);
+  assert.equal(site.received, 3);
+});
+
+test('packaged response breakpoint holds the original headers and releases once on continue, Stop and sibling handoff', { timeout: 60000 }, async t => {
+  const site = await trafficFixture();
+  t.after(() => site.close());
+  site.enableResponseBreak(503);
+  const context = await connectionEnvironment(t);
+  Object.assign(context.env, { WB_TRAFFIC_FIXTURE: site.endpoint.href, WB_ANALYSIS: '1' });
+  const connection = await plainClient(t, context);
+  const { sessionId } = dataOf(await connection.call({ action: 'create_session', name: 'response' }));
+  const open = async () => tabOf(await connection.call({ action: 'open', sessionId, url: site.origin }));
+  const tabId = await open();
+  const traffic = args => connection.client.callTool({ name: 'traffic', arguments: { tabId, ...args } });
+  const analyze = async args => dataOf(await connection.client.callTool({ name: 'analyze', arguments: args }));
+  const observe = async expected => {
+    const result = await connection.call({ action: 'observe', tabId, mode: 'full', wait: { text: expected } });
+    assert.equal(result.isError, false, textOf(result));
+    assert.ok(textOf(result).includes(expected), textOf(result));
+    return result;
+  };
+  const hold = async expectedCount => {
+    const { ruleId } = dataOf(await traffic({ action: 'arm', effect: 'break', phase: 'response' }));
+    const before = await connection.call({ action: 'observe', tabId, mode: 'full' });
+    const clicked = await connection.call({ action: 'click', tabId, ref: refOf(before, 'button', 'Read sample') });
+    assert.match(textOf(clicked), new RegExp('fixture response held ' + ruleId));
+    await observe('waiting for headers');
+    const { rows } = dataOf(await connection.call({ action: 'network', tabId }));
+    const row = rows.find(row => row.modifiedBy?.ruleId === ruleId);
+    assert.equal(row?.s, 503);
+    assert.equal(row.modifiedBy.outcome, 'held');
+    assert.equal(site.received, expectedCount);
+    assert.equal(site.deliveries, expectedCount - 1);
+    return ruleId;
+  };
+  const ruleId = await hold(1);
+  const resolve = { action: 'resolve', ruleId, effect: 'continue' };
+  assert.equal(dataOf(await traffic(resolve)).outcome, 'released');
+  await observe('original sample');
+  await until(() => site.deliveries === 1, 'original body delivered after continue');
+  assert.match(textOf(await traffic(resolve)), /TRAFFIC_NOT_HELD/);
+  const { snapshotId } = await analyze({ action: 'snapshot', tabId });
+  const { rows } = await analyze({ action: 'list', snapshotId, kind: 'network', filter: { path: '/sample' } });
+  const originalRows = rows.filter(row => new URL(row.url).pathname === '/sample');
+  assert.equal(originalRows.length, 1);
+  assert.equal(originalRows[0].status, 503);
+  assert.deepEqual(originalRows[0].modifiedBy, { ruleId, phase: 'response', effect: 'break', outcome: 'released' });
+  await withFixtureToolbar(context, tabId, async clickToolbar => {
+    const stoppedId = await hold(2);
+    const state = async () => dataOf(await connection.call({ action: 'list_tabs' })).tabs.find(tab => tab.tabId === tabId);
+    await until(() => clickToolbar('stop'), 'response breakpoint Stop');
+    await until(async () => (await state())?.paused === 'explicit-stop', 'response breakpoint paused');
+    assert.match(textOf(await traffic({ ...resolve, ruleId: stoppedId })), /AUTOMATION_PAUSED/);
+    await until(() => site.deliveries === 2, 'original body delivered while Stop is still active');
+    await until(() => clickToolbar('resume'), 'response breakpoint Resume');
+    await until(async () => !(await state())?.paused, 'response breakpoint returned');
+    await observe('original sample');
+    assert.equal(site.received, 2);
+  });
+  const sibling = await open();
+  const withdrawn = await hold(3);
+  assert.match(textOf(await connection.call({ action: 'handoff', tabId: sibling })), /mode native-handoff/);
+  await until(() => site.deliveries === 3, 'original body delivered during sibling handoff');
+  const closed = await connection.call({ action: 'close_tab', tabId: sibling });
+  assert.equal(closed.isError, false, textOf(closed));
+  await observe('original sample');
+  assert.match(textOf(await traffic({ ...resolve, ruleId: withdrawn })), /TRAFFIC_NOT_HELD/);
   assert.equal(site.received, 3);
 });
 
@@ -299,25 +392,7 @@ test('packaged Camoufox investigates, resolves and cites selected evidence over 
     requestRef: picker.requestRef, response: { files: [map] } });
   assert.equal(dataOf(response).code, 'INVALID_UPLOAD_FILE');
 
-  const profileRoot = (context.directory + path.sep).toLowerCase();
-  const port = await until(async () => {
-    const browser = (await processes('camoufox.exe')).find(process =>
-      process.CommandLine?.toLowerCase().includes(profileRoot) && process.CommandLine.includes('-juggler-pipe'));
-    return Number(browser?.CommandLine.match(/--start-debugger-server\s+(\d+)/)?.[1]);
-  }, 'fixture Camoufox toolbar');
-  const rdp = new FirefoxRdpClient(port);
-  try {
-    assert.equal(await rdp.ensureConnected(), true);
-    const clickToolbar = action => rdp.chromeEval(`(() => {
-      const window = Services.wm.getMostRecentWindow('navigator:browser');
-      const bar = window?.document.getElementById('wb-agent-nav-bar');
-      if (bar?._wbTabId !== ${JSON.stringify(workflow.tabId)}) return false;
-      const button = ${JSON.stringify(action)} === 'stop' ? bar._wbStop
-        : bar._wbPrimaryAction === 'resume' ? bar._wbPrimary : null;
-      if (!button || button.disabled) return false;
-      button.click();
-      return true;
-    })()`);
+  await withFixtureToolbar(context, workflow.tabId, async clickToolbar => {
     const tabState = async () => dataOf(await connection.call({ action: 'list_tabs' })).tabs
       .find(tab => tab.tabId === workflow.tabId);
     await until(() => clickToolbar('stop'), 'packaged Stop button');
@@ -329,9 +404,7 @@ test('packaged Camoufox investigates, resolves and cites selected evidence over 
       return tab && tab.mode === 'automation' && !tab.paused;
     }, 'Resume state');
     assert.deepEqual(await analyze(workflow.sourceArgs), workflow.source);
-  } finally {
-    rdp.close();
-  }
+  });
 
   const other = await plainClient(t, context);
   const otherPage = await other.call({ action: 'open', url: site.url });

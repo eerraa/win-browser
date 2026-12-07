@@ -1,7 +1,7 @@
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { validateTraffic } from '../../shared/fixture-traffic.mjs';
 import { sendFixture } from './fixture-replay.mjs';
-import { cancelPageInterception, throttleFixtureDownload } from './traffic-fence.mjs';
+import { cancelPageInterception, fixtureResponseHeld, throttleFixtureDownload, watchFixtureResponse } from './traffic-fence.mjs';
 
 export class FixtureTraffic {
   #sequence = 0;
@@ -27,6 +27,12 @@ export class FixtureTraffic {
       const rule = page.trafficRule;
       if (rule?.id !== args.ruleId || rule.retired || !rule.held || rule.args.effect !== 'break') {
         fail('TRAFFIC_NOT_HELD', 'No matching unresolved fixture breakpoint', { requestedInputDispatched: false });
+      }
+      if (rule.args.phase === 'response') {
+        if (args.effect !== 'continue') fail('INVALID_ARGUMENT', 'A response breakpoint releases the original response with continue');
+        await this.disarm(page);
+        if (rule.mark.outcome === 'uncertain') fail('TRAFFIC_UNCERTAIN', 'Original response release is unconfirmed', { replaySafe: false });
+        return { tabId: page.id, ruleId: rule.id, outcome: rule.mark.outcome };
       }
       await this.#resolve(page, rule, args);
       return { tabId: page.id, ruleId: rule.id, outcome: rule.mark.outcome };
@@ -65,6 +71,7 @@ export class FixtureTraffic {
       this.registry.owned(page.id, caller, signal, true);
       if (rule.retired) fail('TRAFFIC_CANCELLED', 'Fixture changed during setup');
       rule.active = true;
+      rule.expiresAt = Date.now() + 30000;
       rule.timer = setTimeout(cancelled, 30000);
       rule.timer.unref();
       return { tabId: page.id, ruleId: rule.id, armed: true, matches: 1, expiresMs: 30000 };
@@ -90,11 +97,19 @@ export class FixtureTraffic {
     if (!rule.cleanup) {
       rule.cleanup = (async () => {
         await rule.setup?.catch(() => {});
-        if (!page.closed) await cancelPageInterception(page.runtime.rdp, page.targetId);
-        if (rule.held && rule.mark) rule.mark.outcome = 'cancelled';
+        const [result] = await Promise.all([
+          !page.closed && cancelPageInterception(page.runtime.rdp, page.targetId, rule.responseId),
+          rule.responseSetup?.catch(() => {}),
+        ]);
+        if (rule.responseId) {
+          if (page.closed || result === 'gone') rule.mark.outcome = 'withdrawn';
+          else if (result === 'released') rule.mark.outcome = 'released';
+          else if (rule.held) rule.mark.outcome = 'uncertain';
+          else if (rule.mark.outcome === 'waiting') rule.mark.outcome = 'withdrawn';
+        } else if (rule.held && rule.mark) rule.mark.outcome = 'cancelled';
         if (page.trafficRule === rule) delete page.trafficRule;
       })().catch(() => {
-        if (rule.held && rule.mark) rule.mark.outcome = 'uncertain';
+        if ((rule.held || rule.responseId) && rule.mark) rule.mark.outcome = 'uncertain';
         rule.cleanup = null;
         throw new BrowserHostError('TRAFFIC_CLEANUP_UNCONFIRMED', 'Fixture cancellation is unconfirmed');
       });
@@ -121,7 +136,18 @@ export class FixtureTraffic {
     page.profile.simulatedTraffic = true;
     rule.held = params.requestId;
     rule.mark = { ruleId: rule.id, effect: rule.args.effect, outcome: 'held' };
-    if (rule.args.effect === 'throttle') {
+    if (rule.args.phase === 'response') {
+      rule.responseId = params.requestId;
+      rule.held = null;
+      rule.mark.phase = 'response';
+      rule.mark.outcome = 'waiting';
+      rule.responseSetup = watchFixtureResponse(page.runtime.rdp, page.targetId, params.requestId, this.endpoint.href, rule.expiresAt);
+      rule.responseSetup.catch(() => {
+        if (rule.retired) return;
+        rule.mark.outcome = 'uncertain';
+        if (page.trafficRule === rule) this.invalidate(page);
+      });
+    } else if (rule.args.effect === 'throttle') {
       rule.throttled = rule.held;
       rule.held = null;
       rule.mark.bytesPerSecond = rule.args.bytesPerSecond;
@@ -139,6 +165,29 @@ export class FixtureTraffic {
       this.#resolve(page, rule, rule.args).catch(() => {});
     }
     return rule.mark;
+  }
+
+  async response(page, requestId) {
+    const rule = page.trafficRule;
+    if (!rule || rule.retired || rule.responseId !== requestId) return;
+    try {
+      await rule.responseSetup;
+      if (rule.retired) return;
+      const held = await fixtureResponseHeld(page.runtime.rdp, page.targetId, requestId);
+      if (rule.retired || page.trafficRule !== rule) return;
+      if (!held) {
+        rule.mark.outcome = 'passed';
+        await this.disarm(page);
+        return;
+      }
+      rule.held = requestId;
+      rule.mark.outcome = 'held';
+      this.registry.signal(page, { kind: 'state', state: 'fixture response held ' + rule.id });
+      page.settleInterrupt?.('fixture-breakpoint');
+    } catch {
+      rule.mark.outcome = 'uncertain';
+      if (page.trafficRule === rule) this.invalidate(page);
+    }
   }
 
   async #resolve(page, rule, args) {

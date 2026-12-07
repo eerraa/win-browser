@@ -132,6 +132,10 @@ export class PageRegistry {
           this.connection.traffic.invalidate(p);
         }
         const modifiedBy = method === 'Network.requestWillBeSent' ? this.connection.traffic.request(p, params) : undefined;
+        if (method === 'Network.responseReceived' && p.trafficRule?.responseId === params.requestId) {
+          this.connection.traffic.response(p, params.requestId);
+        }
+        if (method === 'Network.requestFailed' && p.trafficRule?.responseId === params.requestId) this.connection.traffic.invalidate(p);
         const source = method === 'Network.requestWillBeSent' && fixtureSource(p, params, this.connection.traffic.endpoint);
         p.driver.onMessage(method, modifiedBy || source ? { ...params, ...source, modifiedBy } : params);
       }

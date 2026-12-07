@@ -419,7 +419,7 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 
 ## R27 Fixture traffic
 
-Keep `fixtureEndpoint`, the gateway and `FixtureTraffic.execute` in agreement on the registered endpoint and the caller. Exercise `cancelPageInterception` against the pinned engine whenever a protocol or lifecycle change affects Stop. Keep HEAD permission on the original GET in `CamoufoxRecorder` and check it in `DevToolsRecorder.assertFixtureSource`. Project `modifiedBy` through the recorder, investigations and cases. See `contracts.md` Fixture traffic.
+Keep `fixtureEndpoint`, the gateway and `FixtureTraffic.execute` in agreement on the registered endpoint and the caller. Exercise `cancelPageInterception` against the pinned engine whenever a protocol or lifecycle change affects Stop. For response breakpoints, confirm the original response is held before signalling, and release the held channel on every retirement path. Keep HEAD permission on the original GET in `CamoufoxRecorder` and check it in `DevToolsRecorder.assertFixtureSource`. Project `modifiedBy` through the recorder, investigations and cases. See `contracts.md` Fixture traffic.
 
 ## R25 Incident cases
 

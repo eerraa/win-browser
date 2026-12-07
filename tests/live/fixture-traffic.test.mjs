@@ -10,7 +10,7 @@ import { camoufoxExecutable } from '../../src/shared/paths.mjs';
 import net from 'node:net';
 import { once } from 'node:events';
 import { FirefoxRdpClient, FirefoxRdpTransport } from '../../src/browser/camoufox/rdp.mjs';
-import { cancelPageInterception } from '../../src/browser/camoufox/traffic-fence.mjs';
+import { cancelPageInterception, fixtureResponseHeld, watchFixtureResponse } from '../../src/browser/camoufox/traffic-fence.mjs';
 import { CamoufoxHost } from '../../src/browser/camoufox/host.mjs';
 import { CamoufoxProcess } from '../../src/browser/camoufox/juggler.mjs';
 
@@ -168,6 +168,20 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
     const restoredMs = await measure(target, '/payload');
     console.log('Fixture 128 KiB, ms', { targetMs, siblingMs, otherPathMs, restoredMs });
     assert.ok(Math.min(targetMs, otherPathMs) > 750 && Math.max(siblingMs, restoredMs) < Math.min(targetMs, otherPathMs) / 2);
+    const beforeExpiry = site.received;
+    site.enableResponseBreak();
+    await intercept(true);
+    const expiring = await startHeld();
+    const targetId = targets.get(ownerSession);
+    await watchFixtureResponse(rdp, targetId, expiring.requestId, site.endpoint.href, Date.now() + 1500);
+    await waitForAnalysis(() => fixtureResponseHeld(rdp, targetId, expiring.requestId), 'browser-held original response', 1200);
+    assert.equal(site.received, beforeExpiry + 1);
+    await expiring.action;
+    await waitText(target, 'original sample');
+    assert.equal(await fixtureResponseHeld(rdp, targetId, expiring.requestId), false);
+    assert.equal(await cancelPageInterception(rdp, targetId, expiring.requestId), 'released');
+    assert.equal(await cancelPageInterception(rdp, targetId, 'unrelated'), true);
+    assert.equal(site.received, beforeExpiry + 1);
   } finally {
     transport.close();
   }
@@ -293,8 +307,39 @@ test('fixture traffic through the host marks only the synthetic response and exp
   assert.equal(snapshot.find(row => row.id === headerEvidence.replayOf)?.method, 'GET');
   const unchanged = await browse({ action: 'observe', tabId: b.tabId, mode: 'full' });
   assert.match(unchanged.text, /original sample/);
+  const armResponse = () => traffic({ action: 'arm', effect: 'break', phase: 'response' });
+  const unmarked = await armResponse();
+  await read(a, 'original sample');
+  await waitForAnalysis(async () => (await rows(a)).some(row => row.modifiedBy?.ruleId === unmarked.ruleId &&
+    row.modifiedBy.outcome === 'passed'), 'unmarked fixture passes through', 3000);
+  site.enableResponseBreak();
+  const holdResponse = async () => {
+    const receipts = site.received;
+    const { ruleId } = await armResponse();
+    const pending = await click(a);
+    assert.match(pending.text, new RegExp('fixture response held ' + ruleId));
+    const view = await browse({ action: 'observe', tabId: a.tabId, mode: 'full' });
+    assert.match(view.text, /waiting for headers/);
+    assert.equal(site.received, receipts + 1);
+    return ruleId;
+  };
+  const ruleId = await holdResponse();
+  await assert.rejects(traffic({ action: 'resolve', ruleId, effect: 'fulfill', body: 'irrelevant' }), { code: 'INVALID_ARGUMENT' });
+  assert.equal((await traffic({ action: 'resolve', ruleId, effect: 'continue' })).outcome, 'released');
+  await assert.rejects(traffic({ action: 'resolve', ruleId, effect: 'continue' }), { code: 'TRAFFIC_NOT_HELD' });
+  const originalResult = () => browse({ action: 'observe', tabId: a.tabId, mode: 'full', wait: { text: 'original sample' } });
+  assert.match((await originalResult()).text, /original sample/);
+  const evidence = (await snapshotRows(a)).find(row => row.modifiedBy?.ruleId === ruleId);
+  assert.deepEqual(evidence?.modifiedBy, { ruleId, effect: 'break', phase: 'response', outcome: 'released' });
+  await holdResponse();
+  host.triggerControlBarAction('stop-automation', a.tabId);
+  await assert.rejects(armResponse(), { code: 'AUTOMATION_PAUSED' });
+  host.triggerControlBarAction('resume', a.tabId);
+  await waitForAnalysis(async () => !(await state()).paused, 'response breakpoint resume', 5000);
+  assert.match((await originalResult()).text, /original sample/);
+  assert.equal(site.received, 10);
   await browse({ action: 'handoff', tabId: a.tabId });
-  assert.equal(site.received, 7);
+  assert.equal(site.received, 10);
 });
 
 test('registered fixture bandwidth limits only the selected data request', { timeout: 45000 }, async t => {

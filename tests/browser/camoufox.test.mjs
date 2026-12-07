@@ -2029,6 +2029,40 @@ test('fixture read attribution requires the dispatched method and marker; only a
   assert.equal(fixtureSource(page, { ...params, headers }, endpoint), undefined);
 });
 
+test('retiring a response breakpoint during setup drains its channel before accepting another rule', async () => {
+  const endpoint = new URL('http://127.0.0.1:12345/sample');
+  const owner = new AbortController();
+  const setup = Promise.withResolvers();
+  const outcomes = [];
+  const page = { id: 't1', profile: { temporary: true }, visible: true, connected: true, presentation: { mode: 'automation' },
+    driver: { rootFrameId: 'root', rootFrame: () => ({ origin: endpoint.origin }) }, targetId: 'target', sessionId: 'page',
+    runtime: { proc: { async send() {} }, rdp: { connected: true, async chromeEval(expression) {
+      if (expression.includes('Services.obs.addObserver')) {
+        outcomes.push('watch');
+        return setup.promise;
+      }
+      outcomes.push('clean');
+      return outcomes.length === 1 ? true : 'released';
+    } } } };
+  const traffic = new FixtureTraffic({ pages: new Map([[page.id, page]]), owned: () => page,
+    signal: () => assert.fail('retired breakpoint signalled') }, endpoint);
+  await traffic.execute({ action: 'arm', tabId: page.id, effect: 'break', phase: 'response' }, owner, owner.signal);
+  const mark = traffic.request(page, { requestId: 'one', method: 'GET', isIntercepted: true, url: endpoint.href,
+    frameId: 'root', cause: 'TYPE_FETCH' });
+  const response = traffic.response(page, 'one');
+  owner.abort();
+  const cleanup = traffic.disarm(page);
+  assert.equal(page.trafficRule.retired, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(outcomes, ['clean', 'watch', 'clean']);
+  assert.equal(page.trafficRule.retired, true);
+  setup.resolve(true);
+  await Promise.all([response, cleanup]);
+  assert.equal(page.trafficRule, undefined);
+  assert.equal(mark.outcome, 'released');
+  assert.deepEqual(outcomes, ['clean', 'watch', 'clean']);
+});
+
 test('an interrupted fixture metadata read spends its source only once dispatch starts', async () => {
   const endpoint = new URL('http://127.0.0.1:8080/sample');
   const caller = { signal: new AbortController().signal };

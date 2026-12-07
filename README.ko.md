@@ -160,7 +160,9 @@ MCP 도구 `browse`가 33개 action을 제공합니다.
 | 격리 멀티스텝 스크립트 | `run` |
 
 
-## 로컬 테스트 응답 합성
+## 로컬 테스트 응답 디버깅
+
+서버가 응답한 뒤 페이지에서 읽기 전에 멈추려면 등록한 서버의 텍스트 또는 JSON 응답에 `X-WB-Fixture-Break: response` 헤더를 추가합니다. `traffic`에 `{"action":"arm","tabId":"t1","effect":"break","phase":"response"}`를 보냅니다. 중단 신호를 받으면 `browse network`에서 서버 상태 코드를 확인하고 `continue`로 원본을 전달합니다. Stop, 제어권 인계, 기한 만료 때도 서버에 다시 요청하지 않고 원본을 전달합니다.
 
 Firefox에서 보류 요청의 취소를 확인하지 못하면 네트워크 기록에 `uncertain`이 표시됩니다. 도구 모음에서 Resume을 누르면 취소 여부를 다시 확인한 뒤 자동화로 돌아갑니다.
 

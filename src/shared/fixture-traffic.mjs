@@ -15,10 +15,11 @@ export function fixtureEndpoint(env = process.env) {
 const effects = ['fulfill', 'close', 'delay', 'break', 'throttle'];
 export const trafficTool = {
   name: 'traffic',
-  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A breakpoint signals its ruleId; resolve once to continue, close or fulfill. Stop and handoff discard rules and cancel held requests. Read modifiedBy in browse network. Send one credential-free read from an original GET marked X-WB-Fixture-Data: replayable. GET is the default. HEAD reads metadata when the original response also listed HEAD in Allow. Both methods spend the same source.',
+  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A request breakpoint signals its ruleId and resolves once to continue, close or fulfill. With effect break and phase response, a text or JSON fixture that sends X-WB-Fixture-Break: response pauses before page delivery. Read the network record, then resolve with continue. Stop or handoff cancels a held request and releases a held original response. Read modifiedBy in browse network. Send one credential-free read from an original GET marked X-WB-Fixture-Data: replayable. GET is the default. HEAD reads metadata when the original response also listed HEAD in Allow. Both methods spend the same source.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'tabId'],
     properties: { action: { type: 'string', enum: ['arm', 'resolve', 'disarm', 'send'] }, tabId: { type: 'string' },
       effect: { type: 'string', enum: [...effects, 'continue'] }, ruleId: { type: 'string' },
+      phase: { type: 'string', enum: ['request', 'response'] },
       from: { type: 'string' }, accept: { type: 'string', enum: ['text/plain', 'application/json'] },
       method: { type: 'string', enum: ['GET', 'HEAD'] },
       bytesPerSecond: { type: 'integer', minimum: 16384, maximum: 16777216 },
@@ -50,6 +51,11 @@ export function validateTraffic(args) {
     } else if (action !== 'arm' || !effects.includes(effect)) invalid();
     allowed.add('effect');
     result.effect = effect;
+    if (effect === 'break' && action === 'arm' && Object.hasOwn(args, 'phase')) {
+      if (!['request', 'response'].includes(args.phase)) invalid();
+      allowed.add('phase');
+      result.phase = args.phase;
+    }
     if (effect === 'throttle') {
       const rate = args.bytesPerSecond;
       if (!Number.isInteger(rate) || rate < 16384 || rate > 16777216) invalid();
