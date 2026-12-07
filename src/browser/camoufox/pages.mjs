@@ -1,3 +1,4 @@
+import { captureInspectionResponse } from '../devtools/inspection.mjs';
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import path from 'node:path';
 import { bounded, pause } from '../../shared/async.mjs';
@@ -174,7 +175,7 @@ export class PageRegistry {
       sid => (typeof sid === 'string' && sid.startsWith('rdp:service_worker') ? 'service_worker'
         : typeof sid === 'string' && sid.startsWith('rdp:shared_worker') ? 'shared_worker'
           : typeof sid === 'string' && (sid.startsWith('worker:') || sid.startsWith('rdp:worker')) ? 'worker' : 'iframe'),
-      profile.devtoolsPrivacy,
+      profile.devtoolsPrivacy, inspectionRegistration.enabled ? entry => captureInspectionResponse(p, entry) : undefined,
     );
     p.driver = new CamoufoxFrameDriver({
       page: p, process: runtime.proc, sessionId, rdp: runtime.rdp,

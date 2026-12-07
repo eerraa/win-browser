@@ -420,7 +420,7 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 
 ## R28 Masked traffic inspection
 
-Freeze `inspectionRegistration` at startup and keep the conditional descriptor in `browserTool` aligned with `validInspection` at both validation sites. Both engine adapters add only masked projections after recorder admission. Extend `inspectEntity` and `decodeMessage` with bounded complete formats. `inspectTraffic` checks caller, control and recorder identity around each asynchronous read and before publishing a search or pair. Keep the default header/body projection, report rules and runner API separate from the opt-in descriptor. See `contracts.md` DevTools reads.
+Freeze `inspectionRegistration` at startup and keep the conditional descriptor in `browserTool` aligned with `validInspection` at both validation sites. Both engine adapters derive source evidence and display projections after recorder admission. Keep `inspection-source.mjs` private to the recorder path. Revalidate every completion-time capture and on-demand result before use. Extend `inspectEntity` and `decodeMessage` with bounded complete formats. `inspectTraffic` checks caller, control and recorder identity around each asynchronous read and before publishing a search or pair. Keep the default header/body projection, report rules and runner API separate from the opt-in descriptor. See `contracts.md` DevTools reads.
 
 ## R27 Fixture traffic
 

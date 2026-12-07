@@ -304,7 +304,7 @@ for (const engine of ['camoufox', 'electron']) {
       const result = await enabled.call({ action: 'network', tabId, ...args });
       assert.equal(result.isError, false, textOf(result));
       return dataOf(result);
-    });
+    }, engine);
     const bundle = dataOf(await enabled.client.callTool({ name: 'analyze', arguments: { action: 'report', op: 'export', tabId, bodies: true } }));
     const har = await readFile(path.join(context.directory, bundle.directory, 'har.json'), 'utf8');
     assert.ok(!har.includes('PRIVATE_FIXTURE_F4'));

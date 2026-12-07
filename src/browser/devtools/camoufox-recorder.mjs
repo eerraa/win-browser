@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
+import { retainSource, entitySource } from './inspection-source.mjs';
 import { inspectEntity, inspectHeaders, inspectRequest } from './inspection-entity.mjs';
 import { clip, redactBody, redactHeaders, redactText, redactURL } from '../common/redact.mjs';
 import { header, safeMime, SOURCE_URL_CHARS, mergeCorrelation, firefoxPosition, firefoxStack, requestJson } from './evidence.mjs';
@@ -394,8 +395,10 @@ export class CamoufoxRecorder {
       if (inspectionRegistration.enabled) {
         const codec = raw.endsWith('\x1e') ? 'signalr' : /^(?:4)?[23](?:\/|\d|\[)/.test(raw) ? 'socketio' : undefined;
         entry.inspectionFrames ??= {};
-        entry.inspectionFrames[dir] = binary || params.opcode !== 1 ? { status: 'bytes-unavailable' }
-          : inspectEntity({ text: raw, type: 'text/plain', codec }, L.wsFrameChars);
+        const entity = { text: raw, type: 'text/plain', codec };
+        const projection = binary || params.opcode !== 1 ? { status: 'bytes-unavailable' } : inspectEntity(entity, L.wsFrameChars);
+        entry.inspectionFrames[dir] = projection.status === 'bytes-unavailable' ? projection
+          : retainSource(projection, entitySource(entity, L.postData, projection));
       }
       entry.ws.frames.push(frame);
       if (entry.ws.frames.length > L.wsFrames) {

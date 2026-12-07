@@ -84,7 +84,10 @@ export class DevToolsRecorder {
   #pageAllowed = true;
   #evictedUntil = null;
 
-  constructor(mode, targetType, shared) {
+  #onInspectionComplete;
+
+  constructor(mode, targetType, shared, onInspectionComplete) {
+    this.#onInspectionComplete = onInspectionComplete;
     this.mode = mode;
     this.targetType = targetType;
     this.#windows = new PrivacyWindows(() => mode() === 'automation');
@@ -276,6 +279,7 @@ export class DevToolsRecorder {
     this.#running.delete(entry);
     if (timestamp !== undefined && entry.t0 !== undefined) entry.ms = Math.round((timestamp - entry.t0) * 1000);
     this.#updateRequest(entry);
+    if (entry.st === 'done' && !entry.ws) this.#onInspectionComplete?.(entry);
   }
 
   consoleRows({ since, filter, limit }) {

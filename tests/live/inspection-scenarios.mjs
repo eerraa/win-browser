@@ -14,7 +14,7 @@ export async function runInspectionScenarios({ engine, createHost, control, driv
   try {
     const { tabId } = await browse({ action: 'open', url });
     const network = args => browse({ action: 'network', tabId, ...args });
-    const id = await verifyInspection(network);
+    const id = await verifyInspection(network, engine);
     if (engine === 'camoufox') {
       const ws = await browse({ action: 'open', url: fixture.url + '/socket.html' });
       await waitForAnalysis(async () => {

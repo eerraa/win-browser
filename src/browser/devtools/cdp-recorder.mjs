@@ -117,7 +117,7 @@ export class CdpRecorder {
         url: clip(redactURL(request.url), L.storedURL), m: clip(request.method, 20), ty: params.type?.toLowerCase(),
         st: 'run', t0: params.timestamp, wall: params.wallTime === undefined ? Date.now() : params.wallTime * 1000,
         ...(inspectionRegistration.enabled ? { inspectionRequestHeaders: inspectHeaders(request.headers), inspectionBody: inspectRequest(requestMime,
-          request.postDataEntries?.length === 1 ? request.postDataEntries[0].bytes : undefined,
+          request.postDataEntries?.length ? request.postDataEntries : undefined,
           request.postData, header(request.headers, 'content-length'), request.hasPostData) } : {}),
         reqHeaders: redactHeaders(request.headers),
         correlation: mergeCorrelation(undefined, 'request', request.headers),

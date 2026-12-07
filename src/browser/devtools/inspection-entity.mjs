@@ -1,5 +1,8 @@
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { redactBody, redactHeaders, redactText, sensitiveField } from '../common/redact.mjs';
+import { header } from './evidence.mjs';
+import { DEVTOOLS_LIMITS as L } from './limits.mjs';
+import { entitySource, headerSource, retainSource } from './inspection-source.mjs';
 import { decodeMessage } from './message-codecs.mjs';
 
 export const ENTITY_LIMIT = 16384;
@@ -98,7 +101,7 @@ export function inspectHeaders(input) {
     }
     rows.push(row);
   }
-  return { rows, omitted, clipped, scope: 'browser-exposed' };
+  return retainSource({ rows, omitted, clipped, scope: 'browser-exposed' }, headerSource(input));
 }
 
 export function base64Entity(value, limit) {
@@ -110,17 +113,31 @@ export function base64Entity(value, limit) {
 }
 
 export function inspectRequest(type, encoded, text, expected, hasBody) {
-  if (encoded === undefined && text === undefined) return { status: hasBody ? 'unavailable' : 'no-body' };
-  const limit = 2048;
-  const entity = encoded === undefined ? { text } : base64Entity(encoded, limit);
+  if (encoded === undefined && text === undefined) {
+    const empty = { status: hasBody || Number(expected) > 0 ? 'unavailable' : 'no-body' };
+    return retainSource(empty, entitySource(empty, L.postData));
+  }
+  let entity;
+  if (Array.isArray(encoded)) {
+    const parts = [];
+    let available = L.postData;
+    for (const part of encoded) {
+      const result = base64Entity(part.bytes, available);
+      if (result.status) return result;
+      parts.push(result.bytes);
+      available -= result.bytes.length;
+    }
+    entity = { bytes: Buffer.concat(parts) };
+  } else entity = encoded === undefined ? { text } : base64Entity(encoded, L.postData);
   if (entity.status) return entity;
   const length = entity.bytes?.length ?? Buffer.byteLength(text);
   if ((expected !== undefined && (!/^\d+$/.test(expected) || Number(expected) !== length))
     || (!entity.bytes && expected === undefined)) return { status: 'incomplete' };
-  return inspectEntity({ ...entity, type }, limit);
+  const projection = inspectEntity({ ...entity, type }, L.requestBody);
+  return retainSource(projection, entitySource(entity, L.postData, projection));
 }
 
-export async function inspectResponse(driver, entry, codec, signal) {
+export async function responseEntity(driver, entry, limit, signal) {
   if (entry.modifiedBy?.edits?.split(',').includes('body') && !['declined', 'released'].includes(entry.modifiedBy.outcome)) {
     return { status: 'fixture-body-edit' };
   }
@@ -131,7 +148,7 @@ export async function inspectResponse(driver, entry, codec, signal) {
     reply = await driver.jugglerResponseBody(entry.requestId, signal);
     data = reply.base64body; encoded = true; complete = !reply.evicted && !reply.truncated;
   } else if (entry.source === 'rdp') {
-    reply = await driver.rdpResponseBody(entry.rdpActor, ENTITY_LIMIT, signal);
+    reply = await driver.rdpResponseBody(entry.rdpActor, limit, signal);
     if (reply.base64Encoded) return { status: 'bytes-unverified' };
     data = reply.text; encoded = false; complete = reply.complete === true; type ??= reply.mimeType;
   } else {
@@ -139,6 +156,21 @@ export async function inspectResponse(driver, entry, codec, signal) {
     data = reply.body; encoded = reply.base64Encoded; complete = !reply.truncated;
   }
   if (!complete || typeof data !== 'string') return { status: 'unavailable' };
-  const entity = encoded ? base64Entity(data, ENTITY_LIMIT) : { text: data };
-  return entity.status ? entity : inspectEntity({ ...entity, type, codec });
+  if (!encoded && Buffer.byteLength(data) > limit) return { status: 'over-limit' };
+  const entity = encoded ? base64Entity(data, limit) : { text: data };
+  if (entity.bytes) {
+    const length = header(entry.resHeaders, 'content-length');
+    const encoding = header(entry.resHeaders, 'content-encoding');
+    if (/^\d+$/.test(length ?? '') && (!encoding || /^identity$/i.test(encoding)) && Number(length) !== entity.bytes.length) {
+      return { status: 'incomplete' };
+    }
+  }
+  return { ...entity, type };
+}
+
+export async function inspectResponse(driver, entry, codec, signal, compare = false) {
+  const limit = compare ? L.resourceBuffer : ENTITY_LIMIT;
+  const entity = await responseEntity(driver, entry, limit, signal);
+  const projection = entity.status ? { status: entity.status } : inspectEntity({ ...entity, codec });
+  return compare ? retainSource(projection, entitySource(entity, limit, projection)) : projection;
 }

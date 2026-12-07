@@ -1,3 +1,4 @@
+import { captureInspectionResponse } from '../devtools/inspection.mjs';
 import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { WebContentsView } from 'electron';
 import { bounded } from '../../shared/async.mjs';
@@ -212,7 +213,8 @@ export class PageRegistry {
     profile.devtoolsPrivacy ??= new PrivacyWindows(() => [...this.pages.values()]
       .every(q => q.closed || q.profile !== profile || ((q.presentation?.mode ?? 'automation') === 'automation' && !(inspectionRegistration.enabled && q.paused))));
     p.devtools = new DevToolsRecorder(() => inspectionRegistration.enabled && p.paused ? 'paused' : p.presentation?.mode ?? 'automation',
-      sessionId => p.driver?.targets.get(sessionId)?.type, profile.devtoolsPrivacy);
+      sessionId => p.driver?.targets.get(sessionId)?.type, profile.devtoolsPrivacy,
+      inspectionRegistration.enabled ? entry => captureInspectionResponse(p, entry) : undefined);
     this.pages.set(p.id, p);
     const inheritedActor = parent && this.host.permissions.actor(parent);
     if (inheritedActor) this.host.permissions.bindActor(p, inheritedActor.caller, inheritedActor.signal);
