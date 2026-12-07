@@ -18,7 +18,7 @@ Most browser MCP servers either burn thousands of tokens per step on full DOM/ac
 
 - **Compact text diffs, not pixels**: Every page view is rendered as a bounded text snapshot with persistent `e<n>` element references. Clicks and form inputs return only the **diff** (`+` / `~` / `-`), keeping multi-step workflows cheap; screenshots are strictly opt-in (`screenshot: true`).
 - **Explicit human-in-the-loop in the same window**: Windows open visibly in the background without stealing OS keyboard focus (with a taskbar highlight cue). When a login, 2FA, or CAPTCHA appears, click **Take control** (or let the agent call `handoff`) and interact directly in the exact same live page. An agent can never take control back or auto-resume a **Stop**.
-  - On **Camoufox (default)**, the Agent Control capsule mounts directly into Firefox's native `#nav-bar` (0 px height change, zero webpage DOM injection) and pauses on unexpected trusted page input.
+  - On **Camoufox (default)**, the Agent Control capsule mounts directly into Firefox's native `#nav-bar` (0 px height change, zero webpage DOM injection) and pauses on unexpected trusted page input. If Firefox hasn't confirmed the mount, win-browser retries automatically.
   - On **Electron (`win-browser-hid`)**, a native top toolbar and a transparent input shield cover the page during automation and lift cleanly on handoff.
 - **Right engine per job**:
   - **Camoufox (patched Firefox 158, default)** for ordinary interactive websites, sign-in compatibility, named persistent profiles, native `alert`/`confirm`/`prompt`, and Juggler + read-only Firefox RDP DevTools.

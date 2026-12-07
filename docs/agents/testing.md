@@ -96,6 +96,7 @@ marker. Camoufox tests run `CamoufoxHost` in the test process on the runtime fro
 | `investigation.test.mjs` | Camoufox (1) | in process | — | R24 investigations (Analysis tests) |
 | `incident.test.mjs` | Camoufox (1) | in process | — | R25 incident cases (Analysis tests) |
 
+- Camoufox Agent Control: `tests/browser/camoufox.test.mjs` retries on an unavailable RDP connection and on missing, zero or failed mount replies; `tests/live/camoufox.test.mjs` drops a reply after a real mount and checks that the retry keeps the toolbar, its state and actions; `tests/package/mcp.test.mjs` checks that a plain MCP `open` shows Agent Control in the Firefox window.
 - Electron harnesses are their own Electron main and register `window-all-closed` themselves, so
   the companion's own lifetime (`src/companion/main.mjs`) is checked only by the package suite.
 - Add real-window checks as `await check('<behavior>', async () => …)` in

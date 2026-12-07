@@ -37,7 +37,7 @@ steps here.
   `#setAutomationModeFromToolbar`, `#revertToStandard`. Native menu: `E/consent.mjs`
   `installPageMenu` (including `revert-standard`).
 - Camoufox: `C/presentation.mjs` `toolbarLabels`, `formatPausedStatus`, `ALLOWED_BAR_ACTIONS`,
-  `buildChromeToolbarBootstrap`, `ChromeToolbarClient` (`sync`, `flash`),
+  `buildChromeToolbarBootstrap` (idempotent per token), `ChromeToolbarClient` (`sync`, `flash`, `#ensureMounted` retry until a positive mount count),
   `CamoufoxPresentation.barEntry`. `C/host.mjs` `#syncControlBar`, `#onControlBarAction`,
   `triggerControlBarAction`, `#elevateByPerson`, `#revertToStandard`.
 - Keep: chrome CSP and no navigation in chrome; the toolbar never resumes by itself; address bar

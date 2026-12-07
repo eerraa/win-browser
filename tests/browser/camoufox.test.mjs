@@ -640,36 +640,41 @@ test('CamoufoxHost persistentProfileDir acquires atomic lock, falls back to ephe
   }
 });
 
-test('ChromeToolbarClient mounts once via chromeEval, streams state/flash over authenticated SSE without extra chromeEval calls, and retries transient mount failure', async () => {
+test('ChromeToolbarClient retries until Firefox confirms a mount, then streams state and flash over authenticated SSE', async t => {
   const evals = [];
   let port = 0;
   let token = '';
-  let failOnce = true;
+  let connects = 0;
+  const responses = [undefined, 0, new Error('transient startup'), 1];
   const mockRdp = {
     connected: true,
     closed: false,
-    async ensureConnected() { return true; },
+    async ensureConnected() { return ++connects > 1; },
     async chromeEval(script) {
       evals.push(script);
-      if (failOnce) { failOnce = false; throw new Error('transient startup'); }
+      const response = responses.shift();
+      if (response instanceof Error) throw response;
+      if (response !== 1) return response;
       const pm = script.match(/const PORT = (\d+);/);
       const tm = script.match(/const TOKEN = ("[^"]+");/);
       if (pm) port = Number(pm[1]);
       if (tm) token = JSON.parse(tm[1]);
-      return 1;
+      return response;
     },
   };
   const bar = new ChromeToolbarClient({ getRdp: () => mockRdp, headless: false, locale: 'ko-KR' });
+  t.after(() => bar.close());
   const actions = [];
   bar.on('action', (action, tabId) => actions.push({ action, tabId }));
 
   const s1 = { elevated: false, activeId: 't1', visible: true, tabs: [{ id: 't1', status: '에이전트 자동화 중', primaryText: '직접 조작', primaryAction: 'take-control', stopEnabled: true, needsReturn: false }] };
   bar.sync(s1);
-  const deadline = Date.now() + 2500;
+  const deadline = Date.now() + 5500;
   while (Date.now() < deadline && !port) await new Promise(r => setTimeout(r, 25));
-  assert.ok(port > 0 && token.length >= 32, 'bootstrap retries transient failure and embeds loopback port + 32-byte token');
-  assert.equal(evals.length, 2, 'only 1 failed attempt + 1 successful bootstrap chromeEval');
-  assert.ok(evals[1].includes('wb-agent-nav-bar') && evals[1].includes('/events'));
+  assert.ok(port > 0 && token.length >= 32, 'bootstrap retries without another sync and embeds loopback port + 32-byte token');
+  assert.equal(connects, 5);
+  assert.equal(evals.length, 4, 'missing, zero and failed responses must be retried');
+  assert.ok(evals.at(-1).includes('wb-agent-nav-bar') && evals.at(-1).includes('/events'));
 
   const badSse = await fetch(`http://127.0.0.1:${port}/events`, { headers: { 'X-WB-Token': 'wrong-token' } });
   assert.equal(badSse.status, 403);
@@ -698,7 +703,7 @@ test('ChromeToolbarClient mounts once via chromeEval, streams state/flash over a
   assert.equal(events[1].type, 'state');
   assert.equal(events[1].state.tabs[0].primaryAction, 'resume');
   assert.deepEqual(events[2], { type: 'flash', tabId: 't1' });
-  assert.equal(evals.length, 2, 'subsequent sync/flash must push over SSE with zero extra chromeEval calls');
+  assert.equal(evals.length, 4, 'subsequent sync/flash must push over SSE with zero extra chromeEval calls');
   sseAbort.abort();
 
   const badTok = await fetch(`http://127.0.0.1:${port}/action`, {

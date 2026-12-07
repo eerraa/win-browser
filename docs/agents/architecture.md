@@ -15,7 +15,7 @@ MCP host (any standard MCP stdio host)
      ├─ gateway (default Camoufox)
      │          bin/bridge.exe --browser          → runtime/electron.exe app/companion-camoufox.cjs ELECTRON_RUN_AS_NODE=1
      │             └─ camoufox.exe (-juggler-pipe -silent -wait-for-browser --start-debugger-server <ephemeral-port>)
-     │                  └─ #nav-bar Agent Control toolbar (mounted once over parent-chrome RDP; SSE state + action POST on token-authenticated 127.0.0.1 HTTP)
+     │                  └─ #nav-bar Agent Control toolbar (confirmed parent-chrome RDP bootstrap, retried until confirmed; SSE state + action POST on token-authenticated 127.0.0.1 HTTP)
      └─ gateway (WB_ENGINE=electron, for WebHID/WebUSB)
                 bin/bridge.exe --browser-electron → runtime/electron.exe app/companion.cjs          Electron main
                    ⇅ named pipe, newline JSON (RpcPeer), one authenticated role "gateway"
@@ -227,6 +227,7 @@ Non-obvious engine and protocol behavior the code depends on. Keep each fact whe
 | `src/browser/camoufox/host.mjs` | `#closeProfileSession` | A persistent profile's `.lock` is released only after the process exit is confirmed, because Firefox allows one process per profile. |
 | `src/browser/camoufox/driver.mjs` | `CamoufoxFrameDriver` | Page-scoped Juggler events go to the recorder with an undefined session id, so main-frame records carry no `in` and child-frame records `in:'iframe'`, as on Electron. |
 | `src/browser/camoufox/presentation.mjs` | Disconnect confirmation | Gecko's `confirmEx` always maps Escape and window close to `BUTTON_POS_1`; making it the default too means Enter, Escape and × cancel and only a click on Disconnect (button 0) revokes. |
+| `src/browser/camoufox/presentation.mjs` | `buildChromeToolbarBootstrap`, `ChromeToolbarClient` | The bootstrap is idempotent per token: a second evaluation by the same client returns the existing toolbar's mount count instead of rebuilding it, so a retry after a lost RDP reply keeps the toolbar and its SSE stream. |
 | `src/browser/camoufox/runner-sandbox.mjs` | `createCamoufoxRunnerSandboxFactory` | At most one unused spare process waits, loaded only with the bootstrap URL; a run consumes it and a new spare starts. Firefox may suppress `load` on `data:` URLs, so readiness is the bootstrap commit plus the main context. |
 | `src/browser/devtools/recorder.mjs` | `recordJuggler` | Juggler emits `NS_ERROR_DOM_NETWORK_ERR` when it closes a keepalive 2xx beacon after a successful response. |
 | `src/browser/devtools/recorder.mjs` | `recordJuggler` | Juggler reports worker errors as frame-only `uncaughtError` events; the owner frame is not the emitting document. Network and navigation events arrive in either order; only a commit with the same id resolves a pending document. |
