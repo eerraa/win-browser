@@ -13,6 +13,7 @@ import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
+import { inspectionFixture, verifyInspection } from '../fixtures/inspection.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';
@@ -291,6 +292,44 @@ test('packaged response breakpoint holds the original headers and releases once 
 });
 
 for (const engine of ['camoufox', 'electron']) {
+  test(`packaged ${engine} opts into masked traffic inspection, search and comparison`, { timeout: 60000 }, async t => {
+    const context = await connectionEnvironment(t);
+    Object.assign(context.env, { WB_ENGINE: engine, WB_INSPECTION: '1', WB_MASK_FIELDS: 'account,x-customer', WB_ANALYSIS: '1' });
+    const enabled = await plainClient(t, context);
+    assert.ok(enabled.descriptor.inputSchema.properties.inspection);
+    const site = await inspectionFixture();
+    t.after(() => site.close());
+    const tabId = tabOf(await enabled.call({ action: 'open', url: site.url + '/' }));
+    const id = await verifyInspection(async args => {
+      const result = await enabled.call({ action: 'network', tabId, ...args });
+      assert.equal(result.isError, false, textOf(result));
+      return dataOf(result);
+    });
+    const bundle = dataOf(await enabled.client.callTool({ name: 'analyze', arguments: { action: 'report', op: 'export', tabId, bodies: true } }));
+    const har = await readFile(path.join(context.directory, bundle.directory, 'har.json'), 'utf8');
+    assert.ok(!har.includes('PRIVATE_FIXTURE_F4'));
+    assert.match(har, /redacted/);
+    if (engine === 'camoufox') {
+      const analyze = async args => {
+        const answer = await enabled.client.callTool({ name: 'analyze', arguments: args });
+        assert.equal(answer.isError, false, textOf(answer));
+        return dataOf(answer);
+      };
+      const { caseId } = await analyze({ action: 'case', op: 'open', title: 'Masked inspection fixture' });
+      const { snapshotId } = await analyze({ action: 'snapshot', caseId, tabId, bodies: true });
+      const { rows } = await analyze({ action: 'list', snapshotId, kind: 'network', filter: { path: '/one' } });
+      const record = rows.find(row => new URL(row.url).pathname === '/one');
+      const report = await analyze({ action: 'report', op: 'publish', caseId, findings: [
+        { kind: 'observation', claim: 'The fixture returned a response', evidence: [record.id] },
+      ] });
+      const folder = path.join(context.directory, report.directory);
+      for (const file of await readdir(folder)) assert.ok(!(await readFile(path.join(folder, file), 'utf8')).includes('PRIVATE_FIXTURE_F4'), file);
+      assert.equal((await analyze({ action: 'report', op: 'verify', reportId: report.reportId })).status, 'ok');
+    }
+    await enabled.call({ action: 'handoff', tabId });
+    assert.equal((await enabled.call({ action: 'network', tabId, id, inspection: { op: 'read' } })).isError, true);
+  });
+
   test(`packaged ${engine} analysis is opt-in, cold until browse, and publishes connection-scoped bundles`, { timeout: 60000 }, async t => {
     const context = await connectionEnvironment(t);
     if (engine === 'electron') context.env.WB_ENGINE = engine;
@@ -298,6 +337,9 @@ for (const engine of ['camoufox', 'electron']) {
     const disabled = await plainClient(t, context);
     assert.deepEqual((await disabled.client.listTools()).tools.map(tool => tool.name), ['browse']);
     const analyze = (connection, args) => connection.client.callTool({ name: 'analyze', arguments: args });
+    assert.equal(disabled.descriptor.inputSchema.properties.inspection, undefined);
+    const forged = dataOf(await disabled.call({ action: 'network', tabId: 't1', id: 'n1', inspection: { op: 'read' } }));
+    assert.equal(forged.reason, 'Unexpected argument: inspection');
     const disabledCall = await analyze(disabled, { action: 'status' });
     assert.equal(disabledCall.isError, true);
     assert.match(textOf(disabledCall), /Unknown browser tool/);

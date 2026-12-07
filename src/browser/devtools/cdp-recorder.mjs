@@ -1,3 +1,5 @@
+import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
+import { inspectHeaders, inspectRequest } from './inspection-entity.mjs';
 import { clip, redactBody, redactHeaders, redactURL } from '../common/redact.mjs';
 import { header, mergeCorrelation, requestJson, safeMime } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L, firstLine, sessionKey } from './limits.mjs';
@@ -114,6 +116,9 @@ export class CdpRecorder {
         id: this.#recording.nextRequestId(), key, session: sessionId, requestId: params.requestId,
         url: clip(redactURL(request.url), L.storedURL), m: clip(request.method, 20), ty: params.type?.toLowerCase(),
         st: 'run', t0: params.timestamp, wall: params.wallTime === undefined ? Date.now() : params.wallTime * 1000,
+        ...(inspectionRegistration.enabled ? { inspectionRequestHeaders: inspectHeaders(request.headers), inspectionBody: inspectRequest(requestMime,
+          request.postDataEntries?.length === 1 ? request.postDataEntries[0].bytes : undefined,
+          request.postData, header(request.headers, 'content-length'), request.hasPostData) } : {}),
         reqHeaders: redactHeaders(request.headers),
         correlation: mergeCorrelation(undefined, 'request', request.headers),
         body: request.postData === undefined ? undefined : redactBody(request.postData, L.requestBody),
@@ -169,6 +174,7 @@ export class CdpRecorder {
   #respond(entry, response) {
     Object.assign(entry, {
       s: response.status, statusText: clip(response.statusText, 100), mt: response.mimeType,
+      ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(response.headers) } : {}),
       resHeaders: redactHeaders(response.headers),
       correlation: mergeCorrelation(entry.correlation, 'response', response.headers),
       c: response.fromDiskCache ? 'disk' : response.fromServiceWorker ? 'sw' : response.fromPrefetchCache ? 'prefetch' : entry.c,

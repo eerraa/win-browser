@@ -1,4 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
+import { inspectEntity, inspectHeaders, inspectRequest } from './inspection-entity.mjs';
 import { clip, redactBody, redactHeaders, redactText, redactURL } from '../common/redact.mjs';
 import { header, safeMime, SOURCE_URL_CHARS, mergeCorrelation, firefoxPosition, firefoxStack, requestJson } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L, compact, firstLine } from './limits.mjs';
@@ -239,6 +241,8 @@ export class CamoufoxRecorder {
         modifiedBy: params.modifiedBy, replayOf: params.replayOf, fixtureEpoch: params.fixtureEpoch,
         ty: resource,
         st: 'run', t0: now / 1000, wall: now,
+        ...(inspectionRegistration.enabled ? { inspectionRequestHeaders: inspectHeaders(params.headers), inspectionBody: inspectRequest(requestMime, params.postData,
+          undefined, header(headers, 'content-length'), rawPost !== undefined) } : {}),
         reqHeaders: redactHeaders(headers),
         correlation: mergeCorrelation(undefined, 'request', headers),
         body: rawPost === undefined ? undefined : redactBody(rawPost, L.requestBody),
@@ -274,6 +278,7 @@ export class CamoufoxRecorder {
         mt: mt || entry.mt,
         fixtureReplayable: entry.fixtureEpoch !== undefined && header(headers, 'x-wb-fixture-data') === 'replayable',
         fixtureAllowsHead: entry.fixtureEpoch !== undefined && (header(headers, 'allow') ?? '').split(',').some(method => method.trim() === 'HEAD'),
+        ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(params.headers) } : {}),
         resHeaders: redactHeaders(headers),
         correlation: mergeCorrelation(entry.correlation, 'response', headers),
         c: params.fromServiceWorker ? 'sw' : params.fromCache ? 'cache' : entry.c,
@@ -386,6 +391,12 @@ export class CamoufoxRecorder {
         dir, op: params.opcode, sz: bytes,
         data: binary ? `[binary ${bytes} bytes]` : redactBody(raw, L.wsFrameChars),
       });
+      if (inspectionRegistration.enabled) {
+        const codec = raw.endsWith('\x1e') ? 'signalr' : /^(?:4)?[23](?:\/|\d|\[)/.test(raw) ? 'socketio' : undefined;
+        entry.inspectionFrames ??= {};
+        entry.inspectionFrames[dir] = binary || params.opcode !== 1 ? { status: 'bytes-unavailable' }
+          : inspectEntity({ text: raw, type: 'text/plain', codec }, L.wsFrameChars);
+      }
       entry.ws.frames.push(frame);
       if (entry.ws.frames.length > L.wsFrames) {
         entry.ws.frames.shift();
@@ -497,6 +508,10 @@ export class CamoufoxRecorder {
   }
   enrichRdp(e, { reqHeaders, resHeaders, reqBody } = {}) {
     if (!e || e.st === 'incomplete') return;
+    if (inspectionRegistration.enabled) {
+      if (reqHeaders) e.inspectionRequestHeaders = inspectHeaders(reqHeaders);
+      if (resHeaders) e.inspectionResponseHeaders = inspectHeaders(resHeaders);
+    }
     if (reqHeaders && !e.reqHeaders) e.reqHeaders = redactHeaders(reqHeaders);
     if (resHeaders && !e.resHeaders) e.resHeaders = redactHeaders(resHeaders);
     if (reqHeaders) e.correlation = mergeCorrelation(e.correlation, 'request', reqHeaders);

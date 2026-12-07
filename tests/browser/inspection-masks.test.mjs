@@ -15,5 +15,6 @@ test('registration masks reach header, URL, body and derived report evidence bef
     oauthOf('https://example.test/?error=' + marker), textExcerpt('custom ' + marker, 250)]) {
     assert.ok(!String(JSON.stringify(output)).includes(marker));
   }
+  assert.deepEqual(mergeCorrelation({}, 'request', { 'x-request-id': marker }).request['x-request-id'], { status: 'masked' });
   assert.ok(redactBody(body, 200).includes('visible'));
 });

@@ -1,3 +1,4 @@
+import { invalidateInspection } from '../devtools/inspection.mjs';
 import { MAX_PERSISTENT_PROFILES } from './profiles.mjs';
 import { camoufoxCapabilities } from '../../shared/policy.mjs';
 import { saveUserPreferences } from '../../shared/preferences.mjs';
@@ -190,6 +191,7 @@ export class AutomationControl extends AutomationMode {
   }
 
   invalidate(p, reason) {
+    invalidateInspection(p);
     if (p.paused || !p.connected || !p.visible || p.presentation.mode !== 'automation') {
       p.fixtureEpoch = (p.fixtureEpoch ?? 0) + 1;
       this.connection.traffic.invalidate(p);

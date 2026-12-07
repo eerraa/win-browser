@@ -1,3 +1,5 @@
+import { inspectionSchema } from '../shared/inspection-args.mjs';
+import { inspectionRegistration } from '../shared/inspection-policy.mjs';
 import { actions, keys } from '../shared/contract.mjs';
 import { analysisSchema } from '../shared/analysis/contract.mjs';
 
@@ -54,7 +56,7 @@ const TOOL_DESCRIPTIONS = {
   electron: 'Hardware-capable independent browser (Electron / Chromium 44.9.1) specifically for connecting physical devices via WebHID or WebUSB, including VIA/QMK WebHID keyboard configurators and USB/HID tools; select the requested offered device by exact identity (vendorId/productId/name), never by list order or sole offer. For ordinary web browsing, sign-in, window.prompt(), or named persistent profiles, use the primary Camoufox registration (win-browser) instead. File System Access pickers, window.prompt(), and general OS file operations are unsupported. Results are text: a status line, signals, page header, and on-screen snapshot with e<n> refs; actions return diffs. Refs stay valid while unchanged. observe supports find, scope, mode full|text, screenshot. run executes a short Playwright-like script in a sandbox. DevTools reads (console, network, inspect, performance) return compact JSON rows. Inspect status (engine, companionState, automationMode, capabilities) and browser-generated requests, then respond with offered refs. Windows open via showInactive() with a taskbar flash cue on first top-level open (use show to cue again). Never bypass Stop/denial, switch registrations to escape Stop/denial, or repeat an executed/uncertain input.',
 };
 
-export function browserTool({ engine = 'camoufox' } = {}) {
+export function browserTool({ engine = 'camoufox', inspection = inspectionRegistration.enabled } = {}) {
   const description = engine === 'electron' ? TOOL_DESCRIPTIONS.electron : TOOL_DESCRIPTIONS.camoufox;
   return {
     name: 'browse',
@@ -103,6 +105,7 @@ export function browserTool({ engine = 'camoufox' } = {}) {
         expression: { type: 'string', description: 'evaluate: JavaScript in an isolated DOM world (world:page for page globals). console: page-world read; side effects refused (best effort).' },
         world: { type: 'string', enum: ['isolated', 'page'], description: 'evaluate: page runs in the page main world; page scripts can see it.' },
         frame: { type: 'string', description: 'evaluate/console expression: iframe ref to run in.' },
+        ...(inspection ? { inspection: inspectionSchema } : {}),
         since: { type: 'integer', minimum: 0, description: 'console/network: only rows after this returned next cursor.' },
         filter: { type: 'string', maxLength: 500, description: 'console: text, level:error|warn|info|log|debug. network: URL text, status:404|4xx, type:fetch|websocket, method:POST, is:failed|running|cached.' },
         limit: { type: 'integer', minimum: 1, maximum: 65536, description: 'Rows (default 30, max 100); body or console expression: characters (default 8192).' },

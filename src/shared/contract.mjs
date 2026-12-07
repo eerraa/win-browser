@@ -1,3 +1,5 @@
+import { validInspection } from './inspection-args.mjs';
+import { inspectionRegistration } from './inspection-policy.mjs';
 import { randomUUID } from 'node:crypto';
 
 export class BrowserHostError extends Error {
@@ -84,9 +86,10 @@ export function validateNativeResponse(value) {
   return value;
 }
 
-export function validateArgs(args) {
+export function validateArgs(args, inspection = inspectionRegistration.enabled) {
   if (!record(args) || !Object.hasOwn(fields, args.action)) fail('INVALID_ARGUMENT', 'Unknown browser action');
   const allowed = new Set(['action', ...(['status', 'list_tabs', 'open', 'revoke', 'create_session', 'list_sessions', 'close_session', 'list_profiles'].includes(args.action) ? [] : ['tabId']), ...fields[args.action]]);
+  if (inspection && args.action === 'network') allowed.add('inspection');
   for (const key of Object.keys(args)) if (!allowed.has(key)) fail('INVALID_ARGUMENT', `Unexpected argument: ${key}`);
   if (allowed.has('tabId') && !(args.action === 'run' && args.tabId === undefined) && !text(args.tabId, 128)) fail('INVALID_ARGUMENT', 'tabId is required');
   if ((args.sessionId !== undefined || args.action === 'close_session')
@@ -168,6 +171,7 @@ export function validateArgs(args) {
   }
   if (args.action === 'evaluate' && !text(args.expression)) fail('INVALID_ARGUMENT', 'expression is required; frame is optional');
   if (args.world !== undefined && !['isolated', 'page'].includes(args.world)) fail('INVALID_ARGUMENT', 'world must be isolated or page');
+  if (args.inspection !== undefined && !validInspection(args)) fail('INVALID_ARGUMENT', 'Invalid network inspection arguments');
   if (args.action === 'console' || args.action === 'network') {
     const single = args.action === 'console' ? args.expression !== undefined : args.id !== undefined;
     const characters = args.action === 'console' ? single : args.body === true;

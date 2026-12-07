@@ -1,3 +1,4 @@
+import { invalidateInspection } from '../devtools/inspection.mjs';
 import { bounded } from '../../shared/async.mjs';
 import { electronCapabilities } from '../../shared/policy.mjs';
 import { confirmDisconnectDialog } from './consent.mjs';
@@ -109,6 +110,7 @@ export class AutomationControl extends AutomationMode {
   }
 
   invalidate(p, reason) {
+    invalidateInspection(p);
     this.connection.analysis.invalidateExport(p);
     p.modelFresh = null;
     if (reason === 'handoff-draining') this.#beginPrivate(p);

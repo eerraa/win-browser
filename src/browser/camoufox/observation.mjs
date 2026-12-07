@@ -1,3 +1,4 @@
+import { inspectTraffic } from '../devtools/inspection.mjs';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
 import { responseBody } from '../devtools/reads.mjs';
 import { composeModel } from '../perception/model.mjs';
@@ -204,6 +205,10 @@ export class PageObservation {
     const { action } = args;
     const p = this.connection.registry.owned(args.tabId, caller, signal, false);
     p.presentation.assertObservable();
+    if (args.inspection) {
+      const inspection = await inspectTraffic(p, args, caller, signal, () => this.connection.registry.owned(p.id, caller, signal));
+      return { tabId: p.id, sessionId: p.profile.id, sessionName: p.profile.name, disposition: 'observed', ...inspection };
+    }
     if (action === 'console' && args.expression === undefined) {
       return { disposition: 'observed', tabId: p.id, sessionId: p.profile.id, sessionName: p.profile.name, ...p.devtools.consoleRows(args) };
     }

@@ -1,4 +1,5 @@
-import { redactBody, redactText, sensitiveField } from '../common/redact.mjs';
+import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
+import { redactBody, redactHeaders, redactText, sensitiveField } from '../common/redact.mjs';
 import { decodeMessage } from './message-codecs.mjs';
 
 export const ENTITY_LIMIT = 16384;
@@ -78,6 +79,28 @@ export function inspectEntity({ bytes, text, type = '', codec, complete = true }
   }
 }
 
+export function inspectHeaders(input) {
+  if (!input) return undefined;
+  const rows = [], pairs = Array.isArray(input) ? input : Object.entries(input);
+  let used = 0, omitted = 0, clipped = 0;
+  for (const pair of pairs) {
+    const [name, raw] = Array.isArray(pair) ? pair : [pair.name, pair.value];
+    if (rows.length >= 64 || used >= 4096 || !/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/.test(name)) { omitted++; continue; }
+    const value = redactHeaders({ [name]: raw })[name];
+    if (typeof value !== 'string' || used + name.length + value.length > 4096) { omitted++; continue; }
+    if (value.includes('…(+')) clipped++;
+    used += name.length + value.length;
+    const row = { name, value };
+    if (name.toLowerCase() === 'authorization' && !inspectionRegistration.masks(name) && typeof raw === 'string' && raw.length <= 2048) {
+      const bearer = /^Bearer ([\w-]+\.[\w-]+\.[\w-]*)$/i.exec(raw);
+      const metadata = bearer && decodeMessage('jwt', undefined, bearer[1]);
+      if (metadata?.status === 'complete') row.jwt = metadata.value;
+    }
+    rows.push(row);
+  }
+  return { rows, omitted, clipped, scope: 'browser-exposed' };
+}
+
 export function base64Entity(value, limit) {
   if (typeof value !== 'string') return { status: 'unavailable' };
   if (value.length > Math.ceil(limit / 3) * 4) return { status: 'over-limit' };
@@ -101,13 +124,16 @@ export async function inspectResponse(driver, entry, codec, signal) {
   if (entry.modifiedBy?.edits?.split(',').includes('body') && !['declined', 'released'].includes(entry.modifiedBy.outcome)) {
     return { status: 'fixture-body-edit' };
   }
+  if (entry.m === 'HEAD' || [204, 205, 304].includes(entry.s)) return { status: 'no-body' };
+  if (entry.s === 206) return { status: 'partial-content' };
   let reply, data, encoded, complete, type = entry.mt;
   if (entry.source === 'juggler') {
     reply = await driver.jugglerResponseBody(entry.requestId, signal);
     data = reply.base64body; encoded = true; complete = !reply.evicted && !reply.truncated;
   } else if (entry.source === 'rdp') {
     reply = await driver.rdpResponseBody(entry.rdpActor, ENTITY_LIMIT, signal);
-    data = reply.text; encoded = reply.base64Encoded; complete = reply.complete === true; type ??= reply.mimeType;
+    if (reply.base64Encoded) return { status: 'bytes-unverified' };
+    data = reply.text; encoded = false; complete = reply.complete === true; type ??= reply.mimeType;
   } else {
     reply = await driver.devtoolsCommand('Network.getResponseBody', { requestId: entry.requestId }, entry.session, signal);
     data = reply.body; encoded = reply.base64Encoded; complete = !reply.truncated;

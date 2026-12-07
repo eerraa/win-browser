@@ -1,3 +1,4 @@
+import { inspectTraffic } from '../devtools/inspection.mjs';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
 import {
   INSPECT_ELEMENT, inspectNode, pageRead, performanceSnapshot, responseBody, selectElement,
@@ -19,6 +20,10 @@ export class PageObservation {
   }
 
   async devtoolsRead(p, args, caller, signal) {
+    if (args.inspection) {
+      const inspection = await inspectTraffic(p, args, caller, signal, () => this.connection.registry.owned(p.id, caller, signal));
+      return { tabId: p.id, sessionId: p.profile.id, sessionName: p.profile.name, disposition: 'observed', ...inspection };
+    }
     if (args.action === 'console' && args.expression === undefined) return { tabId: p.id, ...p.devtools.consoleRows(args) };
     if (args.action === 'network' && args.id === undefined) return { tabId: p.id, ...p.devtools.networkRows(args) };
     if (args.action === 'network' && !args.body) return { tabId: p.id, ...p.devtools.detail(args.id) };

@@ -1,3 +1,4 @@
+import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import path from 'node:path';
 import { bounded, pause } from '../../shared/async.mjs';
 import { DevToolsRecorder } from '../devtools/recorder.mjs';
@@ -169,7 +170,7 @@ export class PageRegistry {
       onSync: () => this.connection.control.syncControlBar(runtime),
     });
     p.devtools = new DevToolsRecorder(
-      () => p.presentation.mode,
+      () => inspectionRegistration.enabled && p.paused ? 'paused' : p.presentation.mode,
       sid => (typeof sid === 'string' && sid.startsWith('rdp:service_worker') ? 'service_worker'
         : typeof sid === 'string' && sid.startsWith('rdp:shared_worker') ? 'shared_worker'
           : typeof sid === 'string' && (sid.startsWith('worker:') || sid.startsWith('rdp:worker')) ? 'worker' : 'iframe'),

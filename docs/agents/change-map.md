@@ -418,6 +418,10 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - Keep: document the investigation workflow in both shipped READMEs; cover AC28–AC31 as in
   `testing.md` Analysis tests.
 
+## R28 Masked traffic inspection
+
+Freeze `inspectionRegistration` at startup and keep the conditional descriptor in `browserTool` aligned with `validInspection` at both validation sites. Both engine adapters add only masked projections after recorder admission. Extend `inspectEntity` and `decodeMessage` with bounded complete formats. `inspectTraffic` checks caller, control and recorder identity around each asynchronous read and before publishing a search or pair. Keep the default header/body projection, report rules and runner API separate from the opt-in descriptor. See `contracts.md` DevTools reads.
+
 ## R27 Fixture traffic
 
 Keep `fixtureEndpoint`, the gateway and `FixtureTraffic.execute` in agreement on the registered endpoint and the caller. Exercise `cancelPageInterception` against the pinned engine whenever a protocol or lifecycle change affects Stop. For response breakpoints, confirm the original response is held before signalling, and release the held channel on every retirement path. Keep HEAD permission on the original GET in `CamoufoxRecorder` and check it in `DevToolsRecorder.assertFixtureSource`. Verify edits on the consenting channel in `editFixtureResponse`, preserve Firefox’s framing and recover edit receipts without a second dispatch. Project `modifiedBy` through the recorder, investigations and cases. See `contracts.md` Fixture traffic.

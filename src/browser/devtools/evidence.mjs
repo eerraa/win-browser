@@ -81,8 +81,8 @@ function correlationOf(headers) {
   let budget = CORRELATION_BYTES;
   for (const [rawName, raw] of Object.entries(headers ?? {})) {
     const name = rawName.toLowerCase();
-    if (inspectionRegistration.masks(name) || !CORRELATION_HEADERS.has(name) || Object.hasOwn(out, name)) continue;
-    const value = name === 'www-authenticate' ? challengeOf(raw) : redactClip(raw, 256, redactInvestigationText);
+    if (!CORRELATION_HEADERS.has(name) || Object.hasOwn(out, name)) continue;
+    const value = inspectionRegistration.masks(name) ? { status: 'masked' } : name === 'www-authenticate' ? challengeOf(raw) : redactClip(raw, 256, redactInvestigationText);
     const size = name.length + JSON.stringify(value).length;
     if (size > budget) continue;
     budget -= size;

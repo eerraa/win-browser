@@ -1,6 +1,6 @@
 # Requirements
 
-Owns: requirements C1–C14, their acceptance criteria, and per criterion the suites
+Owns: requirements C1–C15, their acceptance criteria, and per criterion the suites
 that cover it and its real-device status.
 Not here: the behavior rules (`contracts.md`), how to run suites and real-device
 checks (`testing.md`), rationale (`decisions.md`).
@@ -29,6 +29,7 @@ when tests pass.
 | C12 | Investigation: on Camoufox, an opted-in agent can follow recorded network and console evidence to a reproducible explanation, retrieve the cited records and source mapping, and export selected evidence. The tool distinguishes engine-supplied relationships, candidates and missing coverage. |
 | C13 | Incident cases: on Camoufox, an opted-in agent groups browser evidence from several tabs and sessions with user reports, operator-supplied server logs and owned test scenarios, tells observed, reported, derived and inferred facts apart, judges a declared fault and its fix, and publishes a sealed report that a later connection or another person can verify. Browser recording during human control stays private by default. See `contracts.md` Analysis. |
 | C14 | An explicitly configured Camoufox registration exercises a declared loopback data fixture in a temporary session. Mutations preserve Stop and handoff, have bounded lifetimes, and are attributed in browser evidence. |
+| C15 | Each opted-in registration inspects bounded, masked traffic from an owned automation tab and describes coverage for search and comparison. |
 
 ## Acceptance criteria
 
@@ -80,8 +81,9 @@ Real device: the package registered at the stable MCP install path on the user's
 | AC35 | C13 | An owned application that fails under a declared trigger is judged `reproduced-and-recovered` after three confirmed faults and one confirmed fixed attempt; unconfirmed triggers stay `inconclusive`, unstable faults `partially-reproduced` and an unfixed build `reproduced-not-recovered`; analysis sends no request to the application | unit `cases`, `case-report`; live `incident` | — |
 | AC36 | C2, C4, C8, C13 | Case actions refuse Electron before startup and cold connections without a case; invalid findings, temporary-session evidence, stale page views and invalid operator files are refused; operator and report folders are refused by both upload paths; the `analyze` schema stays under 6000 bytes and the instructions within budget | unit `contract`, `cases`; package `mcp` | — |
 | AC37 | C2, C10, C13 | On a registered host, an agent given only natural-language questions completes the sign-in, comparison and reproduction investigations and produces reports another person can verify | — | not verified |
-| AC39 | C4, C11 | Registration field masks remove matching header and JSON values from traffic and derived HTTP evidence before capture or reporting. | unit `inspection-policy`, `inspection-masks` | not verified |
-| AC40 | C4 | Complete traffic entities report byte provenance, preserve masked JSON source spans and expose bounded protocol structure. | unit `inspection-entity` | not verified |
 | AC38 | C4, C5, C14 | On an opted-in local fixture, a synthetic response affects one temporary tab and sends zero requests to the fixture. Another tab gets the original response. Stop and caller teardown cancel held requests. Toolbar return requires confirmation of a retired rule’s cleanup, and handoff withdraws a held rule even in a sibling tab. A response breakpoint on a consenting fixture holds the original headers before delivery. Continue, Stop and handoff release the original response with one server receipt. Explicit edit changes the status, label header, data body and fixture sample cookie seen by the page with that same one receipt. Bandwidth limits affect one download. An original public fixture GET can be used once for GET or for HEAD when the response advertises that method. The fixture receives the selected replay language. Evidence identifies each modification and replay. | unit `fixture-traffic`, `camoufox`; live `fixture-traffic`; package `mcp` | not verified |
+| AC39 | C4, C11, C15 | Registration field masks remove matching header and JSON values from traffic and derived HTTP evidence before capture or reporting. | unit `inspection-policy`, `inspection-masks`; package `mcp` | not verified |
+| AC40 | C4, C15 | Complete traffic entities report byte provenance, preserve masked JSON source spans and expose bounded protocol structure. | unit `inspection-entity` | not verified |
+| AC41 | C4, C15 | An opted-in caller reads and searches its tab, compares two records and sees gaps for unavailable bodies. Stop or handoff during a read discards pending data. | unit `inspection`, `inspection-args`; live `inspection`; package `mcp` | not verified |
 
 C10 governs every verification report (`testing.md` Rules) and has no criterion of its own.

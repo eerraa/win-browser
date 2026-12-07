@@ -307,10 +307,13 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
           { requestedInputDispatched: false });
       }
       if (ended()) throw connectionClosedError();
-      if (!started && args?.action === 'list_profiles') {
+      const coldProfiles = !started && args?.action === 'list_profiles';
+      if (coldProfiles || Object.hasOwn(args, 'inspection')) {
         const { _channel: _ignored, ...cleaned } = args;
         try { validateArgs(cleaned); }
         catch (error) { throw Object.assign(error, { requestedInputDispatched: false }); }
+      }
+      if (coldProfiles) {
         if (engine === 'camoufox') {
           const profiles = await inspectProfiles(profilesRoot, { persistenceEnabled: usePersistent });
           return { supported: true, engine: 'camoufox', persistenceEnabled: usePersistent, profiles };

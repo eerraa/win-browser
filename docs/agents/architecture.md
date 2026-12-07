@@ -50,6 +50,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | Path | Flow |
 | --- | --- |
 | Local fixture (R27) | `fixtureEndpoint` reads the registration URL. `gateway.traffic` routes a live caller to `FixtureTraffic.execute`. `fixture-replay.mjs` consumes an eligible public record and attributes the new isolated browser fetch (optional en/ko Accept-Language) to its source by method and one-use marker. The recorder retains the original response’s HEAD permission for source eligibility. `PageRegistry.onJugglerMessage` attaches `modifiedBy` at dispatch. `cancelPageInterception` cancels the pinned Juggler page’s pending map and disables it in one Firefox parent event-loop turn using the existing RDP connection. `watchFixtureResponse` follows the selected Juggler request’s current channel across its internal redirect. At `http-on-examine-response` it compares channel identity before reading fixture consent. `FixtureTraffic.response` confirms suspension before signalling the tab. On explicit resolution `editFixtureResponse` applies approved fields to that channel. A traceable stream listener consumes the original bytes and delivers the UTF-8 replacement on successful completion. Firefox keeps the original Content-Length. The Firefox timer and host cleanup release the same hold. Snapshots preserve original status and omit body-derived server evidence when a fixture edit could have changed those bytes. A per-target receipt identifies the request and channel edit disposition when the host checks again after a lost acknowledgement. The toolbar return path in `AutomationControl` waits for cleanup of retired rules in its profile. `throttleFixtureDownload` attaches Firefox’s `NetworkThrottleManager` to the selected channel; a watcher-level rate would also affect unrelated URLs. |
+| Masked traffic inspection (R28) | `inspectionRegistration` freezes the registration settings. Juggler `CamoufoxRecorder.recordJuggler` and CDP `CdpRecorder.record` admit events through the per-tab recorder before storing bounded projected headers and request data. Both hosts route `network.inspection` through `PageObservation.devtoolsRead` to `inspectTraffic`. The recorder mints and rechecks record tokens around on-demand body reads. The gateway returns projected records through `toolResult`. Reports branch at the recorder snapshot and retain their own allowlist |
 | Export (R23) | `src/mcp/main.mjs` fixes `analysisEnabled` at startup. `gateway.analyze` serves discovery and cold metadata and forwards `call{tool:"analyze"}`. The hosts delegate to `HostAnalysis.analyze` (`analysis.mjs`), which passes `PageRegistry.owned` checks to `AnalysisExporter.export` outside the lane. The exporter reads `DevToolsRecorder.exportSnapshot` and wraps bounded body reads in `exportBodyTarget`. Page and control events call `HostAnalysis.invalidateExport` to fence publication |
 | Investigation (R24, Camoufox) | The gateway refuses cold or unsupported calls. Camoufox `HostAnalysis.analyze` routes capture through `Cases.snapshot` and queries through `Investigation.read`. `DevToolsRecorder.investigationSnapshot` projects admitted records. `resolveOperatorMap` reads the map named by the decoded script digest. `Investigation.selection` supplies selected evidence to `AnalysisExporter.export` with a membership and privacy guard |
 | Case (R25, Camoufox) | Camoufox `HostAnalysis.analyze` routes case requests to `Cases`, which retains and reads snapshots through `Investigation.retain` and `access`. `report {op:"publish"}` → `AnalysisExporter.publishCase` → `sealReport`. The gateway answers `report verify`/`open` and `get {reportId}` from `src/shared/analysis/case-report.mjs`, cold and on Electron |
@@ -77,8 +78,6 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 `electron/` and `camoufox/` never import each other. `common/redact.mjs` and `perception/*` have no protocol, DOM or Electron imports. Nothing under `src/` imports `build/`.
 
 ## Module map
-
-`src/browser/devtools/inspection-entity.mjs` projects complete HTTP entities and preserves JSON source spans. `message-codecs.mjs` bounds framing and nested message decoding.
 
 ### `src/mcp/`, `src/companion/`, `src/setup/`
 
@@ -172,8 +171,19 @@ The paths below exist under both `src/browser/electron/` and `src/browser/camouf
 | `privacy.mjs` | wall-clock spans in which recording was not allowed; late events inside them are dropped | `PrivacyWindows` |
 | `protocol.mjs` | CDP and Juggler normalization: enable commands, console levels and text, timings, remote values, initiators, request causes | `cdpTimings`, `jugglerTimings`, `consoleText`, `remoteValue`, `initiator`, `mapJugglerCause` |
 | `evidence.mjs` | analysis evidence from HTTP records: export rows, correlation headers, OAuth and error codes, text excerpts, complete-JSON request bodies, Firefox stack positions, MIME helpers | `exportHttp`, `exportUrl`, `evidenceHeaders`, `correlationOf`, `mergeCorrelation`, `oauthOf`, `errorCodesOf`, `textExcerpt`, `requestJson`, `firefoxStack`, `firefoxPosition`, `safeMime`, `TEXT_MIME` |
+| `inspection.mjs` | read, search and compare across admitted recorder projections with post-await checks | `inspectTraffic`, `invalidateInspection` |
+| `inspection-entity.mjs`, `message-codecs.mjs` | bounded headers, entity byte provenance, JSON source spans and framed message decoders | `inspectHeaders`, `inspectEntity`, `inspectRequest`, `inspectResponse`, `decodeMessage` |
 | `query.mjs` | console and network row filters, collapse and paging | `parseFilter`, `collapse`, `page` |
 | `reads.mjs` | reads outside recording: response bodies, generated script bytes, side-effect-free page reads, performance, element selection and inspection | `responseBody`, `generatedScriptBytes`, `pageRead`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
+
+The inspection sources have different fidelity:
+
+| Source | Request | Response or frame |
+| --- | --- | --- |
+| Juggler HTTP | Base64 POST data; repeated header entries from the engine list | Base64 entity body; eviction and truncation flags |
+| Electron CDP | A single base64 post-data entry proves byte provenance. Decoded post text needs a matching length and retains text provenance | A base64 binary reply supplies entity bytes; a decoded text reply supplies characters. CDP exposes header objects |
+| Firefox RDP worker | Headers can be projected on enrichment. Missing recorded body evidence stays unavailable | Long-string reads require the complete substring and matching size; base64 data stays unavailable for inspection pending worker byte verification |
+| Camoufox WebSocket | Last admitted outgoing text frame | Last admitted incoming text frame. Per-direction decoding accepts up to 512 UTF-8 bytes; binary frames lack verified payload bytes. Electron has HTTP inspection only |
 
 ### `src/browser/analysis/`
 

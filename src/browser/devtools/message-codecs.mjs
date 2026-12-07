@@ -144,7 +144,7 @@ function jwt(text) {
   };
   const head = object(parts[0]), claims = object(parts[1]);
   return { algorithm: inspectionRegistration.masks('alg') ? '[redacted]' :
-    /^(?:none|EdDSA|[HERP]S(?:256|384|512))$/.test(head.alg) ? head.alg : 'other',
+    typeof head.alg === 'string' && /^(?:none|EdDSA|[HERP]S(?:256|384|512))$/.test(head.alg) ? head.alg : 'other',
     claims: Object.keys(claims).length, verified: false };
 }
 

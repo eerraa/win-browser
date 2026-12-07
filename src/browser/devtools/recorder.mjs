@@ -374,6 +374,31 @@ export class DevToolsRecorder {
       frames,
     });
   }
+  inspectionPage(before) {
+    this.boundary();
+    const cutoff = before ? Number(before.slice(1)) : Infinity;
+    const rows = this.#network.filter(entry => Number(entry.id.slice(1)) < cutoff);
+    const selected = rows.slice(-8).reverse();
+    return { ids: selected.map(entry => entry.id), nextBefore: rows.length > selected.length ? selected.at(-1).id : undefined,
+      dropped: this.#dropped.network, withheld: this.#withheld.network };
+  }
+  inspectionToken(id) {
+    this.boundary();
+    const entry = this.#entry(id);
+    return { id, rev: entry.rev, sharedRevision: this.#sharedRevision, investigationRevision: entry.investigationRevision ?? 0 };
+  }
+  inspectionTarget(token) {
+    this.boundary();
+    const socket = this.#ids.get(token.id);
+    if (socket?.ws && socket.rev === token.rev && socket.st !== 'incomplete' && this.#windows.allowed()
+      && !this.#windows.holds(socket.wall) && !this.#frozen.has(socket.key) && this.#requests.get(socket.key) === socket
+      && this.#sharedAllowed && this.#sharedRevision === token.sharedRevision) return socket;
+    const entry = this.exportBodyTarget(token);
+    if (!entry || entry.ws || this.#windows.holds(entry.wall)
+      || ((entry.shared || entry.investigationShared) && this.shared.holds(entry.wall))) return null;
+    return entry;
+  }
+
   bodyTarget(id) {
     const entry = this.#entry(id);
     if (entry.st === 'incomplete') fail('BODY_UNAVAILABLE', 'The response was still loading when recording stopped (person in control); it is withheld');

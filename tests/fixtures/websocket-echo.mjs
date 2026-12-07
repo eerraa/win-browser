@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-export function attachWebSocketEcho(server) {
+export function attachWebSocketEcho(server, prefix = 'echo:') {
   const sockets = new Set();
   server.on('upgrade', (req, socket) => {
     const key = req.headers['sec-websocket-key'];
@@ -37,7 +37,7 @@ export function attachWebSocketEcho(server) {
         buf = buf.subarray(off + maskLen + len);
         if (mask) for (let i = 0; i < data.length; i++) data[i] ^= mask[i & 3];
         if (opcode === 8) { socket.end(); return; }
-        if (opcode === 1) sendText(`echo:${data.toString('utf8')}`);
+        if (opcode === 1) sendText(prefix + data.toString('utf8'));
       }
     });
     socket.on('close', () => sockets.delete(socket));

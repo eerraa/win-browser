@@ -250,6 +250,8 @@ Electron supports the tab-based HTTP report and reports investigation as
 
 ---
 
+Set `WB_INSPECTION=1` on a registration to inspect masked traffic. List `browse` network rows, then pass `{"action":"network","tabId":"t1","id":"n1","inspection":{"op":"read","view":"hex"}}`. Use `side:"request"` for submitted data, `op:"compare",otherId:"n2"` for two rows, or omit the outer id and use `{"op":"search","header":"content-type","body":"example"}` for literal matches. Pass the returned `nextBefore` as `before` for older rows. Hex labels identify entity bytes or projected UTF-8. Binary codecs expose structure. Comparisons describe the visible projection and both records must belong to the selected tab.
+
 Use `WB_MASK_FIELDS=x-customer,account` on the MCP registration to mask additional HTTP headers and JSON fields. Unstructured bodies are withheld when field rules are set.
 
 ## Safety Model & Configuration

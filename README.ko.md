@@ -248,6 +248,8 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 ---
 
+MCP 등록에 `WB_INSPECTION=1`을 설정하면 마스킹한 트래픽을 검사할 수 있습니다. `network` 목록에서 ID를 찾은 뒤 `{"action":"network","tabId":"t1","id":"n1","inspection":{"op":"read","view":"hex"}}`를 호출합니다. 요청 본문에는 `side:"request"`, 같은 탭의 두 레코드 비교에는 `op:"compare",otherId:"n2"`를 씁니다. 목록 검색은 바깥쪽 id를 생략하고 `{"op":"search","header":"content-type","body":"example"}`를 지정합니다. 다음 페이지에는 반환된 `nextBefore` 값을 `before`로 전달합니다. hex 결과는 엔진이 제공한 본문 바이트와 표시용 UTF-8을 구분합니다. 바이너리 메시지는 구조를 보여 주며, 비교 결과는 실제로 표시된 범위에 적용됩니다.
+
 MCP 등록에 `WB_MASK_FIELDS=x-customer,account`를 지정하면 해당 HTTP 헤더와 JSON 필드가 가려집니다. 필드 규칙을 설정하면 비구조화 본문도 숨깁니다.
 
 ## 안전 모델 및 설정

@@ -1,3 +1,4 @@
+import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { bounded } from '../../shared/async.mjs';
@@ -441,7 +442,7 @@ export class ProfileSessions {
       activeDownloads: new Set(),
       closeFlight: null,
       devtoolsPrivacy: new PrivacyWindows(() => this.connection.registry.ownerPages(owner).filter(p => p.profile === profile)
-        .every(p => p.presentation.mode === 'automation')),
+        .every(p => p.presentation.mode === 'automation' && !(inspectionRegistration.enabled && p.paused))),
     };
     this.#sessions.set(id, profile);
     if (browserContextId) rt.byBrowserContext.set(browserContextId, profile);
