@@ -47,11 +47,11 @@ flowchart LR
 
 ### 1. Download & verify the Windows x64 package
 
-Download `win-browser-v0.9.1-windows-x64.zip` and `win-browser-v0.9.1-windows-x64.zip.sha256` from [GitHub Releases](https://github.com/eerraa/win-browser/releases/latest), verify the digest, and extract to e.g. `C:\Tools\win-browser`:
+Download `win-browser-v0.10.0-windows-x64.zip` and `win-browser-v0.10.0-windows-x64.zip.sha256` from [GitHub Releases](https://github.com/eerraa/win-browser/releases/latest), verify the digest, and extract to e.g. `C:\Tools\win-browser`:
 
 ```powershell
-(Get-FileHash .\win-browser-v0.9.1-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-Get-Content .\win-browser-v0.9.1-windows-x64.zip.sha256
+(Get-FileHash .\win-browser-v0.10.0-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+Get-Content .\win-browser-v0.10.0-windows-x64.zip.sha256
 ```
 
 ### 2. Provision the pinned Camoufox 158 runtime (one-time)

@@ -19,10 +19,9 @@ they map to are named per phase.
 
 | ID | Scope | Fiddler work it covers | Starts after | Changes |
 | --- | --- | --- | --- | --- |
-| F1 | Extend R27 fixture rules with original response status, header, body and cookie edits at the response breakpoint | Rules, Breakpoints, Composer, Replay | now | Page-scoped control in `src/browser/camoufox/fixture-traffic.mjs`; extend the response breakpoint with bounded data edits while preserving original delivery on Stop; actions per R27; evidence marks `modifiedBy` and `replayOf`; the passive-recording rule in `contracts.md` DevTools reads; a decision; live and package tests |
-| F4 | Raw inspection by registration opt-in (all headers, cookie and token values, raw and hex, JWT decoding); message decoding (SSE, gRPC and Protobuf, Socket.IO, SignalR, MessagePack); header and body filters and search; side-by-side raw diff; user masking rules | Inspectors, Filters, Find, Compare, Sanitization | F1 | `src/browser/devtools/{recorder,evidence,query}.mjs`, `src/browser/common/redact.mjs`, masking rules in `contracts.md` |
+| F4 | Raw inspection by registration opt-in (all headers, cookie and token values, raw and hex, JWT decoding); message decoding (SSE, gRPC and Protobuf, Socket.IO, SignalR, MessagePack); header and body filters and search; side-by-side raw diff; user masking rules | Inspectors, Filters, Find, Compare, Sanitization | now | `src/browser/devtools/{recorder,evidence,query}.mjs`, `src/browser/common/redact.mjs`, masking rules in `contracts.md` |
 | F3 | Recording during human control by registration opt-in, shown in the toolbar while it is on | Login traffic capture | F4, which decides what such records may show | `src/browser/electron/presentation.mjs`, `src/browser/camoufox/presentation.mjs`, `src/browser/devtools/privacy.mjs`, `contracts.md` privacy and handoff rules, AC8 |
-| F2 | Capture outside the owned browser: local MITM proxy (explicit, system, terminal, remote device, reverse proxy), local root CA installed as a user step, per-process capture, the user's usual browser | Capture modes, HTTPS decryption | F1 | a proxy process in `architecture.md`, packaging and notices, a decision, live and package tests |
+| F2 | Capture outside the owned browser: local MITM proxy (explicit, system, terminal, remote device, reverse proxy), local root CA installed as a user step, per-process capture, the user's usual browser | Capture modes, HTTPS decryption | now | a proxy process in `architecture.md`, packaging and notices, a decision, live and package tests |
 | F5 | Save and share: raw session save and reopen, .saz and HAR import and export, password protection, a shared report service with users and rights, marks and comments, statistics and waterfall, an end-user capture tool built on F2 | Snapshots, sharing, Reporter, statistics | F2 | `src/browser/analysis/export.mjs`, `src/shared/analysis/case-report.mjs`, packaging |
 | P2 | WebSocket evidence in snapshots (open and close times, close errors, frame counts, masked recent frames), masked full-text search over evidence, `Set-Cookie` attribute projection, a text waterfall in `report.md`, policy extension of the correlation header list | WebSocket inspector, Find | any time | R25 files |
 | X1 | macOS and Linux packages (below) | — | a macOS and a Linux host to verify on | launcher, helpers, paths, Camoufox pins, packaging, tests (below) |
@@ -30,10 +29,6 @@ they map to are named per phase.
 
 Open decisions for the owner: whether reports are signed, and where a shared report service
 is hosted.
-
-## F1 original response gate
-
-Use a fixture that counts its own requests and returns a known status, header and data body. A response breakpoint must fire after that count reaches one and before the page consumes the response. Verify the edited result in the page, the original count in the fixture and the modification in the snapshot. Stop while held must release browser resources without sending a second request. Run the same checks over packaged MCP before advertising an original-response effect.
 
 ## X1 macOS and Linux
 
