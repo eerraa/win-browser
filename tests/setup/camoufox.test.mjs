@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { setupCamoufox, validateDownloadUrl, verifyZipEntries } from '../../src/setup/camoufox.mjs';
 
+const linux = process.platform === 'linux';
+const binary = linux ? 'camoufox' : 'camoufox.exe';
 const TAR_EXE = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
 
 async function makeZipFixture(parent, zipName, files) {
@@ -17,11 +19,12 @@ async function makeZipFixture(parent, zipName, files) {
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(src, ...rel.split('/'));
     await mkdir(path.dirname(full), { recursive: true });
-    await writeFile(full, content);
+    await writeFile(full, content, { mode: path.basename(full) === binary ? 0o755 : 0o644 });
     topNames.add(rel.split('/')[0]);
   }
   const zipPath = path.join(parent, zipName);
-  const res = spawnSync(TAR_EXE, ['-a', '-c', '-f', zipPath, ...topNames], { cwd: src, encoding: 'utf8', windowsHide: true });
+  const args = linux ? ['-qr', zipPath, ...topNames] : ['-a', '-c', '-f', zipPath, ...topNames];
+  const res = spawnSync(linux ? '/usr/bin/zip' : TAR_EXE, args, { cwd: src, encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stderr);
   const bytes = await readFile(zipPath);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -60,13 +63,14 @@ test('setupCamoufox verifies SHA-256 and size, installs atomically, and reuses a
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
   const fixture = await makeZipFixture(tmp, 'camoufox.zip', {
-    'camoufox.exe': 'fake-camoufox-binary',
+    [binary]: 'fake-camoufox-binary',
     'defaults/pref/local.js': '// pref',
   });
   const provenance = {
     version: '158.0.1',
     build: 'beta.41',
     asset: {
+      platform: linux ? 'linux-x64' : 'windows-x64',
       name: 'camoufox.zip',
       url: 'https://github.com/daijro/camoufox/releases/download/v158.0.1-beta.41/camoufox.zip',
       size: fixture.size,
@@ -99,7 +103,7 @@ test('setupCamoufox verifies SHA-256 and size, installs atomically, and reuses a
   assert.equal(first.status, 'installed');
   assert.equal(first.version, '158.0.1-beta.41');
   assert.equal(first.sha256, fixture.sha256);
-  assert.equal(await readFile(path.join(destDir, 'camoufox.exe'), 'utf8'), 'fake-camoufox-binary');
+  assert.equal(await readFile(path.join(destDir, binary), 'utf8'), 'fake-camoufox-binary');
   const meta = JSON.parse(await readFile(path.join(destDir, 'version.json'), 'utf8'));
   assert.equal(meta.version, '158.0.1');
   assert.equal(meta.build, 'beta.41');
@@ -124,13 +128,14 @@ test('setupCamoufox downloads across allowed HTTPS redirect, flattens wrapped ar
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
   const fixture = await makeZipFixture(tmp, 'wrapped.zip', {
-    'camoufox-dist/camoufox.exe': 'wrapped-camoufox-bin',
+    [`camoufox-dist/${binary}`]: 'wrapped-camoufox-bin',
     'camoufox-dist/xul.dll': 'xul',
   });
   const provenance = {
     version: '158.0.1',
     build: 'beta.41',
     asset: {
+      platform: linux ? 'linux-x64' : 'windows-x64',
       name: 'wrapped.zip',
       url: 'https://github.com/daijro/camoufox/releases/download/v158.0.1-beta.41/wrapped.zip',
       size: fixture.size,
@@ -160,5 +165,5 @@ test('setupCamoufox downloads across allowed HTTPS redirect, flattens wrapped ar
   const result = await setupCamoufox({ destDir, provenance, fetchImpl: goodFetch });
   assert.equal(result.status, 'installed');
   assert.equal(result.source, 'download');
-  assert.equal(await readFile(path.join(destDir, 'camoufox.exe'), 'utf8'), 'wrapped-camoufox-bin');
+  assert.equal(await readFile(path.join(destDir, binary), 'utf8'), 'wrapped-camoufox-bin');
 });

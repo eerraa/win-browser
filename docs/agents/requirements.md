@@ -85,5 +85,6 @@ Real device: the package registered at the stable MCP install path on the user's
 | AC39 | C4, C11, C15 | Registration field masks remove matching header and JSON values from traffic and derived HTTP evidence before capture or reporting. | unit `inspection-policy`, `inspection-masks`; package `mcp` | not verified |
 | AC40 | C4, C15 | Complete traffic entities report byte provenance, preserve masked JSON source spans and expose bounded protocol structure. | unit `inspection-entity` | not verified |
 | AC41 | C4, C15 | An opted-in caller reads and searches its tab, compares bounded original header values and bodies before masking, reads unchanged original samples, and sees gaps for unavailable evidence. Stop or handoff during a read discards pending data. | unit `inspection`, `inspection-source`, `inspection-args`; live `inspection`; package `mcp` | not verified |
+| AC42 | C1 | Camoufox setup selects the pinned Windows or Linux x86_64 archive, checks its size and hash, validates entry paths and types before extraction, and reuses an intact runtime with the platform executable. | core `setup/camoufox`, `paths` | not verified |
 
 C10 governs every verification report (`testing.md` Rules) and has no criterion of its own.

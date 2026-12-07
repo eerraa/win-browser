@@ -89,7 +89,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | `src/companion/server.mjs` | named-pipe RPC server, constant-time key check, one `gateway` role, per-call caller, teardown; Electron-free | `createCompanionServer`, `CONNECTION_CALLER`, `normalizePrefsSnapshot` |
 | `src/companion/camoufox-main.mjs` | default Camoufox companion entry (`ELECTRON_RUN_AS_NODE=1`) | — |
 | `src/companion/main.mjs` | Electron companion entry and lifecycle hooks | — |
-| `src/setup/camoufox.mjs` | Camoufox download, verification and extraction: HTTPS allowlist, streamed size and SHA-256 against `provenance.json`, ZIP entry guard, atomic staging rename, idempotent reuse | `setupCamoufox`, `validateDownloadUrl`, `verifyZipEntries`, `downloadAndVerifyZip`, `verifyInstalledCamoufox` |
+| `src/setup/camoufox.mjs` | Camoufox download, verification and extraction: HTTPS allowlist, streamed size and SHA-256 against `provenance.json`, platform-specific executable and ZIP entry checks (Windows system tar, Linux Info-ZIP unzip), atomic staging rename, idempotent reuse | `setupCamoufox`, `validateDownloadUrl`, `verifyZipEntries`, `downloadAndVerifyZip`, `verifyInstalledCamoufox` |
 | `src/setup/main.mjs` | CLI entry bundled as `app/setup.cjs` | — |
 
 ### Engine host modules

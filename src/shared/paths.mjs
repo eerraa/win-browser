@@ -1,25 +1,18 @@
 import path from 'node:path';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import registry from '../../third_party/camoufox/provenance.json' with { type: 'json' };
 import { localEndpoint } from './local-endpoint.mjs';
 
 const VERSION_DIR = /^v\d+\.\d+\.\d+$/;
 
-export const DEFAULT_CAMOUFOX_PROVENANCE = Object.freeze({
-  name: 'Camoufox',
-  repository: 'https://github.com/daijro/camoufox',
-  version: '158.0.1',
-  build: 'beta.41',
-  upstreamBrowser: 'Mozilla Firefox 158.0.1',
-  license: 'MPL-2.0',
-  asset: Object.freeze({
-    platform: 'windows-x64',
-    name: 'camoufox-158.0.1-beta.41-win.x86_64.zip',
-    url: 'https://github.com/daijro/camoufox/releases/download/v158.0.1-beta.41/camoufox-158.0.1-beta.41-win.x86_64.zip',
-    size: 1320075455,
-    sha256: '2644bd14f1cc345c768f6a70b576bcc87eb3d0bf0df54856d6fe0bbc3027515f',
-  }),
-});
+function platformPin(registry) {
+  if (process.platform === 'win32' && process.arch === 'x64') return registry;
+  const asset = registry.platformAssets?.[process.platform + '-' + process.arch];
+  return asset?.sha256 ? { ...registry, asset } : null;
+}
+
+export const DEFAULT_CAMOUFOX_PROVENANCE = Object.freeze(platformPin(registry) ?? { ...registry, asset: null });
 
 export const validChannel = value => typeof value === 'string'
   && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
@@ -79,12 +72,18 @@ export function loadCamoufoxProvenance(root) {
       if (!existsSync(candidate)) continue;
       try {
         const parsed = JSON.parse(readFileSync(candidate, 'utf8'));
-        if (parsed?.version && parsed?.asset?.sha256) return parsed;
+        if (parsed?.version && parsed?.asset?.sha256) {
+          const pin = platformPin(parsed);
+          if (pin) return pin;
+        }
       } catch {}
     }
   }
+  if (!DEFAULT_CAMOUFOX_PROVENANCE.asset) throw new Error('Camoufox needs a verified runtime pin for ' + process.platform + '-' + process.arch);
   return DEFAULT_CAMOUFOX_PROVENANCE;
 }
+
+export const camoufoxBinaryName = pin => pin?.asset?.platform === 'linux-x64' ? 'camoufox' : 'camoufox.exe';
 
 export function managedInstallHome(root) {
   if (!root) return null;
@@ -110,6 +109,7 @@ export function legacyInstallRoot(root) {
 
 export function camoufoxSetupCommand(root) {
   const home = managedInstallHome(root);
+  if (process.platform !== 'win32') return 'npm run setup:camoufox -- --dest <absolute-directory>';
   const bridge = home
     ? path.join(home, 'current', 'bin', 'bridge.exe')
     : root
@@ -118,13 +118,20 @@ export function camoufoxSetupCommand(root) {
   return `"${bridge}" --setup-camoufox`;
 }
 
+function userCamoufoxBase(env) {
+  if (process.platform === 'win32') return env.LOCALAPPDATA;
+  if (env.XDG_DATA_HOME && path.isAbsolute(env.XDG_DATA_HOME)) return env.XDG_DATA_HOME;
+  if (env.HOME && path.isAbsolute(env.HOME)) return path.join(env.HOME, '.local', 'share');
+  return null;
+}
+
 export function defaultCamoufoxEngineDir(root, env = process.env, provenance = loadCamoufoxProvenance(root)) {
   const pin = camoufoxPinId(provenance);
   const home = managedInstallHome(root);
   if (home) return path.join(home, 'engines', 'camoufox', pin);
-  const localAppData = env?.LOCALAPPDATA;
-  if (localAppData && path.isAbsolute(localAppData)) {
-    return path.join(path.resolve(localAppData), 'independent-windows-browser', 'engines', 'camoufox', pin);
+  const data = userCamoufoxBase(env);
+  if (data && path.isAbsolute(data)) {
+    return path.join(path.resolve(data), 'independent-windows-browser', 'engines', 'camoufox', pin);
   }
   return root ? path.join(path.resolve(root), 'camoufox') : path.resolve('engines', 'camoufox', pin);
 }
@@ -156,11 +163,17 @@ export function camoufoxMetaMatchesPin(meta, provenance, { requireSha256 = false
   return true;
 }
 
-function inspectCamoufoxDir(dir) {
+function inspectCamoufoxDir(dir, binary) {
   if (!dir) return null;
   const resolved = path.resolve(dir);
-  const exe = resolved.toLowerCase().endsWith('.exe') ? resolved : path.join(resolved, 'camoufox.exe');
-  if (!existsSync(exe)) return null;
+  const file = statSync(resolved, { throwIfNoEntry: false })?.isFile();
+  const exe = file ? resolved : path.join(resolved, binary);
+  if (file && (binary === 'camoufox.exe' ? !resolved.toLowerCase().endsWith('.exe') : path.basename(resolved) !== binary)) return null;
+  const info = statSync(exe, { throwIfNoEntry: false });
+  if (!info?.isFile()) return null;
+  if (process.platform !== 'win32') {
+    try { accessSync(exe, constants.X_OK); } catch { return null; }
+  }
   const directory = path.dirname(exe);
   const meta = readCamoufoxMeta(directory);
   return { executablePath: exe, directory, version: meta?.version ?? 'unknown', sha256: meta?.sha256 ?? null, meta };
@@ -170,12 +183,13 @@ export function resolveCamoufox(root, env = process.env) {
   const provenance = loadCamoufoxProvenance(root);
   const expectedVersion = camoufoxPinId(provenance);
   const setupCommand = camoufoxSetupCommand(root);
+  const binary = camoufoxBinaryName(provenance);
 
   const explicit = env.WB_CAMOUFOX_PATH;
   if (explicit !== undefined && explicit !== '') {
     if (!path.isAbsolute(explicit)) throw new Error('WB_CAMOUFOX_PATH must be an absolute path');
-    const found = inspectCamoufoxDir(explicit);
-    if (!found) throw new Error(`WB_CAMOUFOX_PATH does not contain camoufox.exe: ${explicit}`);
+    const found = inspectCamoufoxDir(explicit, binary);
+    if (!found) throw new Error(`WB_CAMOUFOX_PATH does not contain ${binary}: ${explicit}`);
     return {
       found: true,
       executablePath: found.executablePath,
@@ -194,7 +208,7 @@ export function resolveCamoufox(root, env = process.env) {
   if (home) {
     const managedDir = path.join(home, 'engines', 'camoufox', expectedVersion);
     if (existsSync(managedDir)) {
-      const found = inspectCamoufoxDir(managedDir);
+      const found = inspectCamoufoxDir(managedDir, binary);
       if (found && camoufoxMetaMatchesPin(found.meta, provenance, { requireSha256: true })) {
         return {
           found: true,
@@ -221,7 +235,7 @@ export function resolveCamoufox(root, env = process.env) {
 
   if (root) {
     for (const candidate of [path.join(root, 'camoufox'), path.join(root, 'runtime', 'camoufox')]) {
-      const found = inspectCamoufoxDir(candidate);
+      const found = inspectCamoufoxDir(candidate, binary);
       if (!found) continue;
       if (found.meta && !camoufoxMetaMatchesPin(found.meta, provenance, { requireSha256: false })) {
         skipped.push({ directory: found.directory, version: found.version, source: 'package' });
@@ -240,11 +254,11 @@ export function resolveCamoufox(root, env = process.env) {
     }
   }
 
-  const localAppData = env.LOCALAPPDATA;
-  if (localAppData && path.isAbsolute(localAppData)) {
-    const userEngineDir = path.join(localAppData, 'independent-windows-browser', 'engines', 'camoufox', expectedVersion);
+  const data = userCamoufoxBase(env);
+  if (data && path.isAbsolute(data)) {
+    const userEngineDir = path.join(data, 'independent-windows-browser', 'engines', 'camoufox', expectedVersion);
     if (existsSync(userEngineDir)) {
-      const found = inspectCamoufoxDir(userEngineDir);
+      const found = inspectCamoufoxDir(userEngineDir, binary);
       if (found && camoufoxMetaMatchesPin(found.meta, provenance, { requireSha256: true })) {
         return {
           found: true,
@@ -271,7 +285,7 @@ export function resolveCamoufox(root, env = process.env) {
     const key = candidate.toLowerCase();
     if (seenLegacy.has(key)) continue;
     seenLegacy.add(key);
-    const found = inspectCamoufoxDir(candidate);
+    const found = inspectCamoufoxDir(candidate, binary);
     if (!found) continue;
     if (camoufoxMetaMatchesPin(found.meta, provenance, { requireSha256: false })) {
       return {
@@ -288,15 +302,15 @@ export function resolveCamoufox(root, env = process.env) {
     skipped.push({ directory: found.directory, version: found.version, source: 'legacy-shared-runtime' });
   }
 
-  if (localAppData) {
-    const official = path.join(localAppData, 'camoufox', 'camoufox', 'Cache', 'browsers', 'official');
+  if (process.platform === 'win32' && data && path.isAbsolute(data)) {
+    const official = path.join(data, 'camoufox', 'camoufox', 'Cache', 'browsers', 'official');
     if (existsSync(official)) {
       const dirs = readdirSync(official, { withFileTypes: true })
         .filter(e => e.isDirectory())
         .map(e => ({ name: e.name, full: path.join(official, e.name), mtime: statSync(path.join(official, e.name)).mtimeMs }))
         .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
       for (const entry of dirs) {
-        const found = inspectCamoufoxDir(entry.full);
+        const found = inspectCamoufoxDir(entry.full, binary);
         if (!found) continue;
         if (camoufoxMetaMatchesPin(found.meta, provenance, { requireSha256: false })) {
           return {

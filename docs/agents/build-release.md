@@ -13,7 +13,7 @@ host registration or notice section changes.
 | --- | --- | --- |
 | Platform | Windows x64 | guard in `scripts/build-native.mjs` |
 | Node.js | ≥ 22.19.0 | `package.json` `engines` |
-| Camoufox (default engine) | 158.0.1-beta.41 (Firefox 158, MPL-2.0); ZIP size and SHA-256 in `asset` | `third_party/camoufox/provenance.json`; asserted in `tests/package/layout.test.mjs` |
+| Camoufox (default engine) | 158.0.1-beta.41 (Firefox 158, MPL-2.0); Windows ZIP size and SHA-256 in `asset`, Linux x86_64 in `platformAssets.linux-x64` | `third_party/camoufox/provenance.json`; asserted in `tests/package/layout.test.mjs` |
 | Electron (Node runtime and WebHID/WebUSB engine) | 44.9.1 | `package.json` `devDependencies`, `allowScripts` |
 | esbuild | 0.28.2 | `package.json` `devDependencies`, `allowScripts` |
 | MCP SDK (bundled, patched) | 1.32.1 | `package.json` `dependencies`; `scripts/sdk-adapter.mjs`; asserted in `tests/package/layout.test.mjs` |

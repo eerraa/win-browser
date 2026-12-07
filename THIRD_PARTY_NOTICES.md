@@ -43,6 +43,8 @@ read-only Firefox DevTools Remote Debugging Protocol (RDP). Provenance and
 MPL-2.0 source availability notices are included under `licenses/camoufox/`
 (pinned asset `camoufox-158.0.1-beta.41-win.x86_64.zip`, `1,320,075,455` bytes,
 SHA-256 `2644bd14f1cc345c768f6a70b576bcc87eb3d0bf0df54856d6fe0bbc3027515f`).
+The Linux x86_64 setup uses the same upstream release and license. Its archive, size and
+SHA-256 are recorded under `platformAssets.linux-x64` in the same provenance file.
 In managed single-root installations, the unmodified Camoufox directory is
 stored once under `<home>/engines/camoufox/158.0.1-beta.41/` (or per-user under
 `%LOCALAPPDATA%/independent-windows-browser/engines/camoufox/158.0.1-beta.41/`,

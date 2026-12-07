@@ -321,7 +321,8 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - Runtime setup: `src/setup/camoufox.mjs` `setupCamoufox` (`validateDownloadUrl`,
   `verifyZipEntries`, `downloadAndVerifyZip`, `verifyInstalledCamoufox`), `src/setup/main.mjs`
   (`bridge.exe --setup-camoufox` arguments), `scripts/setup-camoufox.mjs`; default destination
-  `src/shared/paths.mjs` `defaultCamoufoxEngineDir`.
+  `src/shared/paths.mjs` `defaultCamoufoxEngineDir`. Linux uses the x86_64 asset in
+  `platformAssets`, the executable `camoufox`, and the XDG data home for a per-user install.
 - Juggler and Firefox RDP: `C/juggler.mjs` (`CamoufoxProcess` with Windows `-wait-for-browser`,
   `chunkCamouEnv` for `CAMOU_CONFIG_*` and `CAMOU_PREFS_*`, `defaultCamouConfig`,
   `defaultCamouPrefs`, an ephemeral loopback RDP port; `JugglerTransport`) and `C/rdp.mjs`

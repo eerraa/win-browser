@@ -8,6 +8,7 @@ import {
   analysisEnabled,
   authorityMode,
   automationMode,
+  camoufoxBinaryName,
   camoufoxExecutable,
   defaultCamoufoxEngineDir,
   engineMode,
@@ -19,6 +20,7 @@ import {
 
 const legacy = path.resolve('C:\\legacy-data');
 const own = path.resolve('C:\\wb-data');
+const binary = camoufoxBinaryName(DEFAULT_CAMOUFOX_PROVENANCE);
 const PIN_SHA = DEFAULT_CAMOUFOX_PROVENANCE.asset.sha256;
 
 test('analysis is opt-in only through the registration environment', () => {
@@ -78,8 +80,8 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
     const pkg = path.join(tmp, 'standalone', 'win-browser');
     const cfxDir = path.join(pkg, 'camoufox');
     mkdirSync(cfxDir, { recursive: true });
-    const exe = path.join(cfxDir, 'camoufox.exe');
-    writeFileSync(exe, 'stub');
+    const exe = path.join(cfxDir, binary);
+    writeFileSync(exe, 'stub', { mode: 0o755 });
     writeFileSync(path.join(cfxDir, 'version.json'), JSON.stringify({ version: '158.0.1', release: 'beta.41' }));
 
     const bundled = camoufoxExecutable(pkg, {});
@@ -90,8 +92,8 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
 
     const customDir = path.join(tmp, 'custom-cfx');
     mkdirSync(customDir, { recursive: true });
-    const customExe = path.join(customDir, 'camoufox.exe');
-    writeFileSync(customExe, 'stub');
+    const customExe = path.join(customDir, binary);
+    writeFileSync(customExe, 'stub', { mode: 0o755 });
     writeFileSync(path.join(customDir, 'version.json'), JSON.stringify({ version: '159.0', build: 'beta.43' }));
     const explicit = camoufoxExecutable(tmp, { WB_CAMOUFOX_PATH: customExe });
     assert.equal(explicit.executablePath, customExe);
@@ -108,11 +110,12 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
     const missing = resolveCamoufox(managedPkg, {});
     assert.equal(missing.found, false);
     assert.equal(missing.expectedVersion, '158.0.1-beta.41');
-    assert.match(missing.setupCommand, /current[\\/]bin[\\/]bridge\.exe" --setup-camoufox$/);
+    if (process.platform !== 'win32') assert.match(missing.setupCommand, /setup:camoufox/);
+    else assert.match(missing.setupCommand, /current[\\/]bin[\\/]bridge\.exe" --setup-camoufox$/);
 
     const legacyDir = path.join(tmp, 'Apps', 'win-browser-runtime', 'camoufox');
     mkdirSync(legacyDir, { recursive: true });
-    writeFileSync(path.join(legacyDir, 'camoufox.exe'), 'legacy');
+    writeFileSync(path.join(legacyDir, binary), 'legacy', { mode: 0o755 });
     writeFileSync(path.join(legacyDir, 'version.json'), JSON.stringify({ version: '159.0', build: 'beta.43' }));
     const skippedLegacy = resolveCamoufox(managedPkg, {});
     assert.equal(skippedLegacy.found, false);
@@ -126,7 +129,7 @@ test('camoufoxExecutable resolves explicit WB_CAMOUFOX_PATH, bundled camoufox/, 
 
     const managedEngine = path.join(home, 'engines', 'camoufox', '158.0.1-beta.41');
     mkdirSync(managedEngine, { recursive: true });
-    writeFileSync(path.join(managedEngine, 'camoufox.exe'), 'managed');
+    writeFileSync(path.join(managedEngine, binary), 'managed', { mode: 0o755 });
     writeFileSync(path.join(managedEngine, 'version.json'), JSON.stringify({ version: '158.0.1', build: 'beta.41' }));
     const damaged = resolveCamoufox(managedPkg, {});
     assert.equal(damaged.found, false);

@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, constants, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  camoufoxBinaryName,
   camoufoxMetaMatchesPin,
   camoufoxPinId,
   defaultCamoufoxEngineDir,
@@ -38,7 +39,7 @@ export function validateDownloadUrl(rawUrl, allowedHosts = ALLOWED_DOWNLOAD_HOST
   return parsed;
 }
 
-export function verifyZipEntries(entries, verboseLines = []) {
+export function verifyZipEntries(entries, verboseLines = [], binary = 'camoufox.exe') {
   for (const line of verboseLines) {
     if (!line.trim()) continue;
     const typeChar = line[0];
@@ -92,19 +93,22 @@ export function verifyZipEntries(entries, verboseLines = []) {
   }
 
   if (normalizedFiles.length === 0) throw new Error('Camoufox archive contains no files');
-  const hasRootExe = normalizedFiles.some(f => f.toLowerCase() === 'camoufox.exe');
+  const matches = (file, expected) => binary === 'camoufox.exe'
+    ? file.toLowerCase() === expected.toLowerCase()
+    : file === expected;
+  const hasRootExe = normalizedFiles.some(f => matches(f, binary));
   const hasWrappedExe = Boolean(
     allShareWrapper && topWrapper
-    && normalizedFiles.some(f => f.toLowerCase() === `${topWrapper.toLowerCase()}/camoufox.exe`),
+    && normalizedFiles.some(f => matches(f, `${topWrapper}/${binary}`)),
   );
   if (!hasRootExe && !hasWrappedExe) {
-    throw new Error('Camoufox archive does not contain camoufox.exe at root or single top-level directory');
+    throw new Error(`Camoufox archive does not contain ${binary} at root or single top-level directory`);
   }
   return { fileCount: normalizedFiles.length, wrapperDir: hasRootExe ? null : topWrapper };
 }
 
-function runTar(args, cwd) {
-  const result = spawnSync(TAR_EXE, args, {
+function runArchiveTool(command, args, cwd) {
+  const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
     windowsHide: true,
@@ -112,7 +116,7 @@ function runTar(args, cwd) {
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(`tar.exe ${args.join(' ')} exited ${result.status}\n${result.stdout}\n${result.stderr}`);
+    throw new Error(`${command} ${args.join(' ')} exited ${result.status}\n${result.stdout}\n${result.stderr}`);
   }
   return result.stdout;
 }
@@ -130,10 +134,12 @@ export async function hashAndMeasureFile(filePath) {
 }
 
 export async function verifyInstalledCamoufox(dir, provenance) {
-  const exe = path.join(dir, 'camoufox.exe');
+  const exe = path.join(dir, camoufoxBinaryName(provenance));
   const versionFile = path.join(dir, 'version.json');
   if (!existsSync(exe) || !existsSync(versionFile)) return false;
   try {
+    if (!(await stat(exe)).isFile()) return false;
+    if (provenance.asset.platform === 'linux-x64') await access(exe, constants.X_OK);
     const raw = JSON.parse(await readFile(versionFile, 'utf8'));
     const rel = raw.release || raw.build;
     const meta = {
@@ -245,6 +251,7 @@ export async function setupCamoufox({
 } = {}) {
   const pin = provenance ?? loadCamoufoxProvenance(root);
   const pinId = camoufoxPinId(pin);
+  const binary = camoufoxBinaryName(pin);
   const expectedSha256 = pin?.asset?.sha256?.toLowerCase();
   const expectedSize = Number(pin?.asset?.size ?? 0) || null;
   const downloadUrl = pin?.asset?.url;
@@ -261,7 +268,7 @@ export async function setupCamoufox({
         status: 'already-installed',
         version: pinId,
         directory: targetDir,
-        executablePath: path.join(targetDir, 'camoufox.exe'),
+        executablePath: path.join(targetDir, binary),
         sha256: expectedSha256,
       };
     }
@@ -303,7 +310,7 @@ export async function setupCamoufox({
           status: 'already-installed',
           version: pinId,
           directory: targetDir,
-          executablePath: path.join(targetDir, 'camoufox.exe'),
+          executablePath: path.join(targetDir, binary),
           sha256: expectedSha256,
         };
       }
@@ -337,25 +344,22 @@ export async function setupCamoufox({
     }
 
     log('Validating archive entries before extraction...');
-    const entries = runTar(['-t', '-f', archivePath], parentDir).split(/\r?\n/).filter(Boolean);
-    const verbose = runTar(['-t', '-v', '-f', archivePath], parentDir).split(/\r?\n/).filter(Boolean);
-    const { wrapperDir } = verifyZipEntries(entries, verbose);
+    const windows = process.platform === 'win32';
+    const command = windows ? TAR_EXE : '/usr/bin/unzip';
+    const list = args => runArchiveTool(command, args, parentDir).trimEnd().split(/\r?\n/);
+    const entries = list(windows ? ['-tf', archivePath] : ['-Z', '-1', archivePath]);
+    const details = list(windows ? ['-tvf', archivePath] : ['-Z', '-l', archivePath]);
+    const verbose = windows ? details : details.slice(2, -1);
+    if (verbose.length !== entries.length) throw new Error('Incomplete Camoufox archive entry listing');
+    const { wrapperDir } = verifyZipEntries(entries, verbose, binary);
 
     log(`Extracting Camoufox ${pinId} into staging directory...`);
-    await mkdir(staging, { recursive: true });
-    runTar(['-x', '-f', archivePath, '-C', staging], staging);
-
-    let extractedRoot = staging;
-    if (wrapperDir) {
-      const inner = path.join(staging, wrapperDir);
-      if (!existsSync(path.join(inner, 'camoufox.exe'))) {
-        throw new Error(`Expected camoufox.exe inside wrapper directory ${wrapperDir}`);
-      }
-      extractedRoot = inner;
-    }
-    if (!existsSync(path.join(extractedRoot, 'camoufox.exe'))) {
-      throw new Error('Extracted Camoufox archive is missing camoufox.exe');
-    }
+    await mkdir(staging, { mode: 0o700 });
+    runArchiveTool(command, windows ? ['-xf', archivePath, '-C', staging] : ['-q', archivePath, '-d', staging], staging);
+    const extractedRoot = wrapperDir ? path.join(staging, wrapperDir) : staging;
+    const executable = path.join(extractedRoot, binary);
+    if (!(await stat(executable)).isFile()) throw new Error(`Missing Camoufox executable: ${binary}`);
+    if (pin.asset.platform === 'linux-x64') await access(executable, constants.X_OK);
 
     const versionFile = path.join(extractedRoot, 'version.json');
     let existingMeta = {};
@@ -383,7 +387,7 @@ export async function setupCamoufox({
       status: 'installed',
       version: pinId,
       directory: targetDir,
-      executablePath: path.join(targetDir, 'camoufox.exe'),
+      executablePath: path.join(targetDir, binary),
       sha256: expectedSha256,
       size: verifiedSize,
       source: zipPath ? 'local-zip' : 'download',
