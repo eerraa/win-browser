@@ -24,6 +24,11 @@ int wmain() {
   HWND below = front;
   while (below && below != browser) below = GetWindow(below, GW_HWNDNEXT);
   assert(below == browser);
+  ShowWindow(browser, SW_SHOWMINNOACTIVE);
+  assert(IsWindowVisible(browser) && IsIconic(browser));
+  assert(placeBehind(browser, pid));
+  ShowWindow(browser, SW_SHOWNOACTIVATE);
+  assert(!IsIconic(browser) && GetActiveWindow() == front);
   SetActiveWindow(browser);
   assert(!placeBehind(browser, pid) && GetActiveWindow() == browser);
   DestroyWindow(browser);

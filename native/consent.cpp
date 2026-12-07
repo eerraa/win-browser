@@ -140,7 +140,7 @@ static int inputIdle(HWND owner, DWORD ownerPid) {
 static bool placeBehind(HWND owner, DWORD ownerPid) {
   DWORD actualPid = 0;
   return owner && ownerPid && GetWindowThreadProcessId(owner, &actualPid) && actualPid == ownerPid
-    && GetAncestor(owner, GA_ROOT) == owner && !IsWindowVisible(owner)
+    && GetAncestor(owner, GA_ROOT) == owner && (!IsWindowVisible(owner) || IsIconic(owner))
     && SetWindowPos(owner, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
