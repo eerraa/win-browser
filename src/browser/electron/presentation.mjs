@@ -1,4 +1,5 @@
 import { app, BrowserWindow, nativeTheme, WebContentsView } from 'electron';
+import { placeHiddenWindow } from './window-placement.mjs';
 import { addressURL, fail, freshId } from '../../shared/contract.mjs';
 import { CONTROL_STRINGS } from '../../shared/ui-strings.mjs';
 
@@ -157,7 +158,7 @@ body.blocked #message{padding:16px 22px;border-radius:12px;font-size:14px;text-a
 }
 
 export class PagePresentation {
-  constructor(view, callbacks, { preloadPath, actions, browserSession, width = 1120, height = 820, useContentSize = false }) {
+  constructor(view, callbacks, { placementHelperPath, preloadPath, actions, browserSession, width = 1120, height = 820, useContentSize = false }) {
     this.view = view;
     this.contents = view.webContents;
     this.callbacks = callbacks;
@@ -177,6 +178,7 @@ export class PagePresentation {
     this.releaseWaiters = new Set();
     this.notice = null;
     this.addressError = false;
+    this.placementHelperPath = placementHelperPath;
     this.loadError = null;
     this.flashTimer = null;
     this.flashFocusListener = null;
@@ -268,12 +270,23 @@ export class PagePresentation {
     this.flashTimer = setTimeout(stop, durationMs);
     this.flashTimer.unref?.();
   }
+  async showInactive(signal) {
+    signal?.throwIfAborted();
+    const generation = this.generation;
+    if (!this.frame.isVisible()) {
+      this.placementFlight ??= placeHiddenWindow(this.frame, this.placementHelperPath).finally(() => { this.placementFlight = null; });
+      await this.placementFlight;
+      signal?.throwIfAborted();
+      if (this.closed || this.generation !== generation) fail('PRESENTATION_UNAVAILABLE', 'Window changed before background display');
+    }
+    if (!this.frame.isVisible() || this.frame.isMinimized()) this.frame.showInactive();
+  }
   async start({ cueTaskbar = false } = {}) {
     await Promise.all([this.toolbar.loadURL(this.toolbarURL), this.shield.loadURL(this.shieldURL)]);
     if (this.closed) throw new Error('Presentation closed during initialization');
     this.ready = true;
     this.refresh();
-    this.frame.showInactive();
+    await this.showInactive();
     if (cueTaskbar) this.cueTaskbar();
     if (this.contents.isFocused()) this.toolbar.focus();
   }
@@ -422,7 +435,10 @@ export class PagePresentation {
     if (this.closed || this.mode !== 'draining' || this.generation !== generation
       || this.shieldKeys.size || this.shieldButtons.size || this.unknownGesture) fail('HANDOFF_CHANGED', 'Handoff changed or initiating controls are still held');
     if (activate && this.frame.isMinimized()) this.frame.restore();
-    if (!this.frame.isVisible()) { if (activate) this.frame.show(); else this.frame.showInactive(); }
+    if (!this.frame.isVisible()) {
+      if (!activate) fail('PRESENTATION_UNAVAILABLE', 'Window hidden during handoff');
+      this.frame.show();
+    }
     this.shieldView.setVisible(false);
     if (this.shieldView.getVisible()) fail('HANDOFF_FAILED', 'Could not reveal the live page');
     this.mode = 'native-handoff';
@@ -479,8 +495,8 @@ export class PagePresentation {
     this.callbacks.visibility(false);
     this.callbacks.invalidate('logical-hidden');
   }
-  show({ cueTaskbar = false } = {}) {
-    this.frame.showInactive();
+  async show({ cueTaskbar = false, signal } = {}) {
+    await this.showInactive(signal);
     if (cueTaskbar) this.cueTaskbar();
     this.callbacks.visibility(this.logicalVisible());
     this.callbacks.invalidate('logical-shown');

@@ -37,6 +37,7 @@ const server = createCompanionServer({
       channel,
       dataRoot,
       connectionId: validChannel(connectionId) ? connectionId : null,
+      placementHelperPath: path.join(root, 'bin', 'native-consent.exe'),
       consentHelperPath: path.join(root, 'bin', 'native-consent.exe'),
       toolbarPreloadPath: path.join(root, 'app', 'toolbar-preload.cjs'),
       runnerPreloadPath: path.join(root, 'app', 'runner-preload.cjs'),

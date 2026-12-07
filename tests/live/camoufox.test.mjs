@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CamoufoxHost } from '../../src/browser/camoufox/host.mjs';
 import { ChromeToolbarClient } from '../../src/browser/camoufox/presentation.mjs';
+import { enableBackgroundWindows } from '../../src/browser/camoufox/window-placement.mjs';
 import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { CamoufoxProcess } from '../../src/browser/camoufox/juggler.mjs';
 import { camoufoxExecutable } from '../../src/shared/paths.mjs';
@@ -579,9 +580,11 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   });
 
   await proc.start();
-  await proc.send('Browser.newPage');
   rdp = new FirefoxRdpClient(proc.rdpPort);
   assert.equal(await rdp.ensureConnected(), true);
+  await assert.rejects(enableBackgroundWindows(rdp, 'wrong-process'), /background placement/);
+  await enableBackgroundWindows(rdp, proc.launchNonce);
+  await proc.send('Browser.newPage');
 
   const heightBefore = await rdp.chromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); return w.outerHeight - w.innerHeight; })()');
   let chromeEvalCount = 0;

@@ -4,6 +4,8 @@ import { FixtureTraffic } from '../../src/browser/camoufox/fixture-traffic.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import { enableBackgroundWindows } from '../../src/browser/camoufox/window-placement.mjs';
 import { PassThrough } from 'node:stream';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -64,6 +66,41 @@ test('JugglerTransport frames NUL-delimited JSON-RPC across split chunks, routes
   const pending = transport.send('Page.navigate', { url: 'http://example.invalid' });
   transport.close('eof');
   await assert.rejects(pending, /eof/);
+});
+
+test('Firefox places each new hidden browser window once and leaves visible windows in their chosen order', async () => {
+  const positions = [];
+  let inserted;
+  let visible = false;
+  const pointer = handle => ({ handle, isNull: () => !handle });
+  const library = { declare: name => name === 'IsWindowVisible' ? () => visible : (...args) => positions.push(args) };
+  const scope = {
+    Services: { env: { get: () => 'owned' }, obs: { addObserver(fn, topic) {
+      assert.equal(topic, 'document-element-inserted');
+      inserted = fn;
+    } } },
+    Ci: { nsIBaseWindow: {} },
+    ChromeUtils: { importESModule: () => ({ ctypes: { open: () => library, voidptr_t: pointer, UInt64: BigInt } }) },
+  };
+  const rdp = { chromeEval: expression => runInNewContext(expression, scope) };
+  await assert.rejects(enableBackgroundWindows(rdp, 'other'));
+  assert.equal(inserted, undefined);
+  await enableBackgroundWindows(rdp, 'owned');
+  function document(uri) {
+    const win = { browsingContext: {}, docShell: { treeOwner: { QueryInterface: () => ({ nativeHandle: '0x42' }) } } };
+    win.top = win;
+    return { documentURI: uri, defaultView: win };
+  }
+  const browser = document('chrome://browser/content/browser.xhtml');
+  inserted(document('about:blank'));
+  inserted(browser);
+  inserted(browser);
+  visible = true;
+  const selected = document(browser.documentURI);
+  inserted(selected);
+  visible = false;
+  inserted(selected);
+  assert.deepEqual(positions.map(args => args.map(v => v?.handle ?? v)), [[66n, 1, 0, 0, 0, 0, 0x253]]);
 });
 
 test('chunkCamouEnv and defaultCamouConfig/Prefs shape Camoufox environment cleanly', async () => {

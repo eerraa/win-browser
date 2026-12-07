@@ -137,6 +137,10 @@ export class BrowserWindow extends EventEmitter {
     this.emit('closed');
   }
 }
+export async function placeHiddenWindow(frame) {
+  if (frame.isVisible()) throw new Error('Only hidden frames may be placed');
+  frame.placements = (frame.placements ?? 0) + 1;
+}
 export const Menu = { buildFromTemplate: items => ({ items }) };
 export const ipcMain = { handle() {}, removeHandler() {} };
 export const dialog = { showMessageBox: async () => { throw new Error('Human prompts must not run in unit tests'); } };

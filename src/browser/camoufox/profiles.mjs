@@ -6,6 +6,7 @@ import { fail } from '../../shared/contract.mjs';
 import { acquireProfileLock, inspectProfiles, releaseProfileLock } from '../../shared/profile-lock.mjs';
 import { hash, MAX_TEMPORARY_SESSIONS } from '../common/host-common.mjs';
 import { CamoufoxProcess } from './juggler.mjs';
+import { enableBackgroundWindows } from './window-placement.mjs';
 import { FirefoxRdpClient } from './rdp.mjs';
 import { ChromeToolbarClient } from './presentation.mjs';
 
@@ -305,6 +306,7 @@ export class ProfileSessions {
       }
       if (this.host.enableRdp && proc.rdpPort) {
         runtime.rdp = this.host.createRdp ? this.host.createRdp(proc.rdpPort) : new FirefoxRdpClient(proc.rdpPort);
+        if (!this.host.headless && process.platform === 'win32') await enableBackgroundWindows(runtime.rdp, proc.launchNonce);
       }
       runtime.toolbar = new ChromeToolbarClient({
         getRdp: () => runtime.rdp,

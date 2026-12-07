@@ -23,6 +23,7 @@ app.whenReady().then(async () => {
   await mkdir(paths.directory, { recursive: true });
   await runAnalysisScenarios({ engine: 'electron', root, directory: paths.analysis, driver: FrameDriver, bodyMethod: 'devtoolsCommand',
     createHost: () => new BrowserHost({ dataRoot: root, dataDir: paths.directory, channel, toolbarPreloadPath,
+      placementHelperPath: process.env.WB_INPUT_HELPER ?? path.resolve('build/native-consent.exe'),
       consentHelperPath: path.resolve('build/not-invoked.exe'), onRevokeConnection() {} }),
     control: (_host, _tabId, url, action) => menu(frameOf(pageContents(url)), action === 'resume' ? 'Resume automation' : 'Stop automation'),
   });

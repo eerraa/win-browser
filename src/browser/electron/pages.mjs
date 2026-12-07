@@ -243,7 +243,7 @@ export class PageRegistry {
       visibility: visible => {
         if (p.visible !== visible) { p.visible = visible; this.connection.control.invalidate(p, 'logical-visibility'); }
       },
-    }, { preloadPath: this.host.toolbarPreloadPath, actions: humanActions,
+    }, { placementHelperPath: this.host.placementHelperPath, preloadPath: this.host.toolbarPreloadPath, actions: humanActions,
       browserSession: { id: profile.id, name: profile.name, temporary: profile.temporary }, ...size });
     p.frame = p.presentation.frame;
     const inheritedManual = parent && parent.presentation.mode !== 'automation';

@@ -34,13 +34,14 @@ export class BrowserHost {
     automationModeSource = policy.explicitAutomationMode ? 'policy' : 'default',
     automationModePinned = undefined,
     automationPreferenceReason = null,
+    placementHelperPath = process.env.WB_INPUT_HELPER ?? consentHelperPath,
     runnerPreloadPath, createRunnerSandbox: sandboxFactory = createRunnerSandbox }) {
     this.#connection.profiles = new ProfileSessions(this.#connection);
     this.#connection.registry = new PageRegistry(this.#connection);
     this.#connection.actions = new PageActions(this.#connection);
     this.#connection.observation = new PageObservation(this.#connection);
     this.#connection.scripts = new HostScripts(this.#connection);
-    if (![dataDir, consentHelperPath, toolbarPreloadPath].every(value => typeof value === 'string' && path.isAbsolute(value))
+    if (![dataDir, consentHelperPath, toolbarPreloadPath, placementHelperPath].every(value => typeof value === 'string' && path.isAbsolute(value))
       || (runnerPreloadPath !== undefined && !(typeof runnerPreloadPath === 'string' && path.isAbsolute(runnerPreloadPath)))
       || typeof onRevokeConnection !== 'function') {
       throw new TypeError('Absolute plugin dataDir/consentHelperPath/toolbarPreloadPath and onRevokeConnection are required');
@@ -51,6 +52,7 @@ export class BrowserHost {
     this.dataDir = dataDir;
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
     this.#connection.analysis = new HostAnalysis(this.#connection.registry, this.dataRoot, channel);
+    this.placementHelperPath = placementHelperPath;
     this.toolbarPreloadPath = toolbarPreloadPath;
     this.runnerPreloadPath = runnerPreloadPath;
     this.createRunnerSandbox = sandboxFactory;
@@ -118,7 +120,7 @@ export class BrowserHost {
     } else p = this.#connection.registry.owned(args.tabId, caller, signal, inputActions.has(args.action), args.action === 'navigate',
       ['handle_dialog', 'respond'].includes(args.action));
     if (args.action === 'close_tab') return this.#connection.registry.closeTab(p, args);
-    if (args.action === 'hide' || args.action === 'show') return this.#connection.control.setVisibility(p, args);
+    if (args.action === 'hide' || args.action === 'show') return this.#connection.control.setVisibility(p, args, signal);
     if (args.action === 'handoff') return this.#connection.control.requestHandoff(p, args);
     if (['observe', 'read', 'downloads', 'requests'].includes(args.action) || devtoolsActions.has(args.action)) {
       await p.ready;

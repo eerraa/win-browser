@@ -110,7 +110,9 @@ self.addEventListener('fetch', event => {
   });
   await app.whenReady();
   host = new BrowserHost({
-    dataDir: path.join(directory, 'profiles'), consentHelperPath: path.resolve('build/not-invoked.exe'), toolbarPreloadPath,
+    dataDir: path.join(directory, 'profiles'),
+    placementHelperPath: process.env.WB_INPUT_HELPER ?? path.resolve('build/native-consent.exe'),
+    consentHelperPath: path.resolve('build/not-invoked.exe'), toolbarPreloadPath,
     onRevokeConnection: async () => { throw new Error('Live test must not revoke'); },
   });
   const caller = { sessionId: 'devtools-live', callId: 'test', signal: new AbortController().signal, assertLive() {} };

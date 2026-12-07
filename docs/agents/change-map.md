@@ -27,6 +27,7 @@ table. R11, R15, R16 and R20 have no steps here.
 
 - `src/browser/common/automation-mode.mjs` `AutomationMode.elevateByPerson` persists a
   trusted elevation through `src/shared/preferences.mjs` `saveUserPreferences`.
+- For Windows placement, follow `E/presentation.mjs` `showInactive` to `native/consent.cpp` `placeBehind`, and `C/profiles.mjs` runtime startup to `C/window-placement.mjs` `enableBackgroundWindows`. Placement applies to a hidden window before display so a person can subsequently raise it normally.
 - Shared labels: `src/shared/ui-strings.mjs` `CONTROL_STRINGS` (a new locale adds its key here)
   and `controlStrings`.
 - Electron: `E/presentation.mjs` `STRINGS` (maps `CONTROL_STRINGS`; locale selection in the

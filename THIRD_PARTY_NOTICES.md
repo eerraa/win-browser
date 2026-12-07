@@ -86,6 +86,8 @@ Its separate no-prompt input-idle mode uses documented Win32 input, desktop,
 window and token queries to return only aggregate known/idle booleans. It does
 not install hooks, retain key identities or synthesize input.
 
+The window placement mode uses Win32 SetWindowPos on a PID-checked hidden browser window.
+
 The shipped Windows helpers are built with MinGW-w64 GCC. Compiler provenance,
 original GCC GPLv3/Runtime Library Exception 3.1, MinGW-w64 runtime notices and
 winpthreads notices are included under `licenses/native/`. The GCC Runtime

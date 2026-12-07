@@ -11,6 +11,7 @@ import { connectionPaths } from '../../src/shared/paths.mjs';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === './window-placement.mjs') return { url: new URL('./electron-fixture.mjs', import.meta.url).href, shortCircuit: true };
     if (specifier === 'electron') return { url: new URL('./electron-fixture.mjs', import.meta.url).href, shortCircuit: true };
     return nextResolve(specifier, context);
   },
@@ -2195,9 +2196,12 @@ test('agent windows open inactive; an agent handoff only flashes; focus emulatio
   const emulation = [];
   send = async (method, params) => { if (method === 'Emulation.setFocusEmulationEnabled') emulation.push(params.enabled); return {}; };
   try {
+    assert.equal(tab.frame.placements, 1);
     assert.equal(tab.frame.isFocused(), false, 'opening never activates the window');
     await call({ action: 'hide', tabId });
     await call({ action: 'show', tabId });
+    await call({ action: 'show', tabId });
+    assert.equal(tab.frame.placements, 2, 'only hidden windows are placed');
     assert.equal(tab.frame.isFocused(), false, 'show never activates the window');
     await call({ action: 'handoff', tabId });
     assert.equal((await call({ action: 'list_tabs' })).tabs[0].mode, 'native-handoff');

@@ -137,8 +137,15 @@ static int inputIdle(HWND owner, DWORD ownerPid) {
   return 0;
 }
 
+static bool placeBehind(HWND owner, DWORD ownerPid) {
+  DWORD actualPid = 0;
+  return owner && ownerPid && GetWindowThreadProcessId(owner, &actualPid) && actualPid == ownerPid
+    && GetAncestor(owner, GA_ROOT) == owner && !IsWindowVisible(owner)
+    && SetWindowPos(owner, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
 int wmain(int argc, wchar_t** argv) {
-  if (argc >= 2 && !std::wcscmp(argv[1], L"--input-idle")) {
+  if (argc >= 2 && (!std::wcscmp(argv[1], L"--input-idle") || !std::wcscmp(argv[1], L"--place-behind"))) {
     HWND owner = nullptr;
     DWORD ownerPid = 0;
     if (argc == 4) {
@@ -148,6 +155,7 @@ int wmain(int argc, wchar_t** argv) {
       const auto pid = std::wcstoull(argv[3], &end, 10);
       if (end != argv[3] && !*end && pid <= MAXDWORD) ownerPid = static_cast<DWORD>(pid);
     }
+    if (!std::wcscmp(argv[1], L"--place-behind")) return placeBehind(owner, ownerPid) ? 0 : 1;
     return inputIdle(owner, ownerPid);
   }
   const bool availability = argc == 2 && !std::wcscmp(argv[1], L"--availability");

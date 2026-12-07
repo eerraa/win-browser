@@ -12,8 +12,8 @@ procedure changes.
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
 | `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 44 | `node_modules` | no |
-| `npm run test:browser` | the 15 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 268 | `node_modules` | no |
-| `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp`) | 3 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
+| `npm run test:browser` | the 15 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 269 | `node_modules` | no |
+| `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (15 files) | 21 (12 Electron, 9 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 31 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
@@ -45,7 +45,7 @@ procedure changes.
 | --- | --- | --- |
 | `WB_PACKAGE_DIR` | `test:package` | Absolute Windows path, with backslashes, of the packaged `win-browser` folder (`build-release.md` Clean package build). `tests/package/mcp.test.mjs` matches it against process command lines |
 | `WB_CAMOUFOX_PATH` | live Camoufox tests, `test:package` | Optional absolute Camoufox directory. Without it, `src/shared/paths.mjs` `resolveCamoufox` finds the runtime that `npm run setup:camoufox` installs (`%LOCALAPPDATA%\independent-windows-browser\engines\camoufox\<pin>`) |
-| `WB_INPUT_HELPER` | `test:native`, live `sessions.test.mjs` | A built `native-consent.exe`, for example `<package>\bin\native-consent.exe`. Required for `test:native` when `build/native-consent.exe` does not exist, and for the sessions harness when `build/input-state/native-consent.exe` does not exist |
+| `WB_INPUT_HELPER` | `test:native`, Electron live harnesses | A current build of `native-consent.exe`, for example `<package>\bin\native-consent.exe`. Electron uses the helper's `--place-behind` mode. Required for `test:native` when `build/native-consent.exe` does not exist, and for the sessions harness when `build/input-state/native-consent.exe` does not exist |
 | `WB_LIVE_NATIVE_DEVICES=1` | live `browser-host.test.mjs`, run alone | Native device enumeration probe (Live harnesses) |
 | `WB_NATIVE_FOREGROUND_CHECK=1` | live `sessions.test.mjs` | Attended physical foreground-idle check, outside the done criteria; without it the harness prints `NOT_VERIFIED` |
 
@@ -111,7 +111,7 @@ marker. Camoufox tests run `CamoufoxHost` in the test process on the runtime fro
   the companion's own lifetime (`src/companion/main.mjs`) is checked only by the package suite.
 - Add real-window checks as `await check('<behavior>', async () => …)` in
   `tests/live/scenarios.mjs`; shared probes live in `tests/live/presentation.mjs`.
-- Windows open without taking focus (`showInactive`); leave the desktop alone during the run.
+- Leave the desktop alone during live runs because some tests exercise foreground input and trusted human handoff.
 - `review-harness.mjs` clicks right after `open` on a page without contentful paint in its root,
   which exercises the paint-holding wait (`src/browser/electron/frames.mjs`
   `FrameDriver.inputReady`); a dropped click shows as `effect 0`.
@@ -129,11 +129,8 @@ marker. Camoufox tests run `CamoufoxHost` in the test process on the runtime fro
   cancels every offer before device selection or consent. A chooser timeout after an allowed
   permission check means a stall before the selection broker. Physical selection and use are
   real-device checks.
-- Sessions input helper: set `WB_INPUT_HELPER` (Prerequisites), or create only
-  `build/input-state/` and compile
-  `g++ -std=c++17 -O2 -static -municode native/consent.cpp -o build/input-state/native-consent.exe`;
-  that path leaves `build/native-consent.exe` absent for the other harnesses. Electron
-  `isFocused()` is thread-local activation, not proof of Win32 foreground; the helper must still
+- Set `WB_INPUT_HELPER` to the fresh package's helper for the Electron live harnesses. The
+  sessions harness also uses this file for input-idle queries. Electron `isFocused()` is thread-local activation, not proof of Win32 foreground; the helper must still
   reject another foreground owner.
 - The `wb-ses-*` prefix is short so Chromium's nested CacheStorage paths stay within Windows path
   limits; the product's default profile directory is unaffected.
@@ -235,7 +232,8 @@ user's PC; no suite proves them.
    user-only steps (`AGENTS.md` Hard rule 4).
 3. Run only while the user is not using the PC. Use local fixtures or public pages without an
    account; never real accounts for login, posting, payment or deletion.
-4. Set each checked criterion to `verified` in `requirements.md`, or leave it `not verified`;
+4. For AC7, keep a text editor active and open the first browser window, a second window and a fixture popup on each engine. Check the editor remains above each new window and receives typed text. Select the browser on the taskbar, then call `show` and verify it stays in front. Repeat a cold open after closing a maximized browser window.
+5. Set each checked criterion to `verified` in `requirements.md`, or leave it `not verified`;
    record no dates, logs or results elsewhere.
 
 ## Rules

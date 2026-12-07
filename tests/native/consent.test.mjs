@@ -28,6 +28,20 @@ test('input-idle reports unknown for invalid owners without a prompt or key iden
   }
 });
 
+test('window placement preserves active window and stacking order on an isolated desktop', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'browser-input-state-'));
+  try {
+    const executable = path.join(directory, 'window-placement.exe');
+    await promisify(execFile)('g++', ['-std=c++17', '-O2', '-static', '-municode',
+      fileURLToPath(new URL('./window-placement.cpp', import.meta.url)), '-o', executable], { timeout: 30000, windowsHide: true });
+    await promisify(execFile)(executable, [], { timeout: 3000, windowsHide: true });
+    await assert.rejects(promisify(execFile)(helper, ['--place-behind', '0', String(process.pid)], { windowsHide: true }),
+      error => error.code === 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('native input scan detects physical keys and mouse buttons while ignoring historical low bits', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'browser-input-state-'));
   const executable = path.join(directory, 'input-state.exe');

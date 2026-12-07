@@ -176,6 +176,7 @@ export class AutomationControl extends AutomationMode {
         await p.driver.waitForIdle(signal);
       }
       signal.throwIfAborted();
+      if (!p.manualActivate && !p.frame.isVisible()) await p.presentation.showInactive(signal);
       p.driver.assertNoDialogCleanup();
       p.presentation.enterNative(generation, { activate: p.manualActivate });
       this.#devtoolsMode(p);
@@ -317,10 +318,10 @@ export class AutomationControl extends AutomationMode {
       : `mode ${p.presentation.mode}; handoff did not finish entering native control; the person can use Take control or Resume in the browser window`);
   }
 
-  setVisibility(p, args) {
+  async setVisibility(p, args, signal) {
     this.invalidate(p, args.action);
     if (args.action === 'hide') p.presentation.hide();
-    else p.presentation.show({ cueTaskbar: true });
+    else await p.presentation.show({ cueTaskbar: true, signal });
     const visible = p.presentation.logicalVisible();
     const title = args.action === 'show' && p.presentation.mode === 'automation' ? p.contents.getTitle() : '';
     return this.connection.observation.plain(p, args.action, `window ${visible ? 'visible' : 'hidden'}`
