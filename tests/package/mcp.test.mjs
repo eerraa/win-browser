@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
+import { linuxProcesses } from './linux-processes.mjs';
 import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
@@ -54,6 +55,7 @@ async function until(predicate, label) {
   throw new Error(`Timed out: ${label}`);
 }
 function processes(name) {
+  if (process.platform === 'linux') return linuxProcesses(name, artifact, process.env.WB_CAMOUFOX_PATH);
   const shell = path.join(process.env.SYSTEMROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
     + `@(Get-CimInstance Win32_Process -Filter "Name='${name}'" | Select-Object ProcessId, ParentProcessId, CommandLine) | ConvertTo-Json -Compress`;
@@ -68,7 +70,7 @@ async function connectionEnvironment(t, { omitAuthority = false } = {}) {
   const env = {};
   const windows = process.platform === 'win32';
   const keys = windows ? ['SYSTEMROOT', 'WINDIR', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'USERPROFILE', 'COMSPEC']
-    : ['HOME', 'DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'TMPDIR'];
+    : ['HOME', 'LANG', 'LC_CTYPE', 'LC_ALL', 'DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'TMPDIR'];
   for (const key of keys) if (process.env[key]) env[key] = process.env[key];
   env.PATH = windows ? path.join(process.env.SYSTEMROOT, 'System32') : '/usr/bin:/bin';
   env.ELECTRON_RUN_AS_NODE = '1';
@@ -961,6 +963,11 @@ test('packaged agent tool (default Camoufox): resolves real file, alert, confirm
 test('packaged WB_ENGINE=electron fallback: preserves Electron 44.9.1 runtime, notifications and WebHID/WebUSB delegation', { timeout: 60000 }, async t => {
   const context = await connectionEnvironment(t);
   context.env.WB_ENGINE = 'electron';
+  if (process.platform === 'linux') {
+    delete context.env.LANG;
+    delete context.env.LC_ALL;
+    delete context.env.LC_CTYPE;
+  }
   const page = await fixture(t);
   const connection = await plainClient(t, context);
   const capabilities = (await connection.status()).capabilities;
@@ -996,7 +1003,11 @@ test('packaged WB_ENGINE=electron fallback: preserves Electron 44.9.1 runtime, n
       response: scenario.response(request) });
     assert.equal(response.isError, false, JSON.stringify(dataOf(response)));
     assert.equal(dataOf(response).request.resolution, scenario.resolution, JSON.stringify(dataOf(response)));
-    await until(() => page.state.nativeResults.includes(scenario.expected), 'actual site result: ' + scenario.expected);
+    await until(() => page.state.nativeResults.includes(scenario.expected), 'actual site result: ' + scenario.expected).catch(async error => {
+      const fixture = await connection.call({ action: 'evaluate', tabId,
+        expression: '({selected:document.querySelector("#file").files.length, output:document.querySelector("output").textContent})' });
+      throw new Error(error.message + ' ' + JSON.stringify({ observed: page.state.nativeResults, fixture: textOf(fixture) }));
+    });
   }
   const unsupported = await connection.call({ action: 'click', tabId, target: { name: 'Native prompt', exact: true } });
   assert.equal(unsupported.isError, false, textOf(unsupported));
@@ -1204,14 +1215,14 @@ test('a launcher reached through a junction runs its process tree from the resol
   const link = path.join(context.directory, 'stable');
   await symlink(artifact, link, 'junction');
   t.after(() => unlink(link));
-  const launcher = spawn(path.join(link, 'bin', 'bridge.exe'), ['--mcp'], { env: context.env, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  const launcher = spawn(path.join(link, 'bin', path.basename(executable)), ['--mcp'], { env: context.env, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
   const exited = new Promise(resolve => launcher.once('exit', code => resolve({ code })));
   launcher.stderr.on('data', bytes => context.errors.push(bytes.toString('utf8')));
   try {
     const child = await until(async () => (await processes('electron.exe')).find(p => p.ParentProcessId === launcher.pid), 'launcher child');
     const command = child.CommandLine.toLowerCase();
     const resolved = path.join(await realpath(artifact), 'app', 'mcp.cjs').toLowerCase();
-    assert.ok(command.includes(`"${resolved}"`), `child must run from the resolved package: ${child.CommandLine}`);
+    assert.ok(process.platform === 'linux' ? child.script === path.join(artifact, 'app', 'mcp.cjs') : command.includes(`"${resolved}"`), `child must run from the resolved package: ${child.CommandLine}`);
     assert.ok(!command.includes(link.toLowerCase()), `child must not run through the junction: ${child.CommandLine}`);
   } finally {
     launcher.stdin.end();
@@ -1575,7 +1586,7 @@ test('packaged connection authority: Electron (WB_ENGINE=electron) starts lazily
     const procs = await processes('electron.exe');
     return procs.filter(p => typeof p.CommandLine === 'string'
       && p.CommandLine.includes('companion.cjs')
-      && p.CommandLine.toLowerCase().includes(artifactLower)).length;
+      && (p.cwd === artifact || p.CommandLine.toLowerCase().includes(artifactLower))).length;
   };
   const baselineCompanions = await countCompanions();
   const hasConnectionDir = async channel => {
@@ -1659,7 +1670,7 @@ test('packaged connection authority: Camoufox (default) starts lazily, serves co
     const procs = await processes('electron.exe');
     return procs.filter(p => typeof p.CommandLine === 'string'
       && p.CommandLine.includes('companion-camoufox.cjs')
-      && p.CommandLine.toLowerCase().includes(artifactLower)).length;
+      && (p.cwd === artifact || p.CommandLine.toLowerCase().includes(artifactLower))).length;
   };
   const baselineCompanions = await countCompanions();
   const hasConnectionDir = async channel => {
@@ -1733,7 +1744,7 @@ test('packaged bridge.exe --setup-camoufox shows usage and fails closed on a mis
 
   const help = await runBridge(['--setup-camoufox', '--help']);
   assert.equal(help.code, 0, help.stderr);
-  assert.match(help.stdout, /bridge\.exe --setup-camoufox/);
+  assert.ok(help.stdout.includes(path.basename(executable) + ' --setup-camoufox'));
 
   const badZip = path.join(dir, 'fake-camoufox.zip');
   const destDir = path.join(dir, 'dest-cfx');
@@ -1747,7 +1758,7 @@ test('packaged bridge.exe --setup-camoufox shows usage and fails closed on a mis
 test('packaged Camoufox MCP connection stays alive when Camoufox is missing, reports setup command in cold status, and refuses open with CAMOUFOX_NOT_INSTALLED', { timeout: 30000 }, async t => {
   const context = await connectionEnvironment(t);
   const emptyLocal = await mkdtemp(path.join(os.tmpdir(), 'browser-package-한글-'));
-  context.env.LOCALAPPDATA = emptyLocal;
+  context.env[process.platform === 'win32' ? 'LOCALAPPDATA' : 'XDG_DATA_HOME'] = emptyLocal;
   delete context.env.WB_CAMOUFOX_PATH;
   context.env.WB_ENGINE = 'camoufox';
 
@@ -1758,7 +1769,7 @@ test('packaged Camoufox MCP connection stays alive when Camoufox is missing, rep
   assert.equal(coldStatus.engine, 'camoufox');
   assert.equal(coldStatus.camoufox.installed, false);
   assert.equal(coldStatus.camoufox.expectedVersion, '158.0.1-beta.41');
-  assert.match(coldStatus.camoufox.setupCommand, /bridge\.exe" --setup-camoufox$/);
+  assert.ok(coldStatus.camoufox.setupCommand.endsWith(path.basename(executable) + '" --setup-camoufox'));
 
   const opened = await client.call({ action: 'open', url: 'https://example.com/' });
   assert.equal(opened.isError, true);

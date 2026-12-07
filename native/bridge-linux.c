@@ -22,6 +22,11 @@ static int exit_code(int status) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+static int has_env(const char *name) {
+    const char *value = getenv(name);
+    return value && *value;
+}
+
 static int launch(char **argv, const char *entry, int argc, const sigset_t *mask) {
     char location[PATH_MAX];
     ssize_t size = readlink("/proc/self/exe", location, sizeof(location));
@@ -36,6 +41,8 @@ static int launch(char **argv, const char *entry, int argc, const sigset_t *mask
     if (sigprocmask(SIG_SETMASK, mask, NULL) < 0) return failure("signal mask");
     if (unsetenv("NODE_OPTIONS") || unsetenv("NODE_PATH")) return failure("environment");
     if (!strcmp(argv[1], "--browser-electron")) {
+        if (!has_env("LC_ALL") && !has_env("LC_CTYPE") && !has_env("LANG")
+            && setenv("LANG", "C.UTF-8", 1)) return failure("default UTF-8 locale");
         if (unsetenv("ELECTRON_RUN_AS_NODE")) return failure("environment");
     } else if (setenv("ELECTRON_RUN_AS_NODE", "1", 1)) return failure("environment");
     char *args[7] = { "runtime/electron", (char *)entry };

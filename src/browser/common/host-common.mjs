@@ -1,3 +1,4 @@
+import { linuxUploadFile } from './linux-files.mjs';
 import { createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { pause } from '../../shared/async.mjs';
@@ -93,13 +94,18 @@ export async function validateUploadFiles(files, multiple, { dataRoot, connectio
     fail('INVALID_UPLOAD_FILE', 'File selection must match the input multiplicity');
   }
   const local = file => typeof file === 'string' && !file.includes('\0') && /^[a-zA-Z]:[\\/]/.test(file);
-  const refuse = () => fail('INVALID_UPLOAD_FILE', 'Upload requires existing local regular files with drive-letter paths; network and device paths are refused');
+  const refuse = () => fail('INVALID_UPLOAD_FILE', 'Upload requires existing local regular files; network and device paths are refused');
   const real = [];
   for (const file of files) {
-    if (!local(file)) refuse();
     let resolved, info;
-    try { resolved = await realpath(file); } catch { refuse(); }
-    if (!local(resolved)) refuse();
+    if (process.platform === 'linux') {
+      try { resolved = await linuxUploadFile(file); } catch { refuse(); }
+      if (!resolved) refuse();
+    } else {
+      if (!local(file)) refuse();
+      try { resolved = await realpath(file); } catch { refuse(); }
+      if (!local(resolved)) refuse();
+    }
     if (isProtectedInternalPath(resolved, { dataRoot, connectionDataDir })) {
       fail('INVALID_UPLOAD_FILE', 'Uploading internal browser profile, preference, connection control, or analysis files is refused');
     }
