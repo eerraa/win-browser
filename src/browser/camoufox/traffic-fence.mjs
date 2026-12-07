@@ -6,7 +6,8 @@ export async function cancelPageInterception(rdp, targetId, responseId = null) {
     if (!target) return 'gone';
     const network = PageNetwork.forPageTarget(target);
     const response = network[Symbol.for('win-browser.fixture-response-break')];
-    response?.release();
+    let responseClean = true;
+    try { response?.release(); } catch { responseClean = false; }
     const throttle = Symbol.for('win-browser.fixture-download-throttle');
     network[throttle]?.destroy();
     delete network[throttle];
@@ -14,6 +15,7 @@ export async function cancelPageInterception(rdp, targetId, responseId = null) {
     if (typeof pending?.keys !== 'function' || !Number.isSafeInteger(pending.size)) return false;
     for (const id of pending.keys()) network.abortInterceptedRequest(id, 'NS_BINDING_ABORTED');
     network.disableRequestInterception();
+    if (!responseClean) return false;
     const expected = ${JSON.stringify(responseId)};
     return expected !== null && network[Symbol.for('win-browser.fixture-response-released')] === expected ? 'released' : true;
   })()`);
@@ -38,24 +40,33 @@ export async function watchFixtureResponse(rdp, targetId, requestId, endpoint, e
     const timer = Cc['@mozilla.org/timer;1'].createInstance(Ci.nsITimer);
     const topic = 'http-on-examine-response';
     let watching = true;
-    const state = { id, held: null, release() {
+    function forget() {
+      state.held = null;
+      registry.off(TargetRegistry.Events.TargetDestroyed, onDestroy);
+      delete network[slot];
+      timer.cancel();
+    }
+    const state = { id, held: null, release(terminal = false) {
       if (network[slot] !== state) return;
       if (watching) {
         Services.obs.removeObserver(observe, topic);
         watching = false;
       }
       const held = state.held;
-      if (held && held.isPending()) {
-        held.resume();
-        network[receipt] = id;
+      try {
+        if (held && held.isPending()) {
+          held.resume();
+          network[receipt] = id;
+        }
+      } catch (error) {
+        if (!terminal) throw error;
+        try { held.cancel(Cr.NS_BINDING_ABORTED); } finally { forget(); }
+        return;
       }
-      state.held = null;
-      registry.off(TargetRegistry.Events.TargetDestroyed, onDestroy);
-      delete network[slot];
-      timer.cancel();
+      forget();
     }};
-    function onDestroy(closed) {
-      if (closed === target) state.release();
+    function onDestroy(_event, closed) {
+      if (closed === target) state.release(true);
     }
     function observe(channel) {
       if (channel !== request.httpChannel) return;
@@ -75,7 +86,7 @@ export async function watchFixtureResponse(rdp, targetId, requestId, endpoint, e
     delete network[receipt];
     network[slot] = state;
     try {
-      timer.initWithCallback(() => state.release(), Math.max(1, ${JSON.stringify(expiresAt)} - Date.now()), Ci.nsITimer.TYPE_ONE_SHOT);
+      timer.initWithCallback(() => state.release(true), Math.max(1, ${JSON.stringify(expiresAt)} - Date.now()), Ci.nsITimer.TYPE_ONE_SHOT);
       network.resumeInterceptedRequest(id);
     } catch (error) { state.release(); throw error; }
     return true;

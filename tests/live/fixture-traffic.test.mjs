@@ -182,6 +182,27 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
     assert.equal(await cancelPageInterception(rdp, targetId, expiring.requestId), 'released');
     assert.equal(await cancelPageInterception(rdp, targetId, 'unrelated'), true);
     assert.equal(site.received, beforeExpiry + 1);
+    await intercept(true);
+    const closing = await startHeld();
+    const closingAction = closing.action.catch(() => {});
+    await watchFixtureResponse(rdp, targetId, closing.requestId, site.endpoint.href, Date.now() + 30000);
+    await waitForAnalysis(() => fixtureResponseHeld(rdp, targetId, closing.requestId), 'response held before close', 5000);
+    const readTarget = `ChromeUtils.importESModule('resource://gre/modules/juggler/TargetRegistry.js').TargetRegistry.instance()`;
+    const captured = await rdp.chromeEval(`(() => {
+      const registry = ${readTarget};
+      const { PageNetwork } = ChromeUtils.importESModule('resource://gre/modules/juggler/NetworkObserver.js');
+      const target = registry.targets().find(t => t.id() === ${JSON.stringify(targetId)});
+      registry.fixtureCloseProbe = PageNetwork.forPageTarget(target);
+      return Boolean(registry.fixtureCloseProbe[Symbol.for('win-browser.fixture-response-break')].held);
+    })()`);
+    assert.equal(captured, true);
+    try {
+      await browse({ action: 'close_tab', tabId: target.tabId });
+      await closingAction;
+      await waitForAnalysis(() => rdp.chromeEval(`!${readTarget}.fixtureCloseProbe[Symbol.for('win-browser.fixture-response-break')]`),
+        'response hook removed from destroyed target before expiry', 2000);
+      assert.equal(site.received, beforeExpiry + 2);
+    } finally { await rdp.chromeEval(`delete ${readTarget}.fixtureCloseProbe`); }
   } finally {
     transport.close();
   }
@@ -331,12 +352,18 @@ test('fixture traffic through the host marks only the synthetic response and exp
   assert.match((await originalResult()).text, /original sample/);
   const evidence = (await snapshotRows(a)).find(row => row.modifiedBy?.ruleId === ruleId);
   assert.deepEqual(evidence?.modifiedBy, { ruleId, effect: 'break', phase: 'response', outcome: 'released' });
-  await holdResponse();
+  const stoppedResponse = await holdResponse();
+  loseCancellationAck = true;
   host.triggerControlBarAction('stop-automation', a.tabId);
   await assert.rejects(armResponse(), { code: 'AUTOMATION_PAUSED' });
+  await waitForAnalysis(() => site.deliveries === 2, 'response released before its acknowledgement', 3000);
+  host.triggerControlBarAction('resume', a.tabId);
+  await waitForAnalysis(async () => (await state()).paused === 'return-failed', 'missing response release acknowledgement', 5000);
+  loseCancellationAck = false;
   host.triggerControlBarAction('resume', a.tabId);
   await waitForAnalysis(async () => !(await state()).paused, 'response breakpoint resume', 5000);
   assert.match((await originalResult()).text, /original sample/);
+  assert.equal((await rows(a)).find(row => row.modifiedBy?.ruleId === stoppedResponse)?.modifiedBy.outcome, 'released');
   assert.equal(site.received, 10);
   await browse({ action: 'handoff', tabId: a.tabId });
   assert.equal(site.received, 10);

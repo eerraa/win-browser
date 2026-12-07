@@ -258,6 +258,8 @@ test('packaged response breakpoint holds the original headers and releases once 
   assert.equal(closed.isError, false, textOf(closed));
   await observe('original sample');
   assert.match(textOf(await traffic({ ...resolve, ruleId: withdrawn })), /TRAFFIC_NOT_HELD/);
+  const after = dataOf(await connection.call({ action: 'network', tabId })).rows.find(row => row.modifiedBy?.ruleId === withdrawn);
+  assert.equal(after?.modifiedBy.outcome, 'released');
   assert.equal(site.received, 3);
 });
 

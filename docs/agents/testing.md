@@ -18,7 +18,7 @@ procedure changes.
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 31 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
 - The live fixture traffic test drops the cancellation acknowledgement at the RDP client and checks the failed and successful toolbar returns. The packaged fixture traffic test hands off a sibling tab while a request is held and checks the page result and fixture request count.
-- A pinned-engine test verifies timer release with no host release command and checks the request-specific receipt. For response breakpoints, check the page is waiting for headers after one server receipt. Packaged MCP checks the original status, the snapshot’s rule ID and disposition, release on toolbar Stop and sibling handoff, and the final receipt count.
+- A pinned-engine test verifies timer release with no host release command and checks the request-specific receipt. Closing a tab with a held response removes the hook from the destroyed target before the timer expires. For response breakpoints, check the page is waiting for headers after one server receipt. Packaged MCP checks the original status, the snapshot’s rule ID and disposition, release on toolbar Stop and sibling handoff, and the final receipt count.
 - For fixture HEAD reads, compare the server’s method and receipt count with the browser record and the two linked snapshot records. Verify a GET without HEAD permission remains available for GET after a refused HEAD.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the

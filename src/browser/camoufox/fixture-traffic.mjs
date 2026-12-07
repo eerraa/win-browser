@@ -90,6 +90,7 @@ export class FixtureTraffic {
   async disarm(page) {
     const rule = page.trafficRule;
     if (!rule) return;
+    if (!rule.retired) rule.outcomeAtRetirement = rule.mark?.outcome;
     rule.retired = true;
     rule.ownerSignal.removeEventListener('abort', rule.onOwnerEnd);
     clearTimeout(rule.timer);
@@ -105,7 +106,8 @@ export class FixtureTraffic {
           if (page.closed || result === 'gone') rule.mark.outcome = 'withdrawn';
           else if (result === 'released') rule.mark.outcome = 'released';
           else if (rule.held) rule.mark.outcome = 'uncertain';
-          else if (rule.mark.outcome === 'waiting') rule.mark.outcome = 'withdrawn';
+          else if (rule.outcomeAtRetirement === 'waiting') rule.mark.outcome = 'withdrawn';
+          else if (rule.outcomeAtRetirement === 'passed') rule.mark.outcome = 'passed';
         } else if (rule.held && rule.mark) rule.mark.outcome = 'cancelled';
         if (page.trafficRule === rule) delete page.trafficRule;
       })().catch(() => {
