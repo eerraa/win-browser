@@ -9,6 +9,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
@@ -910,6 +911,79 @@ test('packaged incident cases publish a verified report that another connection 
   assert.equal((await get('/reports/rpt_' + randomUUID(), viewer)).status, 404);
   service.stdin.end();
   assert.equal(await exited, 0);
+
+  const certFile = fileURLToPath(new URL('../fixtures/capture-test-wrong-name.pem', import.meta.url));
+  const keyFile = fileURLToPath(new URL('../fixtures/capture-test-key.pem', import.meta.url));
+  const ca = await readFile(certFile);
+  const tlsArgs = ['--serve-reports-https', '127.0.0.1', 'https://fixture.invalid:0', certFile, keyFile, '--standalone'];
+  const tlsService = process.platform === 'linux'
+    ? spawn('/bin/sh', ['-c', 'exec 0<&-; exec "$@"', 'closed-stdin', executable, ...tlsArgs], { env: context.env, stdio: 'pipe' })
+    : spawn(executable, tlsArgs, { env: context.env, stdio: 'pipe', windowsHide: true });
+  const tlsExited = new Promise((resolve, reject) => { tlsService.once('exit', resolve); tlsService.once('error', reject); });
+  t.after(() => { if (tlsService.exitCode === null && tlsService.signalCode === null) tlsService.kill(); });
+  tlsService.stdin.end();
+  const tlsLines = createInterface({ input: tlsService.stdout })[Symbol.asyncIterator]();
+  const tlsAddress = new URL(JSON.parse((await tlsLines.next()).value).listening);
+  assert.equal(tlsAddress.protocol, 'https:');
+  assert.equal(tlsAddress.hostname, 'fixture.invalid');
+  const secureGet = (route, token, { authority = tlsAddress.host, proof = ca, method = 'GET', duplicate = false } = {}) => new Promise((resolve, reject) => {
+    const request = https.request({ hostname: '127.0.0.1', port: tlsAddress.port, servername: tlsAddress.hostname,
+      ca: proof, rejectUnauthorized: true, agent: false, path: route, method }, async response => {
+      try {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        resolve({ status: response.statusCode, headers: response.headers, body: JSON.parse(Buffer.concat(chunks)) });
+      } catch (error) { reject(error); }
+    });
+    request.setHeader('host', authority);
+    if (token) {
+      const value = 'Bearer ' + token;
+      request.setHeader('authorization', duplicate ? [value, value] : value);
+    }
+    request.on('error', reject);
+    request.end();
+  });
+  await assert.rejects(secureGet(reportRoute, viewer, { proof: await readFile(
+    new URL('../fixtures/capture-test-loopback.pem', import.meta.url)) }), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
+  assert.equal((await secureGet('/reports', viewer, { authority: 'other.invalid' })).status, 403);
+  assert.equal((await secureGet(reportRoute, viewer, { method: 'POST' })).status, 403);
+  assert.equal((await secureGet(reportRoute)).status, 401);
+  assert.equal((await secureGet(reportRoute, viewer, { duplicate: true })).status, 401);
+  const tlsSummary = await secureGet(reportRoute, viewer);
+  assert.equal(tlsSummary.status, 200);
+  assert.equal(tlsSummary.headers['cache-control'], 'no-store');
+  assert.deepEqual(tlsSummary.body, summary);
+  assert.equal((await secureGet(reportRoute + '/evidence', viewer)).status, 404);
+  assert.equal((await secureGet(reportRoute, reviewer)).status, 401);
+  await writeFile(access, JSON.stringify({ users: [grant('reviewer', reviewer, 'evidence')] }));
+  const tlsEvidence = await secureGet(reportRoute + '/evidence', reviewer);
+  assert.equal(tlsEvidence.status, 200);
+  assert.ok(tlsEvidence.body.evidence.some(record => record.id === bad.id));
+  assert.equal((await secureGet(reportRoute, viewer)).status, 401);
+  const sharedReport = path.join(context.directory, 'analysis-library', published.reportId, 'report.json');
+  const sealedBytes = await readFile(sharedReport);
+  try {
+    await writeFile(sharedReport, Buffer.concat([sealedBytes, Buffer.from('\n')]));
+    assert.equal((await secureGet(reportRoute + '/evidence', reviewer)).status, 409);
+  } finally {
+    await writeFile(sharedReport, sealedBytes);
+  }
+  tlsService.kill();
+  await tlsExited;
+  await until(() => secureGet('/reports', reviewer).then(() => false, error => error.code === 'ECONNREFUSED'), 'report listener exits');
+
+  const pipedReports = spawn(executable, tlsArgs.slice(0, -1), { env: context.env, stdio: 'pipe', windowsHide: true });
+  const pipedExited = new Promise((resolve, reject) => { pipedReports.once('exit', resolve); pipedReports.once('error', reject); });
+  t.after(() => { pipedReports.stdin.end(); if (pipedReports.exitCode === null) pipedReports.kill(); });
+  const pipedLines = createInterface({ input: pipedReports.stdout })[Symbol.asyncIterator]();
+  const endpoint = new URL(JSON.parse((await pipedLines.next()).value).listening);
+  const pendingTls = net.connect({ host: '127.0.0.1', port: Number(endpoint.port) });
+  t.after(() => pendingTls.destroy());
+  const disconnected = new Promise(resolve => pendingTls.once('close', resolve));
+  await new Promise((resolve, reject) => { pendingTls.once('connect', resolve); pendingTls.once('error', reject); });
+  pipedReports.stdin.end();
+  await disconnected;
+  assert.equal(await pipedExited, 0);
 
   const electronContext = await connectionEnvironment(t);
   Object.assign(electronContext.env, { WB_ANALYSIS: '1', WB_ENGINE: 'electron', WB_DATA_DIR: context.directory });

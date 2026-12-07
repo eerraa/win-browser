@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
+import { finished } from 'node:stream/promises';
 import { readOperatorFile } from '../browser/common/operator-files.mjs';
 import { readReport, verifyReport } from '../shared/analysis/case-report.mjs';
 
@@ -27,26 +29,40 @@ async function account(root, token) {
   return match;
 }
 
-export function reportServer(root) {
+export function reportServer(root, { hostname = '127.0.0.1', tls } = {}) {
   let active = 0;
-  const server = http.createServer(async (req, res) => {
+  const defaultPort = tls ? 443 : 80;
+  async function read(req, res) {
     function send(status, data) {
+      if (res.destroyed) return;
+      const body = JSON.stringify(data);
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store',
         'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" });
-      res.end(JSON.stringify(data));
+      res.end(body);
     }
-    if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:' + server.address().port) return send(403, {});
-    const bearer = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? '');
+    const port = server.address()?.port;
+    const [host, duplicateHost] = req.headersDistinct.host ?? [];
+    const authority = host?.toLowerCase();
+    if (req.method !== 'GET' || !port || duplicateHost !== undefined
+      || (authority !== hostname + ':' + port && (port !== defaultPort || authority !== hostname))) {
+      return send(403, {});
+    }
+    const authorization = req.headersDistinct.authorization;
+    const bearer = authorization?.length === 1 && /^Bearer ([a-f0-9]{64})$/.exec(authorization[0]);
     if (!bearer) return send(401, {});
     if (active >= 4) return send(503, {});
     active++;
+    const responseDone = tls && finished(res, { cleanup: true }).catch(() => {});
+    const deadline = tls && setTimeout(() => res.destroy(), 30000).unref();
     try {
       const user = await account(root, bearer[1]);
+      if (res.destroyed) return;
       if (!user) return send(401, {});
       if (req.url === '/reports') return send(200, { user: user.name, reports: user.reports });
       const route = /^\/reports\/(rpt_[a-f0-9-]{36})(\/evidence)?$/.exec(req.url);
       if (!route || !Object.hasOwn(user.reports, route[1]) || (route[2] && user.reports[route[1]] !== 'evidence')) return send(404, {});
       const found = await readReport(root, null, route[1]);
+      if (res.destroyed) return;
       if (!found) return send(404, {});
       const verification = verifyReport(found.files, found.location);
       if (verification.status !== 'ok' || verification.reportId !== route[1]) return send(409, {});
@@ -59,8 +75,19 @@ export function reportServer(root) {
       const { title, createdAt, findings } = report;
       return send(200, { reportId: route[1], title, createdAt, findings, verification: verification.status });
     } catch { return send(503, {}); }
-    finally { active--; }
-  });
+    finally {
+      if (responseDone) {
+        await responseDone;
+        clearTimeout(deadline);
+      }
+      active--;
+    }
+  }
+  const limits = { maxHeaderSize: 16384 };
+  const server = tls ? https.createServer({ ...limits, ...tls, minVersion: 'TLSv1.2', handshakeTimeout: 10000,
+    headersTimeout: 10000, requestTimeout: 15000, connectionsCheckingInterval: 1000 }, read) : http.createServer(limits, read);
+  server.maxHeadersCount = 0;
   server.maxConnections = 32;
+  if (tls) server.setTimeout(15000);
   return server;
 }

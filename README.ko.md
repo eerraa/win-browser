@@ -264,6 +264,8 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 검증된 사건 보고서를 로컬에서 공유하려면 보고서 폴더를 `WB_DATA_DIR/analysis-library`에 복사하고 절대 경로 `WB_DATA_DIR`를 설정해 `bin\bridge.exe --serve-reports 8766`을 실행합니다. `analysis-library/access.json`의 형식은 `{"users":[{"name":"reviewer","tokenSha256":"<해시>","reports":{"<보고서 ID>":"evidence"}}]}`입니다. 무작위 32바이트를 소문자 16진수 64자로 인코딩하고, 이 문자열의 SHA-256을 파일에 적습니다. 클라이언트는 원래 문자열을 Bearer 토큰으로 보냅니다. `GET /reports`에서 권한을, `GET /reports/<id>`에서 조사 결과를 확인합니다. `evidence` 권한은 `GET /reports/<id>/evidence`로 증거를 열 수 있습니다. 조사 결과만 공유할 때는 `summary`를 지정합니다. 권한 파일의 변경은 다음 조회부터 반영됩니다.
 
+운영자가 관리하는 서버에서 공유하려면 `bin/bridge --serve-reports-https <바인드-IP> https://reports.example.com:8766 <인증서.pem> <키.pem> --standalone`을 실행합니다. Windows 실행 파일은 `bin\bridge.exe`입니다. 호스트에 할당된 IP, 클라이언트가 연결할 HTTPS 주소, 인증서 체인과 키의 절대 경로를 지정합니다. 클라이언트는 설정한 호스트 이름에 대해 인증서를 검증하고 같은 Bearer 토큰을 사용합니다. 보고서 라이브러리와 PEM 파일을 읽을 수 있는 계정으로 실행합니다. 표준 입력을 닫는 서비스 관리자에서는 `--standalone`을 사용합니다.
+
 기존 HAR 또는 SAZ 파일(최대 32 MiB)에 암호를 설정할 수 있습니다. PowerShell 7에서 `Read-Host -MaskInput | & .\bin\bridge.exe --archive seal trace.har trace.zip`을 실행하고 암호를 입력합니다. 같은 암호로 `Read-Host -MaskInput | & .\bin\bridge.exe --archive open trace.zip restored.har`를 실행하면 원래 바이트가 복원됩니다. 출력 파일은 새 이름이어야 하며 대상 파일 시스템이 하드 링크를 지원해야 합니다. Fiddler 파일은 `.saz` 확장자를 사용합니다.
 
 `analyze` 보고서 내보내기에 `"format":"saz"`를 추가하면 `session.saz`가 생성됩니다. 이 파일의 HTTP/1.1 메시지는 표시용 HAR를 변환한 것입니다. 각 세션의 설명에 이 출처가 표시되며, `win-browser.json`에는 누락된 본문과 엔진이 보고한 프로토콜이 기록됩니다.

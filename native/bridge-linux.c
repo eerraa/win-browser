@@ -46,7 +46,7 @@ static int launch(char **argv, const char *entry, int argc, const sigset_t *mask
         if (unsetenv("ELECTRON_RUN_AS_NODE")) return failure("environment");
     } else if (setenv("ELECTRON_RUN_AS_NODE", "1", 1)) return failure("environment");
     char *args[10] = { "runtime/electron", (char *)entry };
-    int first = !strcmp(argv[1], "--reverse-https") ? 1 : 2;
+    int first = (!strcmp(argv[1], "--reverse-https") || !strcmp(argv[1], "--serve-reports-https")) ? 1 : 2;
     for (int i = first; i < argc; i++) args[i + 2 - first] = argv[i];
     if (syscall(SYS_close_range, 3U, ~0U, 0) != 0) return failure("close inherited descriptors");
     execv(args[0], args);
@@ -129,11 +129,20 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], "--serve-reports")) {
         if (argc != 3) return 64;
         entry = "app/report-service.cjs";
+    } else if (!strcmp(argv[1], "--serve-reports-https")) {
+        if (argc != 6 && argc != 7) return 64;
+        entry = "app/report-service.cjs";
     } else if (!strcmp(argv[1], "--archive")) {
         if (argc != 5) return 64;
         entry = "app/archive.cjs";
     } else if (argc > (!strcmp(argv[1], "--setup-camoufox") ? 6 : 2)) return 64;
     if (!entry) return 64;
+    if (argc == 7 && !strcmp(argv[1], "--serve-reports-https") && !strcmp(argv[6], "--standalone")) {
+        for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+            if (fcntl(fd, F_GETFD) < 0 && (errno != EBADF || open("/dev/null", fd == STDIN_FILENO ? O_RDONLY : O_WRONLY) < 0))
+                return failure("open standalone stream");
+        }
+    }
     if (signal(SIGCHLD, SIG_DFL) == SIG_ERR) return failure("child signal disposition");
     int parent = syscall(SYS_pidfd_open, getpid(), 0);
     if (parent < 0) return failure("launcher pidfd");

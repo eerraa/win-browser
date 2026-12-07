@@ -18,7 +18,7 @@ procedure changes.
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 38 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
 - Preferences tests exercise a refused save followed by a successful save to the same root. A refused write rejects its caller once and releases the queue.
-- The packaged incident workflow serves the published library report to two fixture users. Verify missing tokens, per-user summary and evidence reads, another report ID, live revocation and EOF.
+- The packaged incident workflow serves the published library report to two fixture users. Verify missing tokens, per-user summary and evidence reads, another report ID, live revocation and EOF on loopback HTTP. Its HTTPS checks cover certificate trust, the configured HTTP authority, standalone lifetime with closed stdin, revocation and refusal of modified report files.
 - SAZ cases cover compressed request/response start lines, origin-form targets, a missing response, ambiguous numeric IDs, encrypted input, expansion limits, whole-file provenance and an idempotent retry. The packaged incident test reads an external session by evidence ID.
 - For the reverse proxy run the packaged launcher against a local server. Compare binary request and response bytes and repeated response headers. Check the completion event, upstream refusal, EOF teardown and absence of private fields in the event.
 - The HTTPS tests use the public test-only key and certificates under `tests/fixtures/capture-test-*.pem`. Core verification rejects an unknown CA and a trusted certificate for a different name. The package test checks HTTPS forwarding, a still-negotiating connection at EOF and a projected HAR.

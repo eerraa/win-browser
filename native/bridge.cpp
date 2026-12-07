@@ -58,7 +58,9 @@ int wmain(int argc, wchar_t** argv) {
   const bool browserElectron = !std::wcscmp(argv[1], L"--browser-electron");
   const bool browserCamoufox = !std::wcscmp(argv[1], L"--browser");
   const bool setupCamoufox = !std::wcscmp(argv[1], L"--setup-camoufox");
-  const bool reports = !std::wcscmp(argv[1], L"--serve-reports");
+  const bool reportsTls = !std::wcscmp(argv[1], L"--serve-reports-https");
+  const bool standaloneReports = reportsTls && argc == 7 && !std::wcscmp(argv[6], L"--standalone");
+  const bool reports = reportsTls || !std::wcscmp(argv[1], L"--serve-reports");
   const bool archive = !std::wcscmp(argv[1], L"--archive");
   const bool reverseHttp = !std::wcscmp(argv[1], L"--reverse-http") || !std::wcscmp(argv[1], L"--local-http-proxy");
   const bool reverseHttps = !std::wcscmp(argv[1], L"--reverse-https");
@@ -71,7 +73,8 @@ int wmain(int argc, wchar_t** argv) {
     : (reverseHttp || reverseHttps) ? L"capture.cjs"
     : mcpMode ? L"mcp.cjs" : nullptr;
   if (!script) return 64;
-  if (reports && argc != 3) return 64;
+  if (reportsTls && argc != 6 && argc != 7) return 64;
+  if (reports && !reportsTls && argc != 3) return 64;
   if (archive && argc != 5) return 64;
   if (reverseHttp && argc != 4 && argc != 5) return 64;
   if (reverseHttps && argc != 7 && argc != 8) return 64;
@@ -83,7 +86,7 @@ int wmain(int argc, wchar_t** argv) {
   const std::wstring entry = root + L"\\app\\" + script;
   std::wstring command = quoteArg(runtime.c_str()) + L" " + quoteArg(entry.c_str());
   if (setupCamoufox || reverseHttp || reverseHttps || archive || reports) {
-    for (int i = reverseHttps ? 1 : 2; i < argc; ++i) {
+    for (int i = (reverseHttps || reportsTls) ? 1 : 2; i < argc; ++i) {
       command.push_back(L' ');
       command += quoteArg(argv[i]);
     }
@@ -104,8 +107,18 @@ int wmain(int argc, wchar_t** argv) {
   HANDLE handles[3]{};
   const DWORD slots[3] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
   for (int i = 0; i < 3; ++i) {
-    if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(slots[i]), GetCurrentProcess(),
-      &handles[i], 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+    BOOL duplicated = DuplicateHandle(GetCurrentProcess(), GetStdHandle(slots[i]), GetCurrentProcess(),
+      &handles[i], 0, TRUE, DUPLICATE_SAME_ACCESS);
+    if (!duplicated && standaloneReports) {
+      SECURITY_ATTRIBUTES inherited{sizeof(inherited), nullptr, TRUE};
+      HANDLE stream = CreateFileW(L"NUL", i == 0 ? GENERIC_READ : GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherited,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (stream != INVALID_HANDLE_VALUE) {
+        handles[i] = stream;
+        duplicated = TRUE;
+      }
+    }
+    if (!duplicated) {
       const int result = failed(L"DuplicateHandle");
       for (HANDLE handle : handles) if (handle) CloseHandle(handle);
       CloseHandle(job);

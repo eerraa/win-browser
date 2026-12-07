@@ -422,6 +422,10 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - Keep: document the investigation workflow in both shipped READMEs; cover AC28–AC31 as in
   `testing.md` Analysis tests.
 
+## R29 External capture, archives and shared reports
+
+Keep both native launcher dispatch paths in agreement with the standalone entry points. In `report-main.mjs`, validate the bind address, public origin and TLS identity before listening. Keep authority separate from the bind address in `reportServer`. Both report transports use the same fresh library grants and sealed report verification. Use the packaged incident fixture to verify the published report, transport and per-user rights.
+
 ## R28 Masked traffic inspection
 
 Freeze `inspectionRegistration` at startup and keep the conditional descriptor in `browserTool` aligned with `validInspection` at both validation sites. Both engine adapters derive source evidence and display projections after recorder admission. Keep `inspection-source.mjs` private to the recorder path. Revalidate every completion-time capture and on-demand result before use. Extend `inspectEntity` and `decodeMessage` with bounded complete formats. `inspectTraffic` checks caller, control and recorder identity around each asynchronous read and before publishing a search or pair. Keep the default header/body projection, report rules and runner API separate from the opt-in descriptor. See `contracts.md` DevTools reads.

@@ -4,15 +4,8 @@ import { CaptureHar } from './capture-har.mjs';
 import { publishNewFile } from './new-file.mjs';
 import { once } from 'node:events';
 import { reverseHttpServer } from './reverse-http.mjs';
-import { readOperatorFile } from '../browser/common/operator-files.mjs';
 import { sealSessionBytes } from './archive.mjs';
-
-async function tlsFile(filename) {
-  if (!path.isAbsolute(filename)) throw new Error('TLS material requires an absolute local path');
-  const { input } = await readOperatorFile(path.dirname(filename), path.basename(filename), 65536);
-  if (!input?.length) throw new Error('TLS file unavailable');
-  return input;
-}
+import { readTlsFile } from './tls-options.mjs';
 
 async function capturePassword(input) {
   if (input.isTTY) throw new Error('Expected a password line from a pipe');
@@ -59,7 +52,7 @@ async function run() {
   }
   let tls;
   if (secure) {
-    const [cert, key, ca] = await Promise.all(args.slice(2, 5).map(tlsFile));
+    const [cert, key, ca] = await Promise.all(args.slice(2, 5).map(readTlsFile));
     tls = { cert, key, ca };
   }
   const password = extension === '.zip' ? await capturePassword(process.stdin) : undefined;
