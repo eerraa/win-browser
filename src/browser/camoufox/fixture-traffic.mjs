@@ -48,9 +48,11 @@ export class FixtureTraffic {
     if (page.fixtureSend) fail('TRAFFIC_BUSY', 'A fixture send is pending');
     if (args.effect === 'break' && this.#scripts) fail('TRAFFIC_BUSY', 'A script is running');
     if (page.trafficRule) fail('TRAFFIC_BUSY', 'Disarm the previous rule first');
-    const rule = { id: 'rule' + ++this.#sequence, args, active: false, retired: false };
+    const rule = { id: 'rule' + ++this.#sequence, args, active: false, retired: false, ownerSignal: caller.signal };
     page.trafficRule = rule;
     const cancelled = () => { this.invalidate(page); };
+    rule.onOwnerEnd = () => this.invalidate(page);
+    caller.signal.addEventListener('abort', rule.onOwnerEnd, { once: true });
     signal?.addEventListener('abort', cancelled, { once: true });
     try {
       rule.setup = (async () => {
@@ -82,6 +84,7 @@ export class FixtureTraffic {
     const rule = page.trafficRule;
     if (!rule) return;
     rule.retired = true;
+    rule.ownerSignal.removeEventListener('abort', rule.onOwnerEnd);
     clearTimeout(rule.timer);
     clearTimeout(rule.delay);
     if (!rule.cleanup) {
@@ -138,6 +141,11 @@ export class FixtureTraffic {
   }
 
   async #resolve(page, rule, args) {
+    if (rule.retired || rule.ownerSignal.aborted || page.closed || !page.connected || !page.visible
+      || page.paused || page.presentation.mode !== 'automation') {
+      await this.disarm(page);
+      fail('TRAFFIC_CANCELLED', 'The held fixture request was withdrawn', { requestedInputDispatched: false });
+    }
     const requestId = rule.held;
     rule.held = null;
     const details = { requestId };

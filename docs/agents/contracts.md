@@ -177,7 +177,7 @@ An original completed fixture GET with a server-declared `X-WB-Fixture-Data: rep
 
 Download throttling binds the pinned DevTools throttle manager to a single intercepted data channel. The byte rate applies to that transfer alone and ends on completion, disarm or a privacy boundary.
 
-A request breakpoint signals its rule ID and leaves the action lane available. One explicit resolution continues, closes or fulfils it. An expired breakpoint cancels the request. A delayed request waits at most three seconds within the rule lifetime. Script runs and armed breakpoints exclude each other.
+A request breakpoint signals its rule ID and leaves the action lane available. One explicit resolution continues, closes or fulfils it. An expired breakpoint or an ended caller cancels the request, including after the arm call returned. A delayed request waits at most three seconds within the rule lifetime. Script runs and armed breakpoints exclude each other.
 
 Stop, handoff, navigation, visibility loss and close retire the rule. Before disabling interception, cancel requests held by Firefox in the same browser task. A failed cancellation keeps the rule retired. Resume requires a fresh arm. Mark attempted effects in network evidence, including an uncertain acknowledgement. A simulated session cannot confirm a server fault. The existing temporary-session publication rule applies.
 

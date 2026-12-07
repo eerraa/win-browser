@@ -172,7 +172,8 @@ export function errorResult(error, args = {}) {
     return {
       isError: true,
       content: [{ type: 'text', text: JSON.stringify({
-        disposition: notExecuted ? 'not-executed' : 'failed-or-unknown', code, reason: error?.message, replaySafe: false,
+        disposition: notExecuted ? 'not-executed' : code === 'TRAFFIC_UNCERTAIN' ? 'uncertain' : 'failed-or-unknown',
+        code, reason: error?.message, replaySafe: false,
         ...(notExecuted ? { tabId: error.tabId, preparation: error.preparation, requestedInputDispatched: false } : {}),
         ...(error?.candidates ? { candidates: error.candidates } : {}),
         ...(code === 'UNSUPPORTED_ON_ENGINE' && error?.suggestedEngine ? {

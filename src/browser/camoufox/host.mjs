@@ -131,8 +131,13 @@ export class CamoufoxHost {
     }
   }
 
-  traffic(unchecked, caller, signal) {
-    return this.#connection.traffic.execute(unchecked, caller, signal);
+  async traffic(unchecked, caller, signal) {
+    try { return await this.#connection.traffic.execute(unchecked, caller, signal); } catch (error) {
+      if (error?.code && !['TRAFFIC_UNCERTAIN', 'TRAFFIC_CLEANUP_UNCONFIRMED'].includes(error.code)) {
+        error.requestedInputDispatched = false;
+      }
+      throw error;
+    }
   }
 
   analyze(unchecked, caller, signal) {

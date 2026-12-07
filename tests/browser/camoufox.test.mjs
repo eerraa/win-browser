@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { FixtureTraffic } from '../../src/browser/camoufox/fixture-traffic.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
@@ -1980,4 +1981,28 @@ test('CamoufoxFrameDriver caches iframe owners per parent documentId and invalid
   const third = await driver.snapshot();
   assert.equal(third.find(f => f.frameId === 'f-child')?.ownerId, 10);
   assert.equal(describeCalls, 2, 'new parent documentId invalidates cached iframe owner');
+});
+
+test('ending a fixture caller retires an unresolved breakpoint even after its arm call returned', async () => {
+  const endpoint = new URL('http://127.0.0.1:12345/data');
+  const caller = new AbortController();
+  const sent = [];
+  const fences = [];
+  const p = { id: 't1', profile: { temporary: true }, presentation: { mode: 'automation' },
+    connected: true, visible: true, targetId: 'target', sessionId: 'page',
+    driver: { rootFrameId: 'root', rootFrame: () => ({ origin: endpoint.origin }) },
+    runtime: { rdp: { connected: true, async chromeEval() { fences.push(true); return true; } },
+      proc: { async send(method) { sent.push(method); } } } };
+  const registry = { owned: () => p, pages: new Map([[p.id, p]]), signal() {} };
+  const traffic = new FixtureTraffic(registry, endpoint);
+  await traffic.execute({ action: 'arm', effect: 'break', tabId: p.id }, caller, caller.signal);
+  const mark = traffic.request(p, { isIntercepted: true, requestId: 'sample', method: 'GET',
+    url: endpoint.href, cause: 'TYPE_FETCH', frameId: 'root' });
+  assert.equal(mark.outcome, 'held');
+  caller.abort();
+  assert.equal(p.trafficRule.retired, true);
+  await traffic.disarm(p);
+  assert.equal(mark.outcome, 'cancelled');
+  assert.deepEqual(sent, ['Network.setRequestInterception']);
+  assert.equal(fences.length, 2);
 });

@@ -426,7 +426,10 @@ export class PageRegistry {
   endSession(callerSessionId) {
     this.connection.signals.end(callerSessionId);
     for (const p of this.pages.values()) {
-      if (p.owner === callerSessionId) this.host.nativeRequests.withdrawPage(p);
+      if (p.owner === callerSessionId) {
+        this.connection.traffic.invalidate(p);
+        this.host.nativeRequests.withdrawPage(p);
+      }
     }
   }
 
