@@ -248,7 +248,7 @@ Electron supports the tab-based HTTP report and reports investigation as
    To correlate application-specific request IDs, add e.g. `"correlationHeaders":["X-Order-ID"]` to `browser-policy.json`. Matching uses recorded identifier values and respects field masks.
    Use `case {op:"view",caseId,text:"ORDERS_SCOPE"}` to locate a term across attached snapshots, operator logs and other case records. The result includes evidence IDs or log file and line references.
    Camoufox network evidence includes observed Set-Cookie attributes such as HttpOnly and SameSite. Cookie names, values and paths stay private.
-   In `report.md`, the request waterfall groups cited requests by snapshot and shows start offsets and durations in milliseconds. A question mark means the measurement is missing.
+   In `report.md`, the request waterfall groups cited requests by snapshot and shows start offsets and durations in milliseconds. Each group counts response status classes and gives the minimum, average and maximum measured duration. Missing measurements are counted separately and shown as a question mark in the timeline.
    To share a report with later connections, copy its folder to
    `WB_DATA_DIR/analysis-library/`; `report {op:"verify"}` then checks it on either
    engine without starting a browser. `SHA256SUMS` also verifies with standard tools.

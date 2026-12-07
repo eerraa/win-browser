@@ -45,6 +45,27 @@ export function summarize(record) {
   }
 }
 
+const hasDuration = row => Number.isFinite(row.elapsed) && row.elapsed >= 0;
+
+function statistics(rows) {
+  const classes = [0, 0, 0, 0, 0, 0];
+  for (const { status } of rows) {
+    const group = Number.isInteger(status) && status >= 100 && status < 600 ? Math.floor(status / 100) : 0;
+    classes[group]++;
+  }
+  const measured = rows.filter(hasDuration).map(row => row.elapsed);
+  const duration = measured.length
+    ? [Math.min(...measured), measured.reduce((sum, ms) => sum + ms, 0) / measured.length, Math.max(...measured)]
+      .map(ms => Number(ms.toFixed(2))).join(' / ')
+    : 'unknown';
+  return [
+    'Selected HTTP records: ' + rows.length + '. Response classes: '
+      + classes.map((count, i) => (i ? i + 'xx' : 'unknown') + ' ' + count).join(', ') + '.',
+    'Duration ms (min / mean / max): ' + duration + '. Measured: ' + measured.length + '. Missing: '
+      + (rows.length - measured.length) + '.',
+  ];
+}
+
 function waterfall(evidence) {
   const groups = new Map();
   for (const record of evidence) {
@@ -56,12 +77,11 @@ function waterfall(evidence) {
   const lines = ['', '## Request waterfall', ''];
   for (const [snapshotId, rows] of groups) {
     const hasStart = row => Number.isFinite(row.wall) && row.wall > 0;
-    const hasDuration = row => Number.isFinite(row.elapsed) && row.elapsed >= 0;
     const timed = rows.filter(hasStart).sort((a, b) => a.wall - b.wall);
     const origin = timed[0]?.wall;
     const span = Math.max(0, ...timed.map(row => row.wall - origin + (hasDuration(row) ? row.elapsed : 0)));
     const width = 32;
-    lines.push('### ' + snapshotId, '', '~~~text', 'Start ms | Duration ms | Timeline (0 to ' + span + ' ms) | Evidence');
+    lines.push('### ' + snapshotId, '', ...statistics(rows), '', '~~~text', 'Start ms | Duration ms | Timeline (0 to ' + span + ' ms) | Evidence');
     for (const row of [...timed, ...rows.filter(row => !hasStart(row))]) {
       const start = hasStart(row) ? row.wall - origin : null;
       const duration = hasDuration(row) ? row.elapsed : null;

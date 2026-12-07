@@ -11,7 +11,7 @@ procedure changes.
 
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
-| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 47 | `node_modules` | no |
+| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 48 | `node_modules` | no |
 | `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 283 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
@@ -152,7 +152,7 @@ marker. Camoufox tests run `CamoufoxHost` in the test process on the runtime fro
 | caller authority, data root, engine and Camoufox pin resolution | `tests/shared/paths.test.mjs` |
 | user preferences, protected internal paths | `tests/shared/preferences.test.mjs` |
 | RPC | `tests/shared/rpc.test.mjs` |
-| case identifiers, snapshot comparison, correlation, reproduction, report waterfall timing, sealing and tamper detection | `tests/shared/case-report.test.mjs` |
+| case identifiers, snapshot comparison, correlation, reproduction, per-snapshot status counts, missing durations and waterfall timing, sealing and tamper detection | `tests/shared/case-report.test.mjs` |
 | gateway PSK authentication, companion shutdown | `tests/companion/termination.test.mjs` |
 | SDK patch | `tests/scripts/sdk-adapter.test.mjs` |
 | local install and legacy migration | `tests/scripts/install-local.test.mjs` |

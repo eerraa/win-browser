@@ -125,3 +125,14 @@ test('report waterfall orders measured requests per snapshot and distinguishes m
   assert.ok(section.indexOf('n1') < section.indexOf('n2'));
   assert.doesNotMatch(section, /app\.test/);
 });
+
+test('report statistics count selected HTTP evidence per snapshot and exclude unknown durations from the mean', () => {
+  const report = sampleReport();
+  report.evidence = [network('a', 200, { elapsed: 0 }), network('b', 404, { elapsed: 15 }),
+    network('c', null, { elapsed: -1 }), network('d', 502, { elapsed: null, snapshotId: 'snap_other' }),
+    { kind: 'console', id: 'log', level: 'info', message: 'ok' }];
+  const markdown = sealReport({ report, har: {} })['report.md'];
+  assert.match(markdown, /Selected HTTP records: 3\. Response classes: unknown 1, 1xx 0, 2xx 1, 3xx 0, 4xx 1, 5xx 0\./);
+  assert.match(markdown, /Duration ms \(min \/ mean \/ max\): 0 \/ 7\.5 \/ 15\. Measured: 2\. Missing: 1\./);
+  assert.match(markdown, /### snap_other[\s\S]*Selected HTTP records: 1\.[\s\S]*5xx 1\.[\s\S]*max\): unknown\. Measured: 0\. Missing: 1\./);
+});
