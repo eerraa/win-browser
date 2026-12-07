@@ -227,7 +227,11 @@ export class Cases {
     if (c.records.has(id)) return c.records.get(id);
     const snapshot = this.#snapshotOf(sources, id);
     if (!snapshot) return null;
-    if (snapshot.networkById.has(id)) return networkRecord(snapshot, snapshot.networkById.get(id), bodies);
+    if (snapshot.networkById.has(id)) {
+      const record = networkRecord(snapshot, snapshot.networkById.get(id), bodies);
+      if (c.marks.has(id)) record.annotation = c.marks.get(id);
+      return record;
+    }
     if (snapshot.consoleById.has(id)) return consoleRecord(snapshot, snapshot.consoleById.get(id));
     const socket = snapshot.websocket.find(row => row.id === id);
     if (socket) return { ...socketView(socket, bodies), kind: 'websocket', layer: 'browser', source: 'browser-recorded', snapshotId: snapshot.id };
@@ -243,7 +247,7 @@ export class Cases {
     for (const { snapshot } of sources) {
       for (const kind of ['network', 'console', 'websocket']) {
         for (const row of snapshot[kind]) {
-          if (matchesFilter({ text }, kind, row)) add({ snapshotId: snapshot.id, kind, id: row.id });
+          if (matchesFilter({ text }, kind, row) || containsEvidence(c.marks.get(row.id)?.comment, text)) add({ snapshotId: snapshot.id, kind, id: row.id });
         }
       }
     }
@@ -267,20 +271,32 @@ export class Cases {
       const id = 'case_' + randomUUID();
       const title = mask(args.title, 200);
       this.#cases.set(id, { id, owner, title, openedAt: new Date().toISOString(), snapshots: new Map(), records: new Map(),
-        logs: new Map(), scenario: null, counters: {} });
+        logs: new Map(), marks: new Map(), scenario: null, counters: {} });
       return { caseId: id, title, limits: { snapshots: C.snapshotsPerCase, views: C.viewsPerCase, findings: C.findings } };
     }
     const c = this.#case(args.caseId, owner);
+    if (args.op === 'mark' || args.op === 'unmark') {
+      const snapshot = this.#snapshotOf(this.#sources(c, owned, owner), args.id);
+      if (!snapshot?.networkById.has(args.id)) fail('UNKNOWN_ENTRY', 'Unknown HTTP evidence in this case');
+      if (args.op === 'unmark') c.marks.delete(args.id);
+      else {
+        if (!c.marks.has(args.id) && c.marks.size >= C.marks) fail('CASE_LIMIT', 'Remove a mark before adding another');
+        c.marks.set(args.id, { source: 'agent-authored', ...(args.text ? { comment: maskPersonal(args.text, 512) } : {}) });
+      }
+      return { caseId: c.id, id: args.id, marked: c.marks.has(args.id), annotation: c.marks.get(args.id) };
+    }
     if (args.op === 'view' && args.text) return this.#search(c, owned, owner, args.text.toLowerCase());
     if (args.op === 'close') {
       for (const snapshotId of c.snapshots.keys()) this.investigation.release(snapshotId, c.id);
       this.#cases.delete(c.id);
       return { caseId: c.id, closed: true, released: c.snapshots.size };
     }
+    if (c.marks.size) this.#sources(c, owned, owner);
     const snapshots = [...c.snapshots].map(([snapshotId, meta]) => ({ snapshotId, label: meta.label, ...meta.info,
       run: meta.runId, state: meta.disposed ? 'disposed' : this.investigation.stateOf(snapshotId) }));
     return {
       caseId: c.id, title: c.title, openedAt: c.openedAt, snapshots,
+      ...(c.marks.size ? { marks: [...c.marks].map(([id, annotation]) => ({ id, ...annotation })) } : {}),
       records: [...c.records.values()].map(record => ({ id: record.id, kind: record.kind, source: record.source, summary: summarize(record) })),
       operatorLogs: [...c.logs].map(([slug, log]) => ({ slug, fileDigest: log.digest, lines: log.lines.length })),
       scenario: c.scenario, publishable: snapshots.every(snapshot => !snapshot.temporary),
@@ -580,7 +596,7 @@ export class Cases {
         ...(finding.missing ? { missing: finding.missing.map(code => mask(code, 64)) } : {}), basis };
     });
     if (problems.length) fail('FINDING_INVALID', 'Fix the findings and publish again', { problems, requestedInputDispatched: false });
-    const queue = [...c.records.keys(), ...findings.flatMap(finding => finding.evidence)];
+    const queue = [...c.records.keys(), ...c.marks.keys(), ...findings.flatMap(finding => finding.evidence)];
     for (const record of c.records.values()) queue.push(...(record.references ?? []));
     const included = new Map();
     while (queue.length) {
@@ -622,7 +638,11 @@ export class Cases {
   onSnapshotDisposed(snapshotId) {
     for (const c of this.#cases.values()) {
       const meta = c.snapshots.get(snapshotId);
-      if (meta) meta.disposed = true;
+      if (meta) {
+        meta.disposed = true;
+        const prefix = snapshotId.slice(5) + '.';
+        for (const id of c.marks.keys()) if (id.startsWith(prefix)) c.marks.delete(id);
+      }
     }
   }
 

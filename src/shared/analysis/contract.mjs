@@ -15,7 +15,7 @@ export const CASE_LIMITS = Object.freeze({
   cases: 4, snapshotsPerCase: 12, reports: 20, viewBytes: 4096, viewsPerCase: 20,
   reportsPerCase: 20, operatorBytes: 4 * 1024 * 1024, operatorLines: 20000, operatorLineBytes: 4096,
   retainedLines: 200, candidates: 20, scenarioBytes: 64 * 1024, findings: 50, claimChars: 500,
-  citations: 20, derived: 100, excerptBytes: 1024, reportReadBytes: 8 * 1024 * 1024,
+  citations: 20, marks: 100, derived: 100, excerptBytes: 1024, reportReadBytes: 8 * 1024 * 1024,
 });
 
 const catalog = Object.freeze({
@@ -27,7 +27,7 @@ const catalog = Object.freeze({
   get: 'Read evidence by id from a snapshot, a case or a report. HTTP views: detail, requestShape, responseShape, requestBody, responseBody.',
   compare: 'Compare two HTTP records. With caseId the records may come from different tabs and sessions, and scope:"snapshots" compares two whole snapshots.',
   source: 'Read the frozen mapping status and positions for a stackFrame from console detail. contextLines adds a masked excerpt when the map has one.',
-  case: 'op:"open" starts an incident case, op:"view" lists its evidence and gaps. With text, view searches the masked snapshots, attachments, operator lines and results. op:"close" releases the case.',
+  case: 'op:"open" starts an incident case, op:"view" lists its evidence and gaps. With text, view searches the masked snapshots, attachments, operator lines and results. Use mark with id and optional text to annotate HTTP evidence, or unmark to remove it. op:"close" releases the case.',
   attach: 'Add evidence to a case: snapshotId, view (text of the last observed page), report (what the user said), operatorLog (analysis-inbox/<slug>.jsonl) or scenario (analysis-scenarios/<slug>.json).',
   correlate: 'Link a case anchor to browser records and operator log lines by request ID and time, and state per layer what was found and what is missing.',
   reproduce: 'Judge the reproduction attempts of the case scenario: baseline, fault and fixed.',
@@ -97,6 +97,8 @@ const branches = [
     ['snapshotId', 'stackFrame']),
   branch('case', { op: { const: 'open' }, title: string(200) }, ['op', 'title']),
   branch('case', { op: { const: 'view' }, caseId, text: string(512) }, ['op', 'caseId']),
+  branch('case', { op: { const: 'mark' }, caseId, id, text: string(512) }, ['op', 'caseId', 'id']),
+  branch('case', { op: { const: 'unmark' }, caseId, id }, ['op', 'caseId', 'id']),
   branch('case', { op: { const: 'close' }, caseId }, ['op', 'caseId']),
   branch('attach', { caseId, snapshotId: id, label: string(64), run }, ['caseId', 'snapshotId']),
   branch('attach', { caseId, view }, ['caseId', 'view']),

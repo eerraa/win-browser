@@ -70,6 +70,8 @@ test('incident case arguments are strict and report reads stay engine independen
     { action: 'correlate', caseId }, { action: 'reproduce', caseId },
     { action: 'compare', caseId, scope: 'snapshots', before: { snapshotId: 's1' }, after: { snapshotId: 's2' } },
     { action: 'snapshot', tabId: 't1', caseId, run: { variant: 'fault', attempt: 2, procedure: 'click submit' } },
+    { action: 'case', op: 'mark', caseId, id: 'n1', text: 'watch' },
+    { action: 'case', op: 'unmark', caseId, id: 'n1' },
     { action: 'report', op: 'publish', caseId, findings: [finding] },
     { action: 'report', op: 'verify', reportId }, { action: 'get', reportId, id: 'ev1' },
     { action: 'list', kind: 'network', snapshotId: 's1', filter: { correlation: 'ABC', errorCode: 'E1' } },

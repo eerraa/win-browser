@@ -539,6 +539,7 @@ test('packaged incident cases publish a verified report that another connection 
   const refused = await call(connection, { action: 'report', op: 'publish', caseId,
     findings: [{ kind: 'inference', claim: 'Scope is missing', evidence: [ledger.id] }] });
   assert.equal(dataOf(refused).code, 'FINDING_INVALID');
+  assert.equal((await analyze(connection, { action: 'case', op: 'mark', caseId, id: bad.id, text: 'review failed order' })).marked, true);
   const published = await analyze(connection, { action: 'report', op: 'publish', caseId, findings: [
     { kind: 'observation', claim: 'The orders API returned 500 ORDERS_SCOPE for the work account',
       evidence: [bad.id, ...ledger.ledger.serverLog.evidence] },
@@ -550,6 +551,7 @@ test('packaged incident cases publish a verified report that another connection 
   const other = await plainClient(t, context);
   assert.equal(dataOf(await call(other, { action: 'report', op: 'verify', reportId: published.reportId })).code, 'REPORT_UNAVAILABLE');
   const markdown = await readFile(path.join(context.directory, published.directory, 'report.md'), 'utf8');
+  assert.match(markdown, /## Marked HTTP records[\s\S]*review failed order/);
   assert.match(markdown, /Selected HTTP records: [1-9]\d*\. Response classes: [^\n]*5xx [1-9]/);
   assert.match(markdown, /## Request waterfall[\s\S]*Start ms \| Duration ms/);
   await cp(path.join(context.directory, published.directory), path.join(context.directory, 'analysis-library', published.reportId),

@@ -247,6 +247,7 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
    서비스 전용 요청 ID로 증거를 연결하려면 `browser-policy.json`에 `"correlationHeaders":["X-Order-ID"]`처럼 헤더 이름을 추가합니다. 마스킹 규칙이 적용된 값은 식별자로 쓰지 않습니다.
    `case {op:"view",caseId,text:"ORDERS_SCOPE"}`로 스냅샷과 첨부한 로그 등 사례 전체에서 문자열을 찾으면 증거 ID 또는 로그 파일과 줄 번호가 나옵니다.
    Camoufox의 네트워크 증거에서 HttpOnly, SameSite 등 서버가 보낸 쿠키 속성을 확인할 수 있습니다. 쿠키 이름·값·경로는 가립니다.
+   `case {op:"mark",caseId,id,text}`로 HTTP 레코드에 표시를 남기고 선택적으로 메모를 붙일 수 있습니다. `unmark`로 표시를 지웁니다. 보고서를 발행하면 표시한 레코드와 에이전트가 작성한 메모가 함께 들어갑니다.
    `report.md`의 요청 타임라인에서 스냅샷별로 인용된 요청의 상대 시작 시각과 소요 시간(ms)을 확인할 수 있습니다. 스냅샷마다 응답 상태 코드 계열별 건수와 소요 시간의 최솟값·평균·최댓값을 표시합니다. 시간이 누락된 요청은 따로 세고 타임라인에 물음표로 표시합니다.
    다른 연결에서 보려면 보고서 폴더를 `WB_DATA_DIR/analysis-library/`에 복사하세요.
    그러면 `report {op:"verify"}`가 두 엔진 모두에서 브라우저를 띄우지 않고 검증합니다.

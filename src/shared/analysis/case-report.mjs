@@ -117,6 +117,16 @@ function markdown(report) {
     lines.push(`- ${snapshot.snapshotId} ${snapshot.label ?? ''} tab ${snapshot.tabId} session ${snapshot.sessionId} captured ${snapshot.capturedAt}; `
       + `withheld ${JSON.stringify(coverage.withheld ?? {})}, dropped ${JSON.stringify(coverage.dropped ?? {})}, incomplete ${coverage.incomplete ?? 0}`);
   }
+  const marked = report.evidence.filter(record => record.annotation?.source === 'agent-authored');
+  if (marked.length) {
+    lines.push('', '## Marked HTTP records', '');
+    for (const record of marked) {
+      lines.push('- ' + record.id + ' (agent-authored mark)');
+      if (record.annotation.comment) {
+        lines.push('', ...record.annotation.comment.split(/\r\n|\r|\n/).map(line => '        ' + line), '');
+      }
+    }
+  }
   lines.push(...waterfall(report.evidence), '', '## Evidence', '');
   for (const record of report.evidence) lines.push(`- ${record.id} [${record.source}] ${summarize(record)}`);
   lines.push('', '## Verify', '', 'Check SHA256SUMS with sha256sum, Get-FileHash or certutil.',

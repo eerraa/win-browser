@@ -173,6 +173,14 @@ test('normal and failing sessions compare in one case and a published report ver
   const s3 = await h.call({ action: 'snapshot', tabId: 't3', caseId, label: 'temporary' });
   const n1 = h.call({ action: 'list', snapshotId: s1.snapshotId, kind: 'network' }).rows[0].id;
   const n2 = h.call({ action: 'list', snapshotId: s2.snapshotId, kind: 'network', filter: { errorCode: 'orders_scope' } }).rows[0].id;
+  const mark = (id, text) => h.call({ action: 'case', op: 'mark', caseId, id, text });
+  assert.throws(() => mark('other-case.n1', 'note'), { code: 'UNKNOWN_ENTRY' });
+  assert.equal(mark(n1, 'check latency').marked, true);
+  assert.equal(h.call({ action: 'case', op: 'unmark', caseId, id: n1 }).marked, false);
+  assert.equal(mark(n2, 'review token=PRIVATE-MARKER').marked, true);
+  assert.equal(h.call({ action: 'case', op: 'view', caseId, text: 'PRIVATE-MARKER' }).total, 0);
+  assert.equal(h.call({ action: 'case', op: 'view', caseId, text: 'review' }).matches[0].id, n2);
+  assert.equal(h.call({ action: 'get', caseId, id: n2 }).annotation.source, 'agent-authored');
   const before = { snapshotId: s1.snapshotId, id: n1 }, after = { snapshotId: s2.snapshotId, id: n2 };
   assert.throws(() => h.call({ action: 'compare', before, after }), { code: 'INVALID_ARGUMENT' });
   const record = h.call({ action: 'compare', caseId, before, after });
@@ -192,13 +200,18 @@ test('normal and failing sessions compare in one case and a published report ver
   await assert.rejects(publish([{ kind: 'observation', claim: 'temporary', evidence: [temporaryRow] }]), { code: 'ANALYSIS_TEMPORARY_SESSION' });
   const { id: userReport } = await h.call({ action: 'attach', caseId, report: { errorCode: 'ORDERS_SCOPE' } });
   await assert.rejects(publish([{ kind: 'observation', claim: 'The user saw it', evidence: [userReport] }]), { code: 'FINDING_INVALID' });
+  mark(temporaryRow, 'temporary note');
+  await assert.rejects(publish([{ kind: 'observation', claim: 'source', evidence: [n2] }]), { code: 'ANALYSIS_TEMPORARY_SESSION' });
   h.close(temporary);
+  assert.deepEqual(h.call({ action: 'case', op: 'view', caseId }).marks.map(item => item.id), [n2]);
   assert.equal(h.call({ action: 'case', op: 'view', caseId }).snapshots.find(item => item.snapshotId === s3.snapshotId).state, 'disposed');
   const published = await publish([
     { kind: 'observation', claim: 'The failing session got 500 with ORDERS_SCOPE', evidence: [record.id, n2] },
     { kind: 'inference', claim: 'The work account lacks the orders scope', evidence: [record.id, whole.id], confidence: 'medium' }]);
   assert.equal(published.verification, 'ok');
   const own = await readReport(root, channel, published.reportId);
+  assert.match(own.files['report.md'], /## Marked HTTP records/);
+  assert.doesNotMatch(own.files['report.md'], /PRIVATE-MARKER|temporary note/);
   assert.equal(verifyReport(own.files, own.location).status, 'ok');
   assert.doesNotMatch(Object.values(own.files).join('\n'), /temporary-trace|ctx3/);
   const library = path.join(root, 'analysis-library', published.reportId);
