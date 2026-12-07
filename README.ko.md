@@ -160,6 +160,10 @@ MCP 도구 `browse`가 33개 action을 제공합니다.
 | 격리 멀티스텝 스크립트 | `run` |
 
 
+## 로컬 테스트 응답 합성
+
+Camoufox 등록에 `WB_TRAFFIC_FIXTURE`를 지정합니다. 값은 `http://127.0.0.1:8080/sample`처럼 포트와 데이터 경로를 포함한 주소입니다. 임시 세션에서 같은 출처의 페이지를 열고 `traffic`에 `{"action":"arm","tabId":"t1","body":"점검 중"}`을 보내면 해당 탭의 다음 GET fetch 또는 XHR 한 건에 대체 응답을 전달합니다. `browse network`에서 `modifiedBy`를 확인할 수 있습니다. 규칙은 30초 뒤 또는 Stop·제어권 인계 시 해제됩니다.
+
 ## DevTools 분석 켜기
 
 MCP 등록 환경에 `WB_ANALYSIS=1`을 추가하고 새 연결을 시작합니다. 기본 등록에는

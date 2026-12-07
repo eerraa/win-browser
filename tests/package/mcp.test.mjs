@@ -14,6 +14,7 @@ import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
+import { trafficFixture } from '../fixtures/traffic.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';
 import { installOperatorMap, investigationFixture, runInvestigationWorkflow } from '../fixtures/investigation.mjs';
 
@@ -92,6 +93,32 @@ async function plainClient(t, context) {
   const channel = (await status()).channel;
   return { client, descriptor, channel, call, status };
 }
+
+test('packaged fixture traffic stays opt-in and confined to one temporary tab', { timeout: 60000 }, async t => {
+  const site = await trafficFixture();
+  t.after(() => site.close());
+  const context = await connectionEnvironment(t);
+  context.env.WB_TRAFFIC_FIXTURE = site.endpoint.href;
+  const connection = await plainClient(t, context);
+  assert.deepEqual((await connection.client.listTools()).tools.map(tool => tool.name), ['browse', 'traffic']);
+  const arm = tabId => connection.client.callTool({ name: 'traffic', arguments: { action: 'arm', tabId, body: 'fixture replacement' } });
+  assert.match(textOf(await arm('t1')), /CLOSED_TAB/);
+  assert.equal((await connection.status()).companionState, 'not-started');
+  const { sessionId } = dataOf(await connection.call({ action: 'create_session', name: 'fixture' }));
+  const target = await connection.call({ action: 'open', sessionId, url: site.origin });
+  const other = await connection.call({ action: 'open', sessionId, url: site.origin });
+  const rule = dataOf(await arm(tabOf(target)));
+  for (const [view, expected, count] of [[target, 'fixture replacement', 0], [other, 'original sample', 1]]) {
+    const tabId = tabOf(view);
+    const clicked = await connection.call({ action: 'click', tabId, ref: refOf(view, 'button', 'Read sample') });
+    assert.ok(!clicked.isError, textOf(clicked));
+    const observed = await connection.call({ action: 'observe', tabId, mode: 'full', wait: { text: expected } });
+    assert.ok(textOf(observed).includes(expected), textOf(observed));
+    assert.equal(site.received, count);
+    const network = await connection.call({ action: 'network', tabId });
+    assert.equal(textOf(network).includes(rule.ruleId), view === target, textOf(network));
+  }
+});
 
 for (const engine of ['camoufox', 'electron']) {
   test(`packaged ${engine} analysis is opt-in, cold until browse, and publishes connection-scoped bundles`, { timeout: 60000 }, async t => {

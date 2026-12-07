@@ -169,6 +169,12 @@ Electron page windows.
 - DevTools close when the mode leaves `native-handoff` (fail-closed exits included) or the page closes; a loading front end is awaited within a bound, and one finishing late outside `native-handoff` is closed. A return closes them after it begins and before the trusted observation, then refocuses the chrome; that person-initiated return may focus, agent actions never do.
 - DevTools appearing in `automation` close and fail closed (`devtools-outside-handoff`); in `draining` or `returning` they only close. The agent's debugger session stays attached throughout.
 
+## Fixture traffic
+
+A Camoufox registration with `WB_TRAFFIC_FIXTURE` admits one exact canonical HTTP URL on a literal loopback address with a port. The calling connection owns the visible temporary tab. Its top document must have the registered origin. A rule applies once to a top-frame GET fetch or XHR and expires after 30 seconds. Worker creation makes ownership ambiguous and retires the rule. Restrict synthetic data to text or JSON, with no-store and nosniff headers.
+
+Stop, handoff, navigation, visibility loss and close retire the rule. Before disabling interception, cancel requests held by Firefox in the same browser task. A failed cancellation keeps the rule retired. Resume requires a fresh arm. Mark attempted effects in network evidence, including an uncertain acknowledgement. A simulated session cannot confirm a server fault. The existing temporary-session publication rule applies.
+
 ## Handoff state machine
 
 Gates per page: `paused` (null or a reason) blocks input; the presentation mode blocks observation (`PRIVATE_HANDOFF`) outside `automation` (`returning` allows the trusted return check). Every transition increments `generation`.

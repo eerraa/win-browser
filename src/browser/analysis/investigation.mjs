@@ -116,6 +116,7 @@ function freezeEvidence(snapshotId, evidence) {
   const networkIds = new Map(evidence.network.map((row, index) => [row.id, prefix + '.n' + (index + 1)]));
   const network = evidence.network.map(row => ({
     id: networkIds.get(row.id), url: row.url, method: row.method, status: row.status, type: row.type, protocol: row.protocol,
+    ...(row.modifiedBy ? { modifiedBy: row.modifiedBy } : {}),
     wall: row.wall, elapsed: row.elapsed, timings: row.timings, state: row.state, resource: row.resource,
     bodySize: row.bodySize, transferSize: row.transferSize, contentSize: row.contentSize,
     requestType: row.requestType, hasRequestBody: row.hasRequestBody, requestJson: row.requestJson, responseJson: row.responseJson,
@@ -146,6 +147,7 @@ function freezeEvidence(snapshotId, evidence) {
 function networkSummary(row) {
   const codes = row.errorSignals?.codes?.map(code => code.value);
   return { id: row.id, url: row.url, method: row.method, status: row.status ?? null, resource: row.resource,
+    ...(row.modifiedBy ? { modifiedBy: row.modifiedBy } : {}),
     state: row.state, provenance: row.provenance, ...(codes ? { errorCodes: codes } : {}) };
 }
 
@@ -392,7 +394,7 @@ export class Investigation {
       }
       this.#snapshots.set(id, { id, page, shared, bytes, network, console, coverage, capturedAt,
         capturedWall: Date.now(), capturedMono: performance.now(), sequence: evidence.sequence, tabId: page.id, sessionId: page.profile.id,
-        temporary: Boolean(page.profile.temporary), retainedBy: new Set(retainFor ? [retainFor] : []), detached: false,
+        simulated: Boolean(page.profile.simulatedTraffic), temporary: Boolean(page.profile.temporary), retainedBy: new Set(retainFor ? [retainFor] : []), detached: false,
         networkById: new Map(network.map(row => [row.id, row])), consoleById: new Map(console.map(row => [row.id, row])),
         windowsById: new Map(windows.map(window => [window.id, window])),
         frames: new Map(console.flatMap(row => row.frames.map(frame => [frame.stackFrame, frame]))) });

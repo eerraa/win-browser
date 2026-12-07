@@ -33,6 +33,7 @@ export function exportUrl(value, protocols) {
 export function exportHttp(e, url, bodies, sharedRevision) {
   return {
     id: e.id, rev: e.rev, sharedRevision,
+    ...(e.modifiedBy ? { modifiedBy: { ...e.modifiedBy } } : {}),
     url, method: e.m, status: e.s, type: safeMime(e.mt || header(e.resHeaders, 'content-type')),
     protocol: e.proto, wall: e.wall, elapsed: e.ms, timings: { ...(e.exportTimings ?? e.timing) },
     bodySize: e.exportBodySize, transferSize: e.exportTransferSize ?? e.transferSize, contentSize: e.exportContentSize,

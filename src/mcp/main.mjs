@@ -2,6 +2,7 @@ import path from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { fixtureEndpoint, trafficTool } from '../shared/fixture-traffic.mjs';
 import { createGateway } from './gateway.mjs';
 import { fail, validateArgs } from '../shared/contract.mjs';
 import { analysisEnabled, authorityMode, automationMode, engineMode, pluginData } from '../shared/paths.mjs';
@@ -15,17 +16,20 @@ async function main() {
   automationMode();
   engineMode();
   const analysis = analysisEnabled();
-  const gateway = await createGateway(root, pluginData(), { analysis });
+  const fixture = fixtureEndpoint();
+  const gateway = await createGateway(root, pluginData(), { analysis, fixture });
   const server = new Server({ name: 'win-browser', version: VERSION }, {
     capabilities: { tools: {} },
     instructions: connectionInstructions(gateway.engine, analysis),
   });
   const descriptor = browserTool({ engine: gateway.engine });
   const tools = analysis ? [descriptor, analysisTool()] : [descriptor];
+  if (fixture && gateway.engine === 'camoufox') tools.push(trafficTool);
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args } = request.params;
     try {
+      if (name === 'traffic' && fixture) return analysisResult(await gateway.traffic(args, extra.signal));
       if (name === 'analyze' && analysis) return analysisResult(await gateway.analyze(args, extra.signal));
       if (name !== 'browse') throw new Error('Unknown browser tool');
       if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Browse arguments must be an object');

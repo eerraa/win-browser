@@ -304,7 +304,7 @@ export class DevToolsRecorder {
     return compact({
       rows: selected.map(entry => compact({
         id: entry.id, m: entry.m === 'GET' ? undefined : entry.m, u: clip(entry.url, L.url), ty: entry.ty, s: entry.s,
-        mt: entry.mt, sz: entry.sz, ms: entry.ms, err: entry.err, c: entry.c,
+        modifiedBy: entry.modifiedBy, mt: entry.mt, sz: entry.sz, ms: entry.ms, err: entry.err, c: entry.c,
         st: ['run', 'incomplete'].includes(entry.st) ? entry.st : undefined, in: entry.in,
       })),
       next, omitted, withheld: this.#withheld.network || undefined, dropped: this.#dropped.network || undefined,
@@ -335,7 +335,7 @@ export class DevToolsRecorder {
   detail(id) {
     const e = this.#entry(id);
     return compact({
-      id, url: e.url, m: e.m, ty: e.ty, s: e.s, statusText: e.statusText, mt: e.mt,
+      id, modifiedBy: e.modifiedBy, url: e.url, m: e.m, ty: e.ty, s: e.s, statusText: e.statusText, mt: e.mt,
       st: e.st === 'done' ? undefined : e.st, err: e.err, c: e.c, sz: e.sz, transferSize: e.transferSize,
       ms: e.ms, timing: e.timing, proto: e.proto, ip: e.ip, tls: e.tls,
       redirectFrom: e.redirectFrom, redirectTo: e.redirectTo, handshake: e.handshakeRequestId,

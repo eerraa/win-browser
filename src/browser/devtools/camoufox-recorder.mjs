@@ -236,6 +236,7 @@ export class CamoufoxRecorder {
         id: this.#recording.nextRequestId(), key, source: 'juggler', session: sessionId, requestId: key,
         url: clip(redactURL(params.url), L.storedURL),
         m: clip(params.method || 'GET', 20),
+        modifiedBy: params.modifiedBy,
         ty: resource,
         st: 'run', t0: now / 1000, wall: now,
         reqHeaders: redactHeaders(headers),

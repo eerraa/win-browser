@@ -1,44 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { once } from 'node:events';
+import { trafficFixture } from '../fixtures/traffic.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { bounded } from '../../src/shared/async.mjs';
 import { camoufoxExecutable } from '../../src/shared/paths.mjs';
+import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
+import { cancelPageInterception } from '../../src/browser/camoufox/traffic-fence.mjs';
 import { CamoufoxHost } from '../../src/browser/camoufox/host.mjs';
 import { CamoufoxProcess } from '../../src/browser/camoufox/juggler.mjs';
 
 test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held request from disabling interception', { timeout: 60000 }, async t => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'wb-cfx-live-'));
-  const server = http.createServer((req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (req.url === '/sample') {
-      received++;
-      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('original sample');
-    } else {
-      res.writeHead(200, { 'Content-Type': 'text/html' }).end(
-        '<button onclick="fetch(\'/sample\').then(r=>r.text()).then(t=>document.querySelector(\'p\').textContent=t).catch(()=>document.querySelector(\'p\').textContent=\'cancelled\')">Read sample</button><p>ready</p>');
-    }
-  });
-  let host, browserProcess, ownerSession, received = 0;
+  const site = await trafficFixture();
+  let host, browserProcess, ownerSession, rdp;
+  const targets = new Map();
   t.after(async () => {
     try { await host?.close(); } finally {
-      if (server.listening) await new Promise(resolve => server.close(resolve));
+      await site.close();
       await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
     }
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const url = 'http://127.0.0.1:' + server.address().port;
+  const url = site.origin;
   const runtime = camoufoxExecutable(process.cwd());
   const held = [];
   let next;
   host = new CamoufoxHost({ dataDir, executablePath: runtime.executablePath, headless: true,
-    enableRdp: false, onRevokeConnection() {}, createProcess(options) {
+    enableRdp: true, createRdp(port) { rdp = new FirefoxRdpClient(port); return rdp; }, onRevokeConnection() {}, createProcess(options) {
       browserProcess = new CamoufoxProcess({ ...options, executablePath: runtime.executablePath });
       browserProcess.on('message', (method, params, session) => {
+        if (method === 'Browser.attachedToTarget') targets.set(params.sessionId, params.targetInfo.targetId);
         if (method !== 'Network.requestWillBeSent') return;
         if (params.url === url + '/target') ownerSession = session;
         if (!params.isIntercepted) return;
@@ -89,10 +81,10 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
     base64body: Buffer.from('replacement sample').toString('base64') }, ownerSession);
   await first.action;
   await waitText(target, 'replacement sample');
-  assert.equal(received, 0);
+  assert.equal(site.received, 0);
   await click(control);
   await waitText(control, 'original sample');
-  assert.equal(received, 1);
+  assert.equal(site.received, 1);
   assert.equal(held.length, 1);
 
   const cancelled = await startHeld();
@@ -100,7 +92,7 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
   await browserProcess.send('Network.abortInterceptedRequest', { requestId: cancelled.requestId, errorCode: 'NS_BINDING_ABORTED' }, ownerSession);
   await intercept(false);
   await cancelled.action.catch(() => {});
-  assert.equal(received, 1);
+  assert.equal(site.received, 1);
   assert.equal(host.triggerControlBarAction('resume', target.tabId), true);
   await waitReady(target);
   await waitText(target, 'cancelled');
@@ -113,5 +105,60 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
   assert.equal(host.triggerControlBarAction('resume', target.tabId), true);
   await waitReady(target);
   await waitText(target, 'original sample');
-  assert.equal(received, 2);
+  assert.equal(site.received, 2);
+
+  await intercept(true);
+  const fenced = await startHeld();
+  assert.equal(host.triggerControlBarAction('stop-automation', target.tabId), true);
+  await cancelPageInterception(rdp, targets.get(ownerSession));
+  await fenced.action.catch(() => {});
+  assert.equal(host.triggerControlBarAction('resume', target.tabId), true);
+  await waitReady(target);
+  await waitText(target, 'cancelled');
+  assert.equal(site.received, 2);
+});
+
+test('fixture traffic through the host marks only the synthetic response and expires across Stop', { timeout: 60000 }, async t => {
+  const site = await trafficFixture();
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'wb-cfx-live-'));
+  const host = new CamoufoxHost({ dataDir, executablePath: camoufoxExecutable(process.cwd()).executablePath,
+    headless: true, trafficEndpoint: site.endpoint, onRevokeConnection() {} });
+  t.after(async () => {
+    try { await host.close(); } finally {
+      await site.close();
+      await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+  const caller = { sessionId: 'fixture', callId: 'fixture-live', signal: new AbortController().signal, assertLive() {} };
+  const browse = args => host.execute(args, caller);
+  const { sessionId } = await browse({ action: 'create_session', name: 'fixture' });
+  const open = () => browse({ action: 'open', sessionId, url: site.origin });
+  const a = await open(), b = await open();
+  const read = async (tab, expected) => {
+    const view = await browse({ action: 'observe', tabId: tab.tabId, mode: 'full' });
+    const ref = view.text.match(/(e\d+) button "Read sample"/)[1];
+    await browse({ action: 'click', tabId: tab.tabId, ref });
+    const result = await browse({ action: 'observe', tabId: tab.tabId, mode: 'full', wait: { text: expected } });
+    assert.ok(result.text.includes(expected), result.text);
+  };
+  const arm = tab => host.traffic({ action: 'arm', tabId: tab.tabId, body: 'replacement sample' }, caller);
+  const rule = await arm(a);
+  await read(b, 'original sample');
+  assert.equal(site.received, 1);
+  await read(a, 'replacement sample');
+  assert.equal(site.received, 1);
+  const rows = async tab => (await browse({ action: 'network', tabId: tab.tabId })).rows.filter(r => r.u.endsWith('/sample'));
+  assert.deepEqual((await rows(a))[0].modifiedBy, { ruleId: rule.ruleId, effect: 'fulfill', outcome: 'fulfilled' });
+  assert.equal((await rows(b))[0].modifiedBy, undefined);
+  await arm(a);
+  host.triggerControlBarAction('stop-automation', a.tabId);
+  await assert.rejects(arm(a), { code: 'AUTOMATION_PAUSED' });
+  host.triggerControlBarAction('resume', a.tabId);
+  const deadline = Date.now() + 5000;
+  while ((await browse({ action: 'list_tabs' })).tabs.find(t => t.tabId === a.tabId).paused) {
+    assert.ok(Date.now() < deadline, 'return timed out');
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  await read(a, 'original sample');
+  assert.equal(site.received, 2);
 });

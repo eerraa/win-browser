@@ -190,6 +190,7 @@ export class AutomationControl extends AutomationMode {
   }
 
   invalidate(p, reason) {
+    if (p.paused || !p.connected || !p.visible || p.presentation.mode !== 'automation') this.connection.traffic.invalidate(p);
     this.connection.analysis.invalidateExport(p);
     p.modelFresh = null;
     if (reason === 'handoff-draining') this.#beginPrivate(p);
@@ -220,6 +221,8 @@ export class AutomationControl extends AutomationMode {
     p.paused = reason;
     this.invalidate(p, 'handoff-draining');
     try {
+      await Promise.all([...this.connection.registry.pages.values()].filter(q => q.profile === p.profile && q.trafficRule)
+        .map(q => this.connection.traffic.disarm(q)));
       await p.driver.waitForIdle();
       await p.driver.setNativeMode(true);
       p.presentation.enterNative(reason, gen);
@@ -298,7 +301,11 @@ export class AutomationControl extends AutomationMode {
     const { action } = args;
     const p = this.connection.registry.owned(args.tabId, caller, signal, false);
     p.visible = action === 'show';
-    if (action === 'hide') { p.presentation.generation++; this.connection.refs.retireTab(p.id); }
+    if (action === 'hide') {
+      this.connection.traffic.invalidate(p);
+      p.presentation.generation++;
+      this.connection.refs.retireTab(p.id);
+    }
     else this.flashControlBar(p.id);
     const title = action === 'show' && p.presentation.mode === 'automation' ? p.currentTitle : '';
     return {

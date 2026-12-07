@@ -1,3 +1,4 @@
+import { validateTraffic } from '../shared/fixture-traffic.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
@@ -45,7 +46,7 @@ function awaitWithSignal(promise, signal) {
   });
 }
 
-export async function createGateway(root, data, { analysis = false } = {}) {
+export async function createGateway(root, data, { analysis = false, fixture = null } = {}) {
   const policy = await BrowserPolicy.load(root);
   const engine = engineMode() ?? policy.engine;
   const channel = randomUUID();
@@ -82,7 +83,7 @@ export async function createGateway(root, data, { analysis = false } = {}) {
     let startup = '', errors = '';
     const proc = spawn(path.join(root, 'bin', 'bridge.exe'), [flag], {
       cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_ANALYSIS: analysis ? '1' : '0' },
+      env: { ...process.env, WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_TRAFFIC_FIXTURE: fixture?.href ?? '', WB_ANALYSIS: analysis ? '1' : '0' },
     });
     child = proc;
     const procExit = new Promise(resolve => {
@@ -170,6 +171,15 @@ export async function createGateway(root, data, { analysis = false } = {}) {
   return {
     channel,
     engine,
+    async traffic(unchecked, signal) {
+      if (!fixture || engine !== 'camoufox') fail('UNSUPPORTED_ON_ENGINE', 'Traffic requires an enabled Camoufox registration', { requestedInputDispatched: false });
+      const args = validateTraffic(unchecked);
+      signal?.throwIfAborted();
+      if (ended()) throw connectionClosedError();
+      if (!started) fail('CLOSED_TAB', 'Open the fixture in a temporary session first', { requestedInputDispatched: false });
+      const current = await livePeer();
+      return current.request('call', { tool: 'traffic', args: { ...args, _channel: channel } }, { signal, timeoutMs: 15000 });
+    },
     async analyze(unchecked, signal) {
       if (!analysis) fail('INVALID_ARGUMENT', 'Unknown browser tool', { requestedInputDispatched: false });
       if (unchecked && Object.hasOwn(unchecked, '_lease')) {

@@ -14,6 +14,8 @@ import { PageRegistry } from './pages.mjs';
 import { PageActions } from './actions.mjs';
 import { PageObservation } from './observation.mjs';
 import { HostScripts } from './scripts.mjs';
+import { fixtureEndpoint } from '../../shared/fixture-traffic.mjs';
+import { FixtureTraffic } from './fixture-traffic.mjs';
 import { HostAnalysis } from './analysis.mjs';
 
 export class CamoufoxHost {
@@ -37,12 +39,14 @@ export class CamoufoxHost {
     automationModeSource = policy.explicitAutomationMode ? 'policy' : 'default',
     automationModePinned = undefined,
     automationPreferenceReason = null,
+    trafficEndpoint = fixtureEndpoint(),
     headless = false, enableRdp = true, locale = 'ko-KR',
     idleProfileTimeoutMs = undefined,
     createProcess = null, createRdp = null, createRunnerSandbox = null,
   }) {
     this.#connection.profiles = new ProfileSessions(this.#connection);
     this.#connection.registry = new PageRegistry(this.#connection);
+    this.#connection.traffic = new FixtureTraffic(this.#connection.registry, trafficEndpoint);
     this.#connection.actions = new PageActions(this.#connection);
     this.#connection.observation = new PageObservation(this.#connection);
     this.#connection.scripts = new HostScripts(this.#connection);
@@ -125,6 +129,10 @@ export class CamoufoxHost {
       tagNotDispatchedError(error, unchecked);
       throw error;
     }
+  }
+
+  traffic(unchecked, caller, signal) {
+    return this.#connection.traffic.execute(unchecked, caller, signal);
   }
 
   analyze(unchecked, caller, signal) {

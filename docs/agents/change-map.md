@@ -417,6 +417,10 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 - Keep: document the investigation workflow in both shipped READMEs; cover AC28–AC31 as in
   `testing.md` Analysis tests.
 
+## R27 Fixture traffic
+
+Keep `fixtureEndpoint`, the gateway and `FixtureTraffic.execute` in agreement on the registered endpoint and the caller. Exercise `cancelPageInterception` against the pinned engine whenever a protocol or lifecycle change affects Stop. Project `modifiedBy` through the recorder, investigations and cases. See `contracts.md` Fixture traffic.
+
 ## R25 Incident cases
 
 - Contract: `src/shared/analysis/contract.mjs` (`catalog`, `branches`, `CASE_LIMITS`,

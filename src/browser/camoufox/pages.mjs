@@ -122,7 +122,14 @@ export class PageRegistry {
     }
     if (sessionId) {
       const p = runtime.bySessionId.get(sessionId);
-      if (p && !p.closed) p.driver.onMessage(method, params);
+      if (p && !p.closed) {
+        if (method === 'Page.workerCreated') {
+          p.trafficWorkerSeen = true;
+          this.connection.traffic.invalidate(p);
+        }
+        const modifiedBy = method === 'Network.requestWillBeSent' ? this.connection.traffic.request(p, params) : undefined;
+        p.driver.onMessage(method, modifiedBy ? { ...params, modifiedBy } : params);
+      }
       else if (!p) {
         let queue = runtime.earlyMessages.get(sessionId);
         if (!queue) { queue = []; runtime.earlyMessages.set(sessionId, queue); }
@@ -164,6 +171,7 @@ export class PageRegistry {
       invalidate: reason => this.connection.control.invalidate(p, reason),
     });
     p.onInvestigationNavigation = () => {
+      this.connection.traffic.invalidate(p);
       this.connection.analysis.invalidate(p, { navigation: true });
     };
     p.onNavigated = url => {
@@ -316,6 +324,7 @@ export class PageRegistry {
     if (p.closed) return;
     if (!p.closedByAgent) this.signal(p, { kind: 'closed', closedTabId: p.id });
     p.closed = true;
+    this.connection.traffic.invalidate(p);
     p.connected = false;
     this.connection.analysis.invalidate(p);
     p.runtime?.rdp?.detachTab(p.id);

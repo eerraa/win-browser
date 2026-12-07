@@ -164,6 +164,7 @@ function networkRecord(snapshot, row, bodies) {
   const record = comparableRecord(row);
   return {
     id: row.id, kind: 'network', source: 'browser-recorded', layer: 'browser', snapshotId: snapshot.id,
+    ...(row.modifiedBy ? { modifiedBy: row.modifiedBy } : {}),
     url: row.url, method: row.method, status: row.status, state: row.state, resource: row.resource, type: row.type,
     protocol: row.protocol, wall: row.wall, elapsed: row.elapsed, timings: row.timings, provenance: row.provenance,
     correlation: row.correlation, errorSignals: row.errorSignals, requestHeaders: row.requestHeaders, responseHeaders: row.responseHeaders,
@@ -485,6 +486,9 @@ export class Cases {
         procedureDigest: run.procedureDigest, targets: [], console: [], logs: [] };
       const snapshot = sources.find(item => item.id === run.snapshotId);
       if (!snapshot) return base;
+      if (snapshot.simulated || snapshot.network.some(row => row.modifiedBy)) {
+        fail('SIMULATED_TRAFFIC', 'A fixture-modified attempt cannot confirm an original server fault');
+      }
       const previous = ordered.filter(item => item.tabId === snapshot.tabId && item.capturedMono < snapshot.capturedMono).at(-1);
       const fromNetwork = previous?.sequence.network ?? -Infinity;
       const fromConsole = previous?.sequence.console ?? -Infinity;
