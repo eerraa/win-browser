@@ -151,17 +151,21 @@ test('FirefoxRdpTransport frames length-prefixed UTF-8 packets, matches replies,
 
   const sock2 = new PassThrough();
   const origWrite2 = sock2.write.bind(sock2);
+  let currentActor = 'con0';
+  const attempted = [];
   sock2.write = chunk => {
     const text = chunk.toString('utf8');
     const json = JSON.parse(text.slice(text.indexOf(':') + 1));
     if (json.type === 'getProcess') {
       origWrite2(frame({ from: 'root', processDescriptor: { actor: 'proc0' } }));
     } else if (json.type === 'getTarget') {
-      origWrite2(frame({ from: 'proc0', process: { consoleActor: 'con0' } }));
+      origWrite2(frame({ from: 'proc0', process: { consoleActor: currentActor } }));
     } else if (json.type === 'evaluateJSAsync') {
-      origWrite2(
-        frame({ from: 'con0', resultID: 'fast-1' })
-        + frame({ from: 'con0', type: 'evaluationResult', resultID: 'fast-1', result: 42 }),
+      attempted.push([json.to, json.text]);
+      if (json.to !== currentActor) origWrite2(frame({ from: json.to, error: 'noSuchActor' }));
+      else origWrite2(
+        frame({ from: currentActor, resultID: 'fast-1' })
+        + frame({ from: currentActor, type: 'evaluationResult', resultID: 'fast-1', result: 42 }),
       );
     }
     return true;
@@ -171,6 +175,12 @@ test('FirefoxRdpTransport frames length-prefixed UTF-8 packets, matches replies,
   origWrite2(frame({ from: 'root', applicationType: 'browser', traits: {} }));
   assert.equal(await connectP, true);
   assert.equal(await client.chromeEval('42', 1000), 42);
+  currentActor = 'con1';
+  assert.equal(await client.chromeRead('42'), 42);
+  currentActor = 'con2';
+  await assert.rejects(client.chromeEval('mutate()'), { rdpError: 'noSuchActor' });
+  assert.equal(await client.chromeRead('42'), 42);
+  assert.deepEqual(attempted, [['con0', '42'], ['con0', '42'], ['con1', '42'], ['con1', 'mutate()'], ['con2', '42']]);
   client.close();
 });
 

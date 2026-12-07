@@ -119,7 +119,7 @@ export class FirefoxRdpTransport extends EventEmitter {
         if (idx >= 0) {
           const [item] = this.#pending.splice(idx, 1);
           clearTimeout(item.timer);
-          if (msg.error) item.reject(new Error(`${msg.error}: ${msg.message ?? ''}`.trim()));
+          if (msg.error) item.reject(Object.assign(new Error(`${msg.error}: ${msg.message ?? ''}`.trim()), { rdpError: msg.error }));
           else item.resolve(msg);
           if (this.#closed || this.#buffer !== tail) return;
           continue;
@@ -756,11 +756,24 @@ export class FirefoxRdpClient {
   async chromeEval(text, timeoutMs = 4000) {
     const consoleActor = await this.#ensureChromeConsole();
     if (!consoleActor) throw new Error('Firefox parent chrome console unavailable');
-    const msg = await this.#evalConsole(consoleActor, text, { eager: false, timeoutMs });
+    let msg;
+    try {
+      msg = await this.#evalConsole(consoleActor, text, { eager: false, timeoutMs });
+    } catch (error) {
+      if (error.rdpError === 'noSuchActor' && this.#chromeConsoleActor === consoleActor) this.#chromeConsoleActor = null;
+      throw error;
+    }
     if (msg.hasException || msg.exception) {
       throw new Error(msg.exceptionMessage || 'Firefox chrome evaluation failed');
     }
     return msg.result;
+  }
+
+  async chromeRead(text, timeoutMs = 4000) {
+    try { return await this.chromeEval(text, timeoutMs); } catch (error) {
+      if (error.rdpError !== 'noSuchActor') throw error;
+      return this.chromeEval(text, timeoutMs);
+    }
   }
 
   close() {

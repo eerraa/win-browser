@@ -199,7 +199,7 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
     try {
       await browse({ action: 'close_tab', tabId: target.tabId });
       await closingAction;
-      await waitForAnalysis(() => rdp.chromeEval(`!${readTarget}.fixtureCloseProbe[Symbol.for('win-browser.fixture-response-break')]`),
+      await waitForAnalysis(() => rdp.chromeRead(`!${readTarget}.fixtureCloseProbe[Symbol.for('win-browser.fixture-response-break')]`),
         'response hook removed from destroyed target before expiry', 2000);
       assert.equal(site.received, beforeExpiry + 2);
     } finally { await rdp.chromeEval(`delete ${readTarget}.fixtureCloseProbe`); }

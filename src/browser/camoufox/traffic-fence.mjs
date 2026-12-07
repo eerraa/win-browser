@@ -174,7 +174,7 @@ export async function watchFixtureResponse(rdp, targetId, requestId, endpoint, e
 }
 
 export async function fixtureResponseHeld(rdp, targetId, requestId) {
-  const held = await rdp.chromeEval(`(() => {
+  const held = await rdp.chromeRead(`(() => {
     const { TargetRegistry } = ChromeUtils.importESModule('resource://gre/modules/juggler/TargetRegistry.js');
     const { PageNetwork } = ChromeUtils.importESModule('resource://gre/modules/juggler/NetworkObserver.js');
     const target = TargetRegistry.instance().targets().find(t => t.id() === ${JSON.stringify(targetId)});
