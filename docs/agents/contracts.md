@@ -95,6 +95,8 @@ Actions `console`, `network`, `inspect`, `performance`. Reasons: D11.
 - Recording is passive (no cache disabling, interception, pause, emulation or debugger), so evidence shows the page without the agent; features that change this are separate actions that mark their evidence and keep observation, Stop and handoff working. Page and iframe sessions record before the target runs, workers after startup release (console replayed, earliest requests may be missed); best effort, never failing, fencing or delaying target setup.
 - Camoufox records worker requests once, records a beacon whose 2xx–3xx status preceded the engine's failure report as `done`, tags the WebSocket upgrade HTTP entry `ws-handshake` and returns a bounded redacted frame transcript via `body:true`, under the same rules.
 
+Exact case-insensitive field names in the registration's `WB_MASK_FIELDS` (up to 16 comma-separated names of 1–64 ASCII letters, digits, dots, hyphens and underscores) extend HTTP header and JSON key masks, including query fields, correlation headers and structured error codes. Unstructured body text and error excerpts are withheld while custom masks are active. Derived protocol measurements such as MIME type, byte length and status retain their meanings. Imported library reports have unknown capture policy, so a registration with custom masks can verify their integrity but cannot open their contents. Rules concern captured traffic. Page DOM, script results and operator-supplied evidence have separate contracts.
+
 ## Analysis
 
 Opt-in tool `analyze`; calls and arguments: `analysisSchema`, `analysisHelp`. Reasons: D36–D46.

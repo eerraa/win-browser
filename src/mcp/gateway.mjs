@@ -7,6 +7,7 @@ import net from 'node:net';
 import { RpcPeer } from '../shared/rpc.mjs';
 import { bounded } from '../shared/async.mjs';
 import { fail, validateArgs } from '../shared/contract.mjs';
+import { inspectionRegistration } from '../shared/inspection-policy.mjs';
 import { analysisCapabilities, analysisHelp, assertAnalysisEngine, isReportRead, validateAnalysisArgs } from '../shared/analysis/contract.mjs';
 import { openReport, readReport, reportRecord, verifyReport } from '../shared/analysis/case-report.mjs';
 import { automationMode, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
@@ -83,7 +84,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
     let startup = '', errors = '';
     const proc = spawn(path.join(root, 'bin', 'bridge.exe'), [flag], {
       cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_TRAFFIC_FIXTURE: fixture?.href ?? '', WB_ANALYSIS: analysis ? '1' : '0' },
+      env: { ...process.env, WB_INSPECTION: inspectionRegistration.enabled ? '1' : '0', WB_MASK_FIELDS: inspectionRegistration.fields.join(','), WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_TRAFFIC_FIXTURE: fixture?.href ?? '', WB_ANALYSIS: analysis ? '1' : '0' },
     });
     child = proc;
     const procExit = new Promise(resolve => {
@@ -202,6 +203,9 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
         if (!report) {
           fail('REPORT_UNAVAILABLE', 'Unknown report. Read reports of this connection or copy the report folder to WB_DATA_DIR/analysis-library',
             { requestedInputDispatched: false });
+        }
+        if (report.location === 'library' && inspectionRegistration.fields.length && args.op !== 'verify') {
+          fail('REPORT_UNAVAILABLE', 'Imported reports have an unknown capture masking policy');
         }
         if (args.action === 'get') return reportRecord(report.files, args.id);
         return args.op === 'verify' ? verifyReport(report.files, report.location) : openReport(report.files, report.location);

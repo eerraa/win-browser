@@ -1,3 +1,5 @@
+import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
+
 const REDACT_LIMITS = Object.freeze({
   storedURL: 2000,
   header: 256,
@@ -7,6 +9,8 @@ const REDACT_LIMITS = Object.freeze({
 
 const SENSITIVE_HEADER = /^(?:cookie|set-cookie|authorization|proxy-authorization|dpop)$|token|secret|api[-_]?key|key$|session|passw|credential|csrf|xsrf|auth|signature|ticket|jwt|assertion|saml/i;
 const SENSITIVE_FIELD = /pass|pwd|^pw$|secret|token|auth|session|otp|cvv|cvc|card.?(?:num|no)|credential|api.?key|access.?key|private.?key|signature|ssn|jwt|assertion|saml|ticket|(?:^|[-_.])(?:key|code|state|sig|nonce)$|^(?:key|code|state|sig|nonce)[-_.]/i;
+const sensitiveField = name => SENSITIVE_FIELD.test(name) || inspectionRegistration.masks(name);
+const sensitiveHeader = name => SENSITIVE_HEADER.test(name) || inspectionRegistration.masks(name);
 const URL_HEADER = /^(?:location|content-location|referer)$/i;
 const SECRET_VALUE = /\b(Bearer|Basic|Digest|Negotiate)[ \t]{1,8}[\w.~+/=-]{1,4096}|(?<![\w.-])eyJ[\w-]{1,4096}\.[\w-]{1,4096}\.[\w-]{0,4096}/gi;
 const JWT_SHAPE = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
@@ -33,7 +37,7 @@ const secretValue = value => JWT_SHAPE.test(value) || /^(?:Bearer|Basic|Digest|N
 function redactParams(params) {
   let changed = false;
   for (const [key, value] of [...params]) {
-    if (value !== REDACTED && (SENSITIVE_FIELD.test(key) || secretValue(value))) {
+    if (value !== REDACTED && (sensitiveField(key) || secretValue(value))) {
       params.set(key, REDACTED);
       changed = true;
     }
@@ -69,8 +73,9 @@ function redactPairs(text) {
   let out = '', last = 0, match;
   KEY_VALUE.lastIndex = 0;
   while ((match = KEY_VALUE.exec(text))) {
-    if (!SENSITIVE_FIELD.test(match[2])) continue;
+    if (!sensitiveField(match[2])) continue;
     const start = KEY_VALUE.lastIndex;
+    if (text[start] === '{' || text[start] === '[') return out + text.slice(last, start) + REDACTED;
     const quote = text[start] === '"' || text[start] === "'" ? text[start] : '';
     let end = start + (quote ? 1 : 0);
     if (quote) {
@@ -107,7 +112,7 @@ export function redactHeaders(headers = {}) {
   const out = {};
   let budget = REDACT_LIMITS.headerBytes, omitted = 0;
   for (const [name, raw] of Object.entries(headers)) {
-    const value = SENSITIVE_HEADER.test(name) ? REDACTED
+    const value = sensitiveHeader(name) ? REDACTED
       : URL_HEADER.test(name) ? clip(redactURL(String(raw).slice(0, REDACT_LIMITS.storedURL), true), REDACT_LIMITS.header)
         : /^refresh$/i.test(name) ? redactClip(raw, REDACT_LIMITS.header, text => text.replace(/(url\s{0,8}=\s{0,8}['"]?)([^'"\s]{1,2048})/i,
           (_match, prefix, url) => `${prefix}${redactURL(url, true)}`))
@@ -123,7 +128,7 @@ export function redactHeaders(headers = {}) {
 const redactValue = value => typeof value === 'string' ? redactText(value)
   : Array.isArray(value) ? value.map(redactValue)
     : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
-      .map(([key, item]) => [key, SENSITIVE_FIELD.test(key) ? REDACTED : redactValue(item)]))
+      .map(([key, item]) => [key, sensitiveField(key) ? REDACTED : redactValue(item)]))
       : value;
 
 export function maskCompleteJson(text, maxBytes) {
@@ -148,7 +153,7 @@ function redactMultipart(text) {
     if (state === 'headers') { if (!line) state = 'value'; continue; }
     if (/^content-disposition:/i.test(line)) {
       const name = /(?:^|[;\s])name="([^"]{0,256})"/i.exec(line.slice(0, 1024))?.[1];
-      if (name !== undefined && SENSITIVE_FIELD.test(name)) state = 'headers';
+      if (name !== undefined && sensitiveField(name)) state = 'headers';
     }
   }
   return lines.join('\n');
@@ -158,8 +163,11 @@ export function redactBody(text, max) {
   const value = String(text ?? '');
   const trimmed = value.length <= REDACT_LIMITS.jsonParse ? value.trim() : '';
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    try { return clip(JSON.stringify(redactValue(JSON.parse(trimmed))), max); } catch {}
+    try { return clip(JSON.stringify(redactValue(JSON.parse(trimmed))), max); } catch {
+      if (inspectionRegistration.enabled || inspectionRegistration.fields.length) return REDACTED;
+    }
   }
+  if (inspectionRegistration.fields.length) return REDACTED;
   return redactClip(value, max, head => {
     const pairs = head.split('&');
     if (head.includes('=') && !/\s/.test(head) && pairs.every(pair => pair.indexOf('=') > 0)) {
@@ -167,7 +175,7 @@ export function redactBody(text, max) {
         const key = pair.slice(0, pair.indexOf('='));
         let name = key;
         try { name = decodeURIComponent(key.replace(/\+/g, ' ')); } catch {}
-        return SENSITIVE_FIELD.test(name) ? `${key}=${REDACTED}` : `${key}=${redactText(pair.slice(key.length + 1))}`;
+        return sensitiveField(name) ? `${key}=${REDACTED}` : `${key}=${redactText(pair.slice(key.length + 1))}`;
       }).join('&');
     }
     return redactText(/content-disposition:/i.test(head) ? redactMultipart(head) : head);

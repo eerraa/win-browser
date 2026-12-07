@@ -48,7 +48,7 @@ export async function responseBody(driver, entry, limit, signal, { jsonOnly = fa
     try { reply = await driver.jugglerResponseBody(entry.requestId, signal); }
     catch (error) {
       signal?.throwIfAborted();
-      fail('BODY_UNAVAILABLE', `The browser no longer holds this response body (bounded buffer, redirect or empty body): ${error.message}`);
+      fail('BODY_UNAVAILABLE', 'The browser no longer holds this response body (bounded buffer, redirect or empty body)');
     }
     if (reply.evicted) fail('BODY_UNAVAILABLE', 'The response body was evicted from the browser buffer');
     const bytes = Buffer.from(reply.base64body ?? '', 'base64');
@@ -65,7 +65,7 @@ export async function responseBody(driver, entry, limit, signal, { jsonOnly = fa
   try { reply = await driver.devtoolsCommand('Network.getResponseBody', { requestId: entry.requestId }, entry.session, signal); }
   catch (error) {
     signal?.throwIfAborted();
-    fail('BODY_UNAVAILABLE', `The browser no longer holds this response body (bounded buffer, redirect or empty body): ${error.message}`);
+    fail('BODY_UNAVAILABLE', 'The browser no longer holds this response body (bounded buffer, redirect or empty body)');
   }
   const bytes = reply.base64Encoded ? Buffer.from(reply.body, 'base64') : null;
   const size = bytes ? bytes.length : Buffer.byteLength(reply.body);

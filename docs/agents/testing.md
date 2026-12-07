@@ -11,8 +11,8 @@ procedure changes.
 
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
-| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 44 | `node_modules` | no |
-| `npm run test:browser` | the 15 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 269 | `node_modules` | no |
+| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 45 | `node_modules` | no |
+| `npm run test:browser` | the 16 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 270 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (15 files) | 21 (12 Electron, 9 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 31 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
@@ -22,6 +22,7 @@ procedure changes.
 - A pinned-engine test verifies timer release with no host release command and checks the request-specific receipt. Closing a tab with a held response removes the hook from the destroyed target before the timer expires. For response breakpoints, check the page is waiting for headers after one server receipt. Packaged MCP checks the original status, the snapshot’s rule ID and disposition, release on toolbar Stop and sibling handoff, and the final receipt count.
 - For edits, assert the page status, label and UTF-8 body, the sample cookie on a follow-up fixture read, the exact data request count and the original status and modified fields in a snapshot. Stop and sibling handoff deliver original fixture values. Withhold the edit acknowledgement, check the uncertain fields in a snapshot and verify cleanup recovers its receipt. Reject a mismatched Content-Length and unrelated request or response cookies on the pinned engine.
 - Check the selected replay language at the server. For fixture HEAD reads, compare the server’s method and receipt count with the browser record and the two linked snapshot records. Verify a GET without HEAD permission remains available for GET after a refused HEAD.
+- The `inspection-masks` unit sets exact-name registration masks before importing the recorder projection modules.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the
   high-bit scan fixture; it never raises a prompt or injects a key.

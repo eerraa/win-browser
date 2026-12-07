@@ -248,6 +248,8 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 ---
 
+MCP 등록에 `WB_MASK_FIELDS=x-customer,account`를 지정하면 해당 HTTP 헤더와 JSON 필드가 가려집니다. 필드 규칙을 설정하면 비구조화 본문도 숨깁니다.
+
 ## 안전 모델 및 설정
 
 - **기본 `standard` 모드**: 비밀번호·OTP·카드번호 등 민감한 입력 칸에 에이전트가 비어 있지 않은 값을 입력하려 하면 `SENSITIVE_INPUT_REFUSED`로 거부하고, 민감한 값이 화면에 있는 동안 `evaluate`/`console(expression)`도 `SENSITIVE_PRESENT`로 차단합니다. 로그인·CAPTCHA·2FA는 `handoff`로 사람이 직접 처리합니다.

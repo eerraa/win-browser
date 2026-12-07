@@ -2,6 +2,8 @@ import { ANALYSIS_LIMITS } from '../../shared/analysis/contract.mjs';
 import { maskCompleteJson, redactClip, redactInvestigationText, redactText } from '../common/redact.mjs';
 import { DEVTOOLS_LIMITS } from './limits.mjs';
 
+import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
+
 const L = DEVTOOLS_LIMITS;
 const A = ANALYSIS_LIMITS;
 
@@ -47,7 +49,7 @@ export function exportHttp(e, url, bodies, sharedRevision) {
 
 export function evidenceHeaders(headers) {
   return Object.fromEntries(['content-type', 'content-encoding', 'cache-control']
-    .map(name => [name, header(headers, name)]).filter(([, value]) => value !== undefined)
+    .map(name => [name, inspectionRegistration.masks(name) ? undefined : header(headers, name)]).filter(([, value]) => value !== undefined)
     .map(([name, value]) => [name, redactClip(value, L.header, redactInvestigationText)]));
 }
 
@@ -68,6 +70,7 @@ function challengeOf(raw) {
   const scheme = /^\s*([A-Za-z][A-Za-z0-9._~+/-]{0,31})/.exec(text)?.[1];
   const out = scheme ? { scheme } : {};
   for (const match of text.matchAll(/(?:^|[\s,])(error|error_description|realm)\s{0,4}=\s{0,4}(?:"([^"]{0,300})"|([^\s,"]{1,300}))/gi)) {
+    if (inspectionRegistration.masks(match[1])) continue;
     out[match[1].toLowerCase()] = redactClip(match[2] ?? match[3], 200, redactInvestigationText);
   }
   return out;
@@ -78,7 +81,7 @@ function correlationOf(headers) {
   let budget = CORRELATION_BYTES;
   for (const [rawName, raw] of Object.entries(headers ?? {})) {
     const name = rawName.toLowerCase();
-    if (!CORRELATION_HEADERS.has(name) || Object.hasOwn(out, name)) continue;
+    if (inspectionRegistration.masks(name) || !CORRELATION_HEADERS.has(name) || Object.hasOwn(out, name)) continue;
     const value = name === 'www-authenticate' ? challengeOf(raw) : redactClip(raw, 256, redactInvestigationText);
     const size = name.length + JSON.stringify(value).length;
     if (size > budget) continue;
@@ -104,7 +107,7 @@ export function oauthOf(...values) {
     if (!params.has('error')) continue;
     const out = {};
     for (const name of ['error', 'error_description', 'error_uri']) {
-      if (params.has(name)) out[name] = redactClip(params.get(name), 200, redactInvestigationText);
+      if (!inspectionRegistration.masks(name) && params.has(name)) out[name] = redactClip(params.get(name), 200, redactInvestigationText);
     }
     return out;
   }
@@ -118,6 +121,7 @@ export function errorCodesOf(text) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const codes = [];
   const take = (path, item) => {
+    if (path.some(inspectionRegistration.masks)) return;
     if ((Number.isInteger(item) && item >= 0 && item <= 99999) || (typeof item === 'string' && CODE_VALUE.test(item))) {
       codes.push({ path: '/' + path.join('/'), value: item });
     }
@@ -132,6 +136,7 @@ export function errorCodesOf(text) {
 }
 
 export function textExcerpt(raw, max) {
+  if (inspectionRegistration.fields.length) return '';
   const input = String(raw ?? '').slice(0, 65536);
   const lower = input.toLowerCase();
   let text = '';

@@ -250,6 +250,8 @@ Electron supports the tab-based HTTP report and reports investigation as
 
 ---
 
+Use `WB_MASK_FIELDS=x-customer,account` on the MCP registration to mask additional HTTP headers and JSON fields. Unstructured bodies are withheld when field rules are set.
+
 ## Safety Model & Configuration
 
 - **Default `standard` mode**: Password, OTP, card, and other sensitive inputs refuse non-empty agent `fill`/`type` (`SENSITIVE_INPUT_REFUSED`), and `evaluate`/`console(expression)` are blocked whenever secrets are present (`SENSITIVE_PRESENT`). Use `handoff` for sensitive sign-ins, CAPTCHA, and 2FA.
