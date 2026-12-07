@@ -97,6 +97,8 @@ Actions `console`, `network`, `inspect`, `performance`. Reasons: D11.
 
 Exact case-insensitive field names in the registration's `WB_MASK_FIELDS` (up to 16 comma-separated names of 1–64 ASCII letters, digits, dots, hyphens and underscores) extend HTTP header and JSON key masks, including query fields, correlation headers and structured error codes. Unstructured body text and error excerpts are withheld while custom masks are active. Derived protocol measurements such as MIME type, byte length and status retain their meanings. Imported library reports have unknown capture policy, so a registration with custom masks can verify their integrity but cannot open their contents. Rules concern captured traffic. Page DOM, script results and operator-supplied evidence have separate contracts.
 
+Inspection entity projection accepts complete bodies up to 16 KiB (2 KiB for retained requests). JSON masking preserves whitespace, duplicate keys and numeric lexemes, including integers outside the JavaScript safe range. `entity-bytes` identifies an exact retained UTF-8 entity, and `projected-utf8` identifies display encoding. Binary decoders expose schema-free Protobuf field numbers, wire types and lengths, gRPC message framing, and MessagePack container and leaf types. Compressed gRPC messages expose length only. Complete SSE events, Socket.IO event/ack packets and record-separated SignalR JSON use masked message values. JWT metadata includes an allowlisted algorithm and claim count. Diagnostics use fixed statuses on malformed, oversized and unsupported data.
+
 ## Analysis
 
 Opt-in tool `analyze`; calls and arguments: `analysisSchema`, `analysisHelp`. Reasons: D36–D46.

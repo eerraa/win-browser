@@ -78,6 +78,8 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 
 ## Module map
 
+`src/browser/devtools/inspection-entity.mjs` projects complete HTTP entities and preserves JSON source spans. `message-codecs.mjs` bounds framing and nested message decoding.
+
 ### `src/mcp/`, `src/companion/`, `src/setup/`
 
 | Path | Role | Key symbols |
