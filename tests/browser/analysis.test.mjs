@@ -5,6 +5,8 @@ import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { TextWriter, Uint8ArrayReader, ZipReader } from '@zip.js/zip.js/lib/zip-core-native.js';
+import { importSaz } from '../../src/browser/analysis/saz-import.mjs';
 import { AnalysisExporter } from '../../src/browser/analysis/export.mjs';
 import { DevToolsRecorder } from '../../src/browser/devtools/recorder.mjs';
 import { PrivacyWindows } from '../../src/browser/devtools/privacy.mjs';
@@ -287,4 +289,30 @@ test('analysis rejects junctions and maintains per-connection limits through loc
   for (let i = 1; i < limits.exportsPerConnection; i++) await run();
   assert.equal((await fs.readdir(paths.analysis)).length, limits.exportsPerConnection - 1);
   await assert.rejects(run(), { code: 'ANALYSIS_LIMIT' });
+});
+
+test('projected SAZ identifies its HTTP rendering, reopens projected targets and preserves missing responses', async t => {
+  const { root, run, recorder } = await setup(t);
+  req(recorder, 'done', { method: 'POST', postData: ok });
+  finish(recorder, 'done', { status: 201 });
+  req(recorder, 'failed');
+  recorder.record('Network.loadingFailed', { requestId: 'failed', errorText: 'failed', timestamp: 2 });
+  const bundle = await run({ ...configuredReport, format: 'saz' });
+  const dir = path.join(root, bundle.directory);
+  const manifest = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json')));
+  assert.ok(manifest.files.includes('session.saz'));
+  const bytes = await fs.readFile(path.join(dir, 'session.saz'));
+  const rows = await importSaz(bytes);
+  assert.deepEqual(rows.map(row => row.fields), [{ method: 'POST', url: 'https://example.test/done', status: 201 },
+    { method: 'GET', url: 'https://example.test/failed', status: null }]);
+  const reader = new ZipReader(new Uint8ArrayReader(bytes), { useWebWorkers: false });
+  try {
+    const files = new Map();
+    for await (const entry of reader.getEntriesGenerator()) files.set(entry.filename, await entry.getData(new TextWriter()));
+    assert.ok(!files.has('raw/002_s.txt'));
+    assert.ok([...files.values()].every(text => !text.includes(canary)));
+    assert.match(files.get('raw/001_c.txt'), /fixture text/);
+    assert.match(files.get('raw/001_m.xml'), /Projected HAR/);
+    assert.equal(JSON.parse(files.get('win-browser.json')).sessions[0].protocol, 'h2');
+  } finally { await reader.close(); }
 });

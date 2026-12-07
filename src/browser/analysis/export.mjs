@@ -8,6 +8,7 @@ import { sealReport, verifyReport } from '../../shared/analysis/case-report.mjs'
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { connectionPaths } from '../../shared/paths.mjs';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
+import { exportSaz } from './saz-export.mjs';
 import { responseBody } from '../devtools/reads.mjs';
 
 const OMISSION_CODES = ['disabled', 'unsupported-type', 'too-large', 'unavailable', 'invalid-json'];
@@ -302,6 +303,11 @@ export class AnalysisExporter {
       if (selected) files['evidence.json'] = `${JSON.stringify({ ...selected.index,
         network: selected.entries.map(row => ({ id: row.id, harId: ids.get(row.id), provenance: row.provenance })),
       })}\n`;
+      if (args.format === 'saz') {
+        files['session.saz'] = await exportSaz(har, check, signal);
+        manifest.files.push('session.saz');
+        files['manifest.json'] = JSON.stringify(manifest) + '\n';
+      }
       if (Object.values(files).reduce((total, text) => total + Buffer.byteLength(text), 0) > L.bundleBytes) {
         fail('ANALYSIS_LIMIT', 'Serialized analysis bundle exceeds the size limit');
       }

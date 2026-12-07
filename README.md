@@ -261,6 +261,8 @@ To inspect an external client's requests to a local HTTP server, run `bin\bridge
 
 To password-protect an existing HAR or SAZ (up to 32 MiB), use a terminal with a password prompt. In PowerShell 7 run `Read-Host -MaskInput | & .\bin\bridge.exe --archive seal trace.har trace.zip`. To restore the original bytes run `Read-Host -MaskInput | & .\bin\bridge.exe --archive open trace.zip restored.har` with the same password. The destination must be new and its filesystem must support hard links. Substitute `.saz` for a Fiddler archive.
 
+Add `"format":"saz"` to an `analyze` report export to include `session.saz`. Fiddler reads these HTTP/1.1 representations of the projected HAR. Session comments identify the rendering, and `win-browser.json` records omissions and the engine-reported protocol.
+
 For Fiddler sessions, place an unencrypted SAZ in `analysis-inbox/<slug>.saz` and call `analyze` with `{"action":"attach","caseId":"…","saz":"<slug>"}`. Use the returned IDs to read the session method, projected target, status, original archive digest and numeric session ID.
 
 Set `WB_HANDOFF_HTTP=1` on a registration to record up to 32 HTTP outcomes per tab while the person has control. The toolbar shows the setting. After returning control, call `browse` with `{"action":"network","tabId":"t1"}` to see the original observed method and status (or failure) in `handoffHttp`. Stop suspends this collection. URLs, credentials and bodies from handoff stay private.

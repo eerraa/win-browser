@@ -21,7 +21,7 @@ export const CASE_LIMITS = Object.freeze({
 const catalog = Object.freeze({
   help: 'List the analysis actions.',
   status: 'Report the engine, companion state, capabilities and the local clock.',
-  report: 'op:"export" with tabId publishes a local HTTP report; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. op:"verify" and op:"open" read a report by reportId, including reports a person copied to analysis-library.',
+  report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. op:"verify" and op:"open" read a report by reportId, including reports a person copied to analysis-library.',
   snapshot: 'Copy owned Camoufox HTTP, WebSocket and console evidence. bodies:true adds masked JSON and error bodies, sources:true resolves local source maps. caseId keeps the snapshot in a case; run marks a reproduction attempt.',
   list: 'Page through network, websocket or console evidence in a snapshot. Search masked fields and captured JSON with filter.text. Network filters also include path, method, status, type, correlation, errorCode. Console also accepts level.',
   get: 'Read evidence by id from a snapshot, a case or a report. HTTP views: detail, requestShape, responseShape, requestBody, responseBody.',
@@ -34,7 +34,7 @@ const catalog = Object.freeze({
 });
 
 const electronCatalog = Object.freeze({
-  report: 'op:"export" with tabId publishes a local HTTP report. op:"verify" and op:"open" read a report by reportId.',
+  report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive. op:"verify" and op:"open" read a report by reportId.',
   get: 'Read evidence by id from a report (reportId).',
 });
 
@@ -76,8 +76,8 @@ const branch = (action, properties = {}, required = []) =>
 
 const branches = [
   branch('help'), branch('status'),
-  branch('report', { op: { const: 'export' }, bodies: optionalBoolean, tabId: id }, ['op', 'tabId']),
-  branch('report', { op: { const: 'export' }, bodies: optionalBoolean, snapshotId: id,
+  branch('report', { op: { const: 'export' }, format: { const: 'saz' }, bodies: optionalBoolean, tabId: id }, ['op', 'tabId']),
+  branch('report', { op: { const: 'export' }, format: { const: 'saz' }, bodies: optionalBoolean, snapshotId: id,
     evidenceIds: array(id, 1, INVESTIGATION_LIMITS.rows * 2) }, ['op', 'snapshotId', 'evidenceIds']),
   branch('report', { op: { const: 'publish' }, caseId, findings: array(finding, 1, CASE_LIMITS.findings),
     bodies: optionalBoolean }, ['op', 'caseId', 'findings']),

@@ -89,5 +89,6 @@ Real device: the package registered at the stable MCP install path on the user's
 | AC42 | C1 | Camoufox setup selects the pinned Windows or Linux x86_64 archive, checks its size and hash, validates entry paths and types before extraction, and reuses an intact runtime with the platform executable. | core `setup/camoufox`, `paths` | not verified |
 | AC43 | C16 | A packaged reverse proxy passes binary entities and repeated end-to-end response headers to an external client, counts bytes, distinguishes upstream failure from an upstream status and closes on stdin EOF. Premature responses stay incomplete. | core `reverse-http`; package `mcp` | not verified |
 | AC44 | C1, C16 | The operator archives a HAR or SAZ with a piped password and opens the authenticated original bytes in a new file. Wrong passwords, modified payloads, conflicting output names and mismatched session types leave the destination intact. | core `session-archive`; package `mcp` | not verified |
+| AC45 | C11, C15 | Optional SAZ export renders the projected HTTP data, labels reconstructed messages and omissions, and preserves unknown statuses across reopen. | unit `analysis`; package `mcp` on both engines | not verified |
 
 C10 governs every verification report (`testing.md` Rules) and has no criterion of its own.

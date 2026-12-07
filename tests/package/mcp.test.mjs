@@ -13,6 +13,7 @@ import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
+import { importSaz } from '../../src/browser/analysis/saz-import.mjs';
 import { sessionArchive } from '../fixtures/session-archive.mjs';
 import { inspectionFixture, verifyInspection } from '../fixtures/inspection.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
@@ -432,7 +433,9 @@ for (const engine of ['camoufox', 'electron']) {
       assert.equal(result.isError, false, textOf(result));
       return dataOf(result);
     }, engine);
-    const bundle = dataOf(await enabled.client.callTool({ name: 'analyze', arguments: { action: 'report', op: 'export', tabId, bodies: true } }));
+    const bundle = dataOf(await enabled.client.callTool({ name: 'analyze', arguments: { action: 'report', op: 'export', tabId, bodies: true, format: 'saz' } }));
+    const sessions = await importSaz(await readFile(path.join(context.directory, bundle.directory, 'session.saz')));
+    assert.ok(sessions.some(row => row.fields.method === 'POST' && row.fields.url?.endsWith('/public') && row.fields.status === 200));
     const har = await readFile(path.join(context.directory, bundle.directory, 'har.json'), 'utf8');
     assert.ok(!har.includes('PRIVATE_FIXTURE_F4'));
     assert.match(har, /redacted/);
