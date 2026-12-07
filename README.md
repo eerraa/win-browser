@@ -164,6 +164,8 @@ The `browse` MCP tool has 33 actions.
 
 To pause after the server responds, have the registered fixture send `X-WB-Fixture-Break: response` on a plain text or JSON response. Arm `traffic` with `{"action":"arm","tabId":"t1","effect":"break","phase":"response"}`. On the breakpoint signal, `browse network` shows the server status. Resolve with `continue` to deliver the original response. Stop, handoff and expiry also release it without another request.
 
+To edit a held response, the fixture also sends `X-WB-Fixture-Edit: data-v1`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. For example, resolve with `{"action":"resolve","tabId":"t1","ruleId":"rule1","effect":"edit","status":503,"label":"maintenance","body":"try later"}`. The page receives the new status, `X-WB-Fixture-Label` and body. For variable-length edits, serve the original as an uncompressed chunked response. A declared Content-Length requires a replacement of the same byte length. Bodies are UTF-8 text or JSON, up to 8192 bytes. To test cookie handling, the fixture can issue `Set-Cookie: wb_fixture_sample=baseline; Path=/sample; SameSite=Strict; HttpOnly` with its registered path in place of `/sample`. Set `sampleCookie` to `alternate` to change that sample cookie. A snapshot retains the server status and lists the edited fields under `modifiedBy`.
+
 If Firefox cannot confirm cancellation of a held fixture request, the network record shows an uncertain outcome. Resume checks the cancellation again before returning control to automation.
 
 Set `WB_TRAFFIC_FIXTURE` on a Camoufox registration to a data URL such as `http://127.0.0.1:8080/sample`. Open the fixture origin in a temporary session. Call `traffic` with `{"action":"arm","tabId":"t1","body":"under maintenance"}` to supply the next matching GET fetch or XHR in that tab. `browse network` shows the rule in `modifiedBy`. The rule expires after 30 seconds, on Stop or on handoff. Choose `effect:"delay"` with `delayMs` (1–3000), `effect:"close"` or `effect:"break"` to exercise those paths. After a breakpoint signal, call `traffic` with `action:"resolve"`, the tab and rule IDs, and `effect:"continue"`, `"close"` or `"fulfill"`.
@@ -274,7 +276,7 @@ For full details on persistent profiles, human handoff & return recovery, DevToo
 - Windows x64 only for now. macOS and Linux are planned and ship once they are verified on those systems.
 - File System Access API pickers (`showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`) are not supported; standard DOM `<input type="file">` uploads are supported (local drive paths only — UNC `\\server\share` paths are rejected).
 - `window.prompt()` works natively in Camoufox, but is unsupported in Electron 44.9.1 (`alert` and `confirm` work in both).
-- Agent DevTools records passively today. Pausing debuggers and breakpoints, request interception and modification, and cookie or storage value inspection are planned.
+- Agent DevTools records passively. The opt-in `traffic` tool handles request and response breakpoints for a registered local data fixture. JavaScript debugger stepping and raw cookie or storage inspection are planned.
 
 ---
 

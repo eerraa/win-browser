@@ -353,11 +353,16 @@ test('fixture traffic through the host marks only the synthetic response and exp
   assert.match((await originalResult()).text, /original sample/);
   const evidence = (await snapshotRows(a)).find(row => row.modifiedBy?.ruleId === ruleId);
   assert.deepEqual(evidence?.modifiedBy, { ruleId, effect: 'break', phase: 'response', outcome: 'released' });
+  const declined = await holdResponse();
+  await assert.rejects(traffic({ action: 'resolve', ruleId: declined, effect: 'edit', label: 'alternate' }),
+    { code: 'TRAFFIC_EDIT_DECLINED' });
+  assert.match((await originalResult()).text, /original sample/);
+  site.enableEdit();
   const stoppedResponse = await holdResponse();
   loseCancellationAck = true;
   host.triggerControlBarAction('stop-automation', a.tabId);
   await assert.rejects(armResponse(), { code: 'AUTOMATION_PAUSED' });
-  await waitForAnalysis(() => site.deliveries === 2, 'response released before its acknowledgement', 3000);
+  await waitForAnalysis(() => site.deliveries === 3, 'response released before its acknowledgement', 3000);
   host.triggerControlBarAction('resume', a.tabId);
   await waitForAnalysis(async () => (await state()).paused === 'return-failed', 'missing response release acknowledgement', 5000);
   loseCancellationAck = false;
@@ -365,9 +370,39 @@ test('fixture traffic through the host marks only the synthetic response and exp
   await waitForAnalysis(async () => !(await state()).paused, 'response breakpoint resume', 5000);
   assert.match((await originalResult()).text, /original sample/);
   assert.equal((await rows(a)).find(row => row.modifiedBy?.ruleId === stoppedResponse)?.modifiedBy.outcome, 'released');
-  assert.equal(site.received, 10);
+  assert.match((await originalResult()).text, /200 \/ original \/ original sample \/ baseline/);
+  assert.equal(site.received, 11);
+  const editing = await holdResponse();
+  const edited = await traffic({ action: 'resolve', ruleId: editing, effect: 'edit', status: 202,
+    label: 'alternate', body: '수정된 sample', sampleCookie: 'alternate' });
+  assert.equal(edited.outcome, 'edited');
+  const expected = '202 / alternate / 수정된 sample / alternate';
+  const changed = await browse({ action: 'observe', tabId: a.tabId, mode: 'full', wait: { text: expected } });
+  assert.ok(changed.text.includes(expected), changed.text);
+  assert.equal(site.received, 12);
+  assert.equal((await snapshotRows(a)).find(row => row.modifiedBy?.ruleId === editing).modifiedBy.outcome, 'edited');
+  const lost = await holdResponse();
+  loseCancellationAck = true;
+  await assert.rejects(traffic({ action: 'resolve', ruleId: lost, effect: 'edit', label: 'lost-ack' }),
+    { code: 'TRAFFIC_UNCERTAIN', replaySafe: false });
+  await assert.rejects(traffic({ action: 'resolve', ruleId: lost, effect: 'edit', label: 'again' }), { code: 'TRAFFIC_NOT_HELD' });
+  loseCancellationAck = false;
+  await traffic({ action: 'disarm' });
+  assert.equal((await snapshotRows(a)).find(row => row.modifiedBy?.ruleId === lost).modifiedBy.outcome, 'edited');
+  const recovered = await originalResult();
+  assert.match(recovered.text, /200 \/ lost-ack \/ original sample \/ baseline/);
+  site.enableEdit(true);
+  const fixed = await holdResponse();
+  await assert.rejects(traffic({ action: 'resolve', ruleId: fixed, effect: 'edit', body: 'too short', label: 'unused' }),
+    { code: 'TRAFFIC_EDIT_DECLINED' });
+  assert.match((await originalResult()).text, /200 \/ original \/ original sample \/ baseline/);
+  assert.equal((await rows(a)).find(row => row.modifiedBy?.ruleId === fixed)?.modifiedBy.outcome, 'declined');
+  const equalLength = await holdResponse();
+  assert.equal((await traffic({ action: 'resolve', ruleId: equalLength, effect: 'edit', body: 'modified sample' })).outcome, 'edited');
+  const fixedResult = await browse({ action: 'observe', tabId: a.tabId, mode: 'full', wait: { text: 'modified sample' } });
+  assert.match(fixedResult.text, /200 \/ original \/ modified sample \/ baseline/);
   await browse({ action: 'handoff', tabId: a.tabId });
-  assert.equal(site.received, 10);
+  assert.equal(site.received, 15);
 });
 
 test('registered fixture bandwidth limits only the selected data request', { timeout: 45000 }, async t => {

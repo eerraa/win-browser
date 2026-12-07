@@ -164,6 +164,8 @@ MCP 도구 `browse`가 33개 action을 제공합니다.
 
 서버가 응답한 뒤 페이지에서 읽기 전에 멈추려면 등록한 서버의 텍스트 또는 JSON 응답에 `X-WB-Fixture-Break: response` 헤더를 추가합니다. `traffic`에 `{"action":"arm","tabId":"t1","effect":"break","phase":"response"}`를 보냅니다. 중단 신호를 받으면 `browse network`에서 서버 상태 코드를 확인하고 `continue`로 원본을 전달합니다. Stop, 제어권 인계, 기한 만료 때도 서버에 다시 요청하지 않고 원본을 전달합니다.
 
+응답 편집을 허용하려면 서버가 `X-WB-Fixture-Edit: data-v1`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`를 함께 보내야 합니다. 중단점에서 `{"action":"resolve","tabId":"t1","ruleId":"rule1","effect":"edit","status":503,"label":"maintenance","body":"잠시 후 다시 시도하세요"}`를 보내면 페이지가 변경된 상태, `X-WB-Fixture-Label` 헤더와 본문을 받습니다. 본문은 최대 8192바이트의 UTF-8 텍스트 또는 JSON입니다. 길이도 바꾸려면 원본을 압축하지 않은 청크 응답으로 보내세요. Content-Length가 있으면 바이트 길이가 같아야 합니다. 쿠키를 시험하려면 서버가 `Set-Cookie: wb_fixture_sample=baseline; Path=/sample; SameSite=Strict; HttpOnly`를 보내고 `/sample`에는 등록 경로를 씁니다. `sampleCookie`를 `alternate`로 지정하면 이 샘플 쿠키의 값이 바뀝니다. 스냅샷에는 서버의 원래 상태 코드와 `modifiedBy`의 편집 필드 목록이 남습니다.
+
 Firefox에서 보류 요청의 취소를 확인하지 못하면 네트워크 기록에 `uncertain`이 표시됩니다. 도구 모음에서 Resume을 누르면 취소 여부를 다시 확인한 뒤 자동화로 돌아갑니다.
 
 Camoufox 등록에 `WB_TRAFFIC_FIXTURE`를 지정합니다. 값은 `http://127.0.0.1:8080/sample`처럼 포트와 데이터 경로를 포함한 주소입니다. 임시 세션에서 같은 출처의 페이지를 열고 `traffic`에 `{"action":"arm","tabId":"t1","body":"점검 중"}`을 보내면 해당 탭의 다음 GET fetch 또는 XHR 한 건에 대체 응답을 전달합니다. `browse network`에서 `modifiedBy`를 확인할 수 있습니다. 규칙은 30초 뒤 또는 Stop·제어권 인계 시 해제됩니다. 지연은 `effect:"delay"`와 `delayMs`(1~3000), 연결 취소는 `effect:"close"`, 요청 중단점은 `effect:"break"`로 지정합니다. 중단점 신호가 오면 `action:"resolve"`에 탭 ID, 규칙 ID와 `effect:"continue"`, `"close"`, `"fulfill"` 중 하나를 보냅니다.
@@ -272,7 +274,7 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 - 현재는 Windows x64 전용입니다. macOS와 Linux는 계획되어 있으며 해당 환경에서 검증한 뒤 제공합니다.
 - File System Access API(`showOpenFilePicker`, `showSaveFilePicker`, `showDirectoryPicker`)는 지원하지 않으며, 일반 DOM `<input type="file">` 업로드만 지원합니다(로컬 드라이브 경로만 허용, `\\서버\공유` UNC 경로 차단).
 - `window.prompt()`는 Camoufox에서 네이티브로 지원하지만 Electron 44.9.1에서는 지원하지 않습니다(`alert`/`confirm`은 양쪽 모두 지원).
-- 에이전트 개발자 도구는 현재 수동 기록만 합니다. 중단점·단계 실행, 요청 가로채기·변조, 쿠키·저장소 값 확인은 계획되어 있습니다.
+- 에이전트 개발자 도구는 트래픽을 수동으로 기록합니다. 선택 도구 `traffic`은 등록한 로컬 데이터 fixture의 요청과 응답에 중단점을 설정합니다. 자바스크립트 단계 실행과 쿠키·저장소 원본 값 검사는 후속 계획에 있습니다.
 
 ---
 

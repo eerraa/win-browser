@@ -29,11 +29,21 @@ export class FixtureTraffic {
         fail('TRAFFIC_NOT_HELD', 'No matching unresolved fixture breakpoint', { requestedInputDispatched: false });
       }
       if (rule.args.phase === 'response') {
-        if (args.effect !== 'continue') fail('INVALID_ARGUMENT', 'A response breakpoint releases the original response with continue');
-        await this.disarm(page);
-        if (rule.mark.outcome === 'uncertain') fail('TRAFFIC_UNCERTAIN', 'Original response release is unconfirmed', { replaySafe: false });
+        if (!['edit', 'continue'].includes(args.effect)) fail('INVALID_ARGUMENT', 'Resolve the original response with edit or continue');
+        const { action, tabId, ruleId, effect, ...fields } = args;
+        try {
+          await this.disarm(page, effect === 'edit' ? fields : null, signal);
+        } catch (error) {
+          if (effect === 'edit') fail('TRAFFIC_UNCERTAIN', 'Fixture edit or release is unconfirmed', { replaySafe: false });
+          throw error;
+        }
+        if (effect === 'edit' && ['released', 'declined', 'withdrawn'].includes(rule.mark.outcome)) {
+          fail('TRAFFIC_EDIT_DECLINED', 'The fixture did not accept the requested edits');
+        }
+        if (rule.mark.outcome === 'uncertain') fail('TRAFFIC_UNCERTAIN', 'Original response disposition is unconfirmed', { replaySafe: false });
         return { tabId: page.id, ruleId: rule.id, outcome: rule.mark.outcome };
       }
+      if (args.effect === 'edit') fail('INVALID_ARGUMENT', 'An edit requires a held original response');
       await this.#resolve(page, rule, args);
       return { tabId: page.id, ruleId: rule.id, outcome: rule.mark.outcome };
     }
@@ -87,9 +97,10 @@ export class FixtureTraffic {
     if (page.trafficRule) this.disarm(page).catch(() => {});
   }
 
-  async disarm(page) {
+  async disarm(page, edit = null, signal) {
     const rule = page.trafficRule;
     if (!rule) return;
+    rule.pendingEdit = edit;
     if (!rule.retired) rule.outcomeAtRetirement = rule.mark?.outcome;
     rule.retired = true;
     rule.ownerSignal.removeEventListener('abort', rule.onOwnerEnd);
@@ -98,13 +109,22 @@ export class FixtureTraffic {
     if (!rule.cleanup) {
       rule.cleanup = (async () => {
         await rule.setup?.catch(() => {});
+        const apply = rule.pendingEdit && !rule.ownerSignal.aborted && !signal?.aborted && page.visible && page.connected
+          && !page.paused && page.presentation.mode === 'automation' ? rule.pendingEdit : null;
+        rule.pendingEdit = null;
+        if (apply && !page.closed) {
+          rule.mark.edits = Object.keys(apply).join(',');
+          if (apply.status !== undefined) rule.mark.requestedStatus = apply.status;
+          if (apply.body !== undefined) rule.mark.bodyBytes = Buffer.byteLength(apply.body);
+          rule.mark.outcome = 'dispatched';
+        }
         const [result] = await Promise.all([
-          !page.closed && cancelPageInterception(page.runtime.rdp, page.targetId, rule.responseId),
+          !page.closed && cancelPageInterception(page.runtime.rdp, page.targetId, rule.responseId, apply),
           rule.responseSetup?.catch(() => {}),
         ]);
         if (rule.responseId) {
-          if (page.closed || result === 'gone') rule.mark.outcome = 'withdrawn';
-          else if (result === 'released') rule.mark.outcome = 'released';
+          if (['edited', 'uncertain', 'released', 'declined'].includes(result)) rule.mark.outcome = result;
+          else if (page.closed || result === 'gone') rule.mark.outcome = rule.mark.edits ? 'uncertain' : 'withdrawn';
           else if (rule.held) rule.mark.outcome = 'uncertain';
           else if (rule.outcomeAtRetirement === 'waiting') rule.mark.outcome = 'withdrawn';
           else if (rule.outcomeAtRetirement === 'passed') rule.mark.outcome = 'passed';

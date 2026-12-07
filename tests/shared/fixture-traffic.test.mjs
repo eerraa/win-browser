@@ -18,6 +18,13 @@ test('only an operator-selected loopback data endpoint admits bounded fixture op
     { action: 'send', tabId: 't1', from: 'n1', phase: 'response' }]) {
     assert.throws(() => validateTraffic(args), { code: 'INVALID_ARGUMENT' });
   }
+  const edit = { action: 'resolve', tabId: 't1', ruleId: 'rule1', effect: 'edit' };
+  assert.deepEqual(validateTraffic({ ...edit, body: '', sampleCookie: 'alternate' }), { ...edit, body: '', sampleCookie: 'alternate' });
+  for (const args of [edit, { ...edit, status: 301 }, { ...edit, body: 'x'.repeat(8193) }, { ...edit, label: 'a\r\nb' },
+    { ...edit, headers: { 'Set-Cookie': 'unrelated' } }, { ...edit, sampleCookie: 'session' }, { ...edit, mime: 'text/html' },
+    { ...edit, action: 'arm', status: 200 }]) {
+    assert.throws(() => validateTraffic(args), { code: 'INVALID_ARGUMENT' });
+  }
   const send = { action: 'send', tabId: 't1', from: 'n1' };
   assert.equal(validateTraffic({ ...send, language: 'ko' }).language, 'ko');
   for (const args of [{ ...arm, language: 'en' }, { ...send, language: 'en, *' }, { ...send, language: null }]) {

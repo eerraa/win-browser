@@ -1,4 +1,66 @@
-export async function cancelPageInterception(rdp, targetId, responseId = null) {
+function editFixtureResponse(channel, endpoint, edit) {
+  const header = name => {
+    try { return channel.getResponseHeader(name); } catch { return ''; }
+  };
+  const requestHeader = name => {
+    try { return channel.getRequestHeader(name); } catch { return ''; }
+  };
+  const requestCookie = requestHeader('Cookie');
+  if (requestHeader('Authorization') || requestHeader('Proxy-Authorization') || requestHeader('X-Api-Key')
+    || (requestCookie && !['wb_fixture_sample=baseline', 'wb_fixture_sample=alternate'].includes(requestCookie))) return false;
+  const path = new URL(endpoint).pathname;
+  const sample = value => 'wb_fixture_sample=' + value + '; Path=' + path + '; SameSite=Strict; HttpOnly';
+  const cookie = header('Set-Cookie');
+  if (channel.URI.spec !== endpoint || !channel.isPending() || header('X-WB-Fixture-Edit') !== 'data-v1'
+    || header('Cache-Control').toLowerCase() !== 'no-store' || header('X-Content-Type-Options').toLowerCase() !== 'nosniff'
+    || [204, 205, 206].includes(channel.responseStatus) || header('Content-Range') || header('Content-Disposition')
+    || !['text/plain', 'application/json'].includes(channel.contentType)
+    || (edit.sampleCookie && !/^\/[a-z0-9/_-]+$/i.test(path))
+    || (cookie && cookie !== sample('baseline')) || (edit.sampleCookie && cookie !== sample('baseline'))) return false;
+  const replacement = edit.body === undefined ? null : new TextEncoder().encode(edit.body);
+  if (replacement) {
+    if (header('Content-Encoding') || !['', 'utf-8'].includes(channel.contentCharset.toLowerCase())
+      || (channel.contentLength >= 0 && channel.contentLength !== replacement.length)) return false;
+    if (channel.contentType === 'application/json') {
+      try { JSON.parse(edit.body); } catch { return false; }
+    }
+
+    const listener = {
+      QueryInterface: ChromeUtils.generateQI(['nsIStreamListener']),
+      onStartRequest(request) { original.onStartRequest(request); },
+      onDataAvailable(_request, input, _offset, count) {
+        const stream = Cc['@mozilla.org/binaryinputstream;1'].createInstance(Ci.nsIBinaryInputStream);
+        stream.setInputStream(input);
+        while (count > 0) {
+          const size = Math.min(count, 8192);
+          stream.readBytes(size);
+          count -= size;
+        }
+      },
+      onStopRequest(request, status) {
+        try {
+          if (Components.isSuccessCode(status) && replacement.length) {
+            const input = Cc['@mozilla.org/io/arraybuffer-input-stream;1'].createInstance(Ci.nsIArrayBufferInputStream);
+            input.setData(replacement.buffer, 0, replacement.length);
+            original.onDataAvailable(request, input, 0, replacement.length);
+          }
+        } catch { status = Cr.NS_ERROR_FAILURE; }
+        original.onStopRequest(request, status);
+      },
+    };
+    const original = channel.QueryInterface(Ci.nsITraceableChannel).setNewListener(listener);
+  }
+  if (edit.status !== undefined) {
+    const reason = { 200: 'OK', 202: 'Accepted', 400: 'Bad Request', 404: 'Not Found', 422: 'Unprocessable Content',
+      500: 'Internal Server Error', 503: 'Service Unavailable' };
+    channel.setResponseStatus(edit.status, reason[edit.status]);
+  }
+  if (edit.label) channel.setResponseHeader('X-WB-Fixture-Label', edit.label, false);
+  if (edit.sampleCookie) channel.setResponseHeader('Set-Cookie', sample(edit.sampleCookie), false);
+  return true;
+}
+
+export async function cancelPageInterception(rdp, targetId, responseId = null, edit = null) {
   const cancelled = await rdp.chromeEval(`(() => {
     const { TargetRegistry } = ChromeUtils.importESModule('resource://gre/modules/juggler/TargetRegistry.js');
     const { PageNetwork } = ChromeUtils.importESModule('resource://gre/modules/juggler/NetworkObserver.js');
@@ -7,6 +69,16 @@ export async function cancelPageInterception(rdp, targetId, responseId = null) {
     const network = PageNetwork.forPageTarget(target);
     const response = network[Symbol.for('win-browser.fixture-response-break')];
     let responseClean = true;
+    const expected = ${JSON.stringify(responseId)};
+    const edit = ${JSON.stringify(edit)};
+    if (edit && response?.id === expected && response.held && Date.now() < response.expiresAt) {
+      response.disposition = 'uncertain';
+      try {
+        response.disposition = response.edit(edit) ? 'edited' : 'declined';
+      } catch {
+        try { response.held.cancel(Cr.NS_BINDING_ABORTED); } catch { responseClean = false; }
+      }
+    }
     try { response?.release(); } catch { responseClean = false; }
     const throttle = Symbol.for('win-browser.fixture-download-throttle');
     network[throttle]?.destroy();
@@ -16,10 +88,12 @@ export async function cancelPageInterception(rdp, targetId, responseId = null) {
     for (const id of pending.keys()) network.abortInterceptedRequest(id, 'NS_BINDING_ABORTED');
     network.disableRequestInterception();
     if (!responseClean) return false;
-    const expected = ${JSON.stringify(responseId)};
-    return expected !== null && network[Symbol.for('win-browser.fixture-response-released')] === expected ? 'released' : true;
+    if (expected !== null && network[Symbol.for('win-browser.fixture-response-released')] === expected) {
+      return network[Symbol.for('win-browser.fixture-response-disposition')] ?? 'released';
+    }
+    return true;
   })()`);
-  if (![true, 'released', 'gone'].includes(cancelled)) throw new Error('Could not confirm pending fixture requests were cancelled');
+  if (![true, 'released', 'gone', 'edited', 'declined', 'uncertain'].includes(cancelled)) throw new Error('Could not confirm pending fixture requests were cancelled');
   return cancelled;
 }
 
@@ -46,25 +120,29 @@ export async function watchFixtureResponse(rdp, targetId, requestId, endpoint, e
       delete network[slot];
       timer.cancel();
     }
-    const state = { id, held: null, release(terminal = false) {
-      if (network[slot] !== state) return;
-      if (watching) {
-        Services.obs.removeObserver(observe, topic);
-        watching = false;
-      }
-      const held = state.held;
-      try {
-        if (held && held.isPending()) {
-          held.resume();
-          network[receipt] = id;
+    const state = { id, held: null, expiresAt: ${JSON.stringify(expiresAt)},
+      edit(args) { return (${editFixtureResponse.toString()})(state.held, endpoint, args); },
+      release(terminal = false) {
+        if (network[slot] !== state) return;
+        if (watching) {
+          Services.obs.removeObserver(observe, topic);
+          watching = false;
         }
-      } catch (error) {
-        if (!terminal) throw error;
-        try { held.cancel(Cr.NS_BINDING_ABORTED); } finally { forget(); }
-        return;
-      }
-      forget();
-    }};
+        const held = state.held;
+        try {
+          if (held && held.isPending()) {
+            held.resume();
+            network[receipt] = id;
+            network[Symbol.for('win-browser.fixture-response-disposition')] = state.disposition;
+          }
+        } catch (error) {
+          if (!terminal) throw error;
+          try { held.cancel(Cr.NS_BINDING_ABORTED); } finally { forget(); }
+          return;
+        }
+        forget();
+      },
+    };
     function onDestroy(_event, closed) {
       if (closed === target) state.release(true);
     }

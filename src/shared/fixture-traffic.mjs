@@ -15,10 +15,10 @@ export function fixtureEndpoint(env = process.env) {
 const effects = ['fulfill', 'close', 'delay', 'break', 'throttle'];
 export const trafficTool = {
   name: 'traffic',
-  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A request breakpoint signals its ruleId and resolves once to continue, close or fulfill. With effect break and phase response, a text or JSON fixture that sends X-WB-Fixture-Break: response pauses before page delivery. Read the network record, then resolve with continue. Stop or handoff cancels a held request and releases a held original response. Read modifiedBy in browse network. Send one credential-free read from an original GET marked X-WB-Fixture-Data: replayable. GET is the default. HEAD reads metadata when the original response also listed HEAD in Allow. Both methods spend the same source. Select language en or ko to test a localized response.',
+  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A request breakpoint signals its ruleId and resolves once to continue, close or fulfill. With effect break and phase response, a text or JSON fixture that sends X-WB-Fixture-Break: response pauses before page delivery. Resolve with continue, or edit an X-WB-Fixture-Edit: data-v1 response with status, body, label or sampleCookie. Stop or handoff cancels a held request and releases a held original response. Read modifiedBy in browse network. Send one credential-free read from an original GET marked X-WB-Fixture-Data: replayable. GET is the default. HEAD reads metadata when the original response also listed HEAD in Allow. Both methods spend the same source. Select language en or ko to test a localized response.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'tabId'],
     properties: { action: { type: 'string', enum: ['arm', 'resolve', 'disarm', 'send'] }, tabId: { type: 'string' },
-      effect: { type: 'string', enum: [...effects, 'continue'] }, ruleId: { type: 'string' },
+      effect: { type: 'string', enum: [...effects, 'continue', 'edit'] }, ruleId: { type: 'string' },
       phase: { type: 'string', enum: ['request', 'response'] },
       from: { type: 'string' }, accept: { type: 'string', enum: ['text/plain', 'application/json'] },
       language: { type: 'string', enum: ['en', 'ko'] },
@@ -26,6 +26,8 @@ export const trafficTool = {
       bytesPerSecond: { type: 'integer', minimum: 16384, maximum: 16777216 },
       delayMs: { type: 'integer', minimum: 1, maximum: 3000 },
       body: { type: 'string', maxLength: 8192 }, mime: { type: 'string', enum: ['text/plain', 'application/json'] },
+      label: { type: 'string', pattern: '^[a-z0-9-]{1,32}$' },
+      sampleCookie: { type: 'string', enum: ['baseline', 'alternate'] },
       status: { type: 'integer', minimum: 200, maximum: 599 } } },
 };
 
@@ -51,7 +53,7 @@ export function validateTraffic(args) {
   } else if (action !== 'disarm') {
     const effect = args.effect ?? (action === 'arm' ? 'fulfill' : undefined);
     if (action === 'resolve') {
-      if (!['continue', 'close', 'fulfill'].includes(effect) || !/^rule[1-9]\d*$/.test(ruleId) || typeof ruleId !== 'string') invalid();
+      if (!['continue', 'close', 'fulfill', 'edit'].includes(effect) || !/^rule[1-9]\d*$/.test(ruleId) || typeof ruleId !== 'string') invalid();
       allowed.add('ruleId');
       result.ruleId = ruleId;
     } else if (action !== 'arm' || !effects.includes(effect)) invalid();
@@ -72,6 +74,17 @@ export function validateTraffic(args) {
       if (!Number.isInteger(delayMs) || delayMs < 1 || delayMs > 3000) invalid();
       allowed.add('delayMs');
       result.delayMs = delayMs;
+    }
+    if (effect === 'edit') {
+      const edits = ['status', 'body', 'label', 'sampleCookie'].filter(key => Object.hasOwn(args, key));
+      if (!edits.length || (edits.includes('status') && ![200, 202, 400, 404, 422, 500, 503].includes(status))
+        || (edits.includes('body') && (typeof body !== 'string' || Buffer.byteLength(body) > 8192))
+        || (edits.includes('label') && (typeof args.label !== 'string' || !/^[a-z0-9-]{1,32}$/.test(args.label)))
+        || (edits.includes('sampleCookie') && !['baseline', 'alternate'].includes(args.sampleCookie))) invalid();
+      for (const key of edits) {
+        allowed.add(key);
+        result[key] = args[key];
+      }
     }
     if (effect === 'fulfill') {
       if (typeof body !== 'string' || Buffer.byteLength(body) > 8192 || !Number.isInteger(status)

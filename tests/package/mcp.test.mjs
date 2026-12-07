@@ -239,6 +239,7 @@ test('packaged response breakpoint holds the original headers and releases once 
   assert.equal(originalRows.length, 1);
   assert.equal(originalRows[0].status, 503);
   assert.deepEqual(originalRows[0].modifiedBy, { ruleId, phase: 'response', effect: 'break', outcome: 'released' });
+  site.enableEdit();
   await withFixtureToolbar(context, tabId, async clickToolbar => {
     const stoppedId = await hold(2);
     const state = async () => dataOf(await connection.call({ action: 'list_tabs' })).tabs.find(tab => tab.tabId === tabId);
@@ -248,7 +249,7 @@ test('packaged response breakpoint holds the original headers and releases once 
     await until(() => site.deliveries === 2, 'original body delivered while Stop is still active');
     await until(() => clickToolbar('resume'), 'response breakpoint Resume');
     await until(async () => !(await state())?.paused, 'response breakpoint returned');
-    await observe('original sample');
+    await observe('503 / original / original sample / baseline');
     assert.equal(site.received, 2);
   });
   const sibling = await open();
@@ -257,11 +258,24 @@ test('packaged response breakpoint holds the original headers and releases once 
   await until(() => site.deliveries === 3, 'original body delivered during sibling handoff');
   const closed = await connection.call({ action: 'close_tab', tabId: sibling });
   assert.equal(closed.isError, false, textOf(closed));
-  await observe('original sample');
+  await observe('503 / original / original sample / baseline');
   assert.match(textOf(await traffic({ ...resolve, ruleId: withdrawn })), /TRAFFIC_NOT_HELD/);
   const after = dataOf(await connection.call({ action: 'network', tabId })).rows.find(row => row.modifiedBy?.ruleId === withdrawn);
   assert.equal(after?.modifiedBy.outcome, 'released');
   assert.equal(site.received, 3);
+  const editing = await hold(4);
+  const edit = { action: 'resolve', ruleId: editing, effect: 'edit', status: 202,
+    label: 'alternate', body: '수정된 sample', sampleCookie: 'alternate' };
+  assert.equal(dataOf(await traffic(edit)).outcome, 'edited');
+  await observe('202 / alternate / 수정된 sample / alternate');
+  assert.match(textOf(await traffic(edit)), /TRAFFIC_NOT_HELD/);
+  const frozen = await analyze({ action: 'snapshot', tabId });
+  const evidence = await analyze({ action: 'list', snapshotId: frozen.snapshotId, kind: 'network', filter: { path: '/sample' } });
+  const record = evidence.rows.find(row => row.modifiedBy?.ruleId === editing);
+  assert.equal(record?.status, 503);
+  assert.deepEqual(record.modifiedBy, { effect: 'break', phase: 'response', ruleId: editing, outcome: 'edited',
+    edits: 'status,body,label,sampleCookie', requestedStatus: 202, bodyBytes: Buffer.byteLength(edit.body) });
+  assert.equal(site.received, 4);
 });
 
 for (const engine of ['camoufox', 'electron']) {
