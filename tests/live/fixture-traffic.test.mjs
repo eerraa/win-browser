@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -119,6 +120,13 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
   await waitText(target, 'cancelled');
   assert.equal(site.received, 2);
 
+  const operations = JSON.parse(await rdp.chromeEval(
+    "JSON.stringify(Object.keys(ChromeUtils.importESModule('resource://gre/modules/juggler/protocol/Protocol.js').protocol.domains.Network.methods).sort())"));
+  assert.deepEqual(operations, [
+    'abortInterceptedRequest', 'fulfillInterceptedRequest', 'getResponseBody', 'resumeInterceptedRequest',
+    'setExtraHTTPHeaders', 'setRequestInterception',
+  ]);
+
   const transport = new FirefoxRdpTransport(net.createConnection({ host: '127.0.0.1', port: browserProcess.rdpPort }));
   try {
     await bounded(once(transport, 'greeting'), 3000, 'fixture RDP greeting');
@@ -211,9 +219,7 @@ test('fixture traffic through the host marks only the synthetic response and exp
   assert.equal(site.received, 4);
   await traffic({ action: 'arm', effect: 'delay', delayMs: 200 });
   await read(a, 'original sample');
-  await bounded((async () => {
-    while (site.received < 5) await new Promise(resolve => setTimeout(resolve, 20));
-  })(), 3000, 'delayed fixture request');
+  await waitForAnalysis(() => site.received === 5, 'delayed fixture request', 3000);
   await traffic({ action: 'arm', effect: 'close' });
   await read(a, 'cancelled');
   assert.equal(site.received, 5);
@@ -259,11 +265,8 @@ test('registered fixture bandwidth limits only the selected data request', { tim
   assert.equal(rows[0].modifiedBy.outcome, 'throttled');
   await host.traffic({ action: 'arm', tabId, effect: 'throttle', bytesPerSecond: 16384 }, caller);
   const inFlight = measure(tabId).catch(() => null);
-  await bounded((async () => {
-    while (!(await browse({ action: 'network', tabId })).rows.some(row => row.modifiedBy?.bytesPerSecond === 16384)) {
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-  })(), 3000, 'active fixture transfer');
+  await waitForAnalysis(async () => (await browse({ action: 'network', tabId })).rows
+    .some(row => row.modifiedBy?.bytesPerSecond === 16384), 'active fixture transfer', 3000);
   const since = performance.now();
   await browse({ action: 'handoff', tabId });
   await inFlight;

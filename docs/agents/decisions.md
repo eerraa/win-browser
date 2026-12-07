@@ -49,7 +49,6 @@ Update when: a change makes, changes or reverses a design decision: add or edit 
 | D45 | Reproduction is judged against an operator scenario with confirmed triggers, attempts split by recorder sequence | Repeatability needs proof the condition held; wall-clock splits tie within a millisecond | Browser-side traffic rules are added (`plan.md` F1) |
 | D46 | Case reports are sealed with record digests and recomputable results, shared via the person-managed `analysis-library` | Findings must stay checkable after the connection ends; a person's copy is the explicit act of sharing | Signed reports or a shared report service are added (`plan.md` F5) |
 | D47 | Each Mixdog-derived file carries one line stating that it was modified from Mixdog 1.3.4; the per-file changes live in `THIRD_PARTY_NOTICES.md`, and the READMEs thank Mixdog | Apache-2.0 §4(b) requires modified files to carry a notice of the change, so a README acknowledgment alone does not satisfy it; one line keeps code otherwise comment-free | The derived modules are reimplemented without Mixdog code, which ends the notice duty |
-
 | D48 | Register active fixture traffic as a separate tool with one operator-declared loopback data endpoint and temporary storage | The default descriptor stays stable, analysis remains passive and simulated results have an identifiable source | Extend the admitted effects after demonstrating their ownership, lifetime and evidence on the pinned engine |
 
 Sources:

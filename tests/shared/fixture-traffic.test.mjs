@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixtureEndpoint, validateTraffic } from '../../src/shared/fixture-traffic.mjs';
+
+test('only an operator-selected loopback data endpoint admits bounded fixture operations', () => {
+  assert.equal(fixtureEndpoint({}), null);
+  const endpoint = 'http://127.0.0.1:8080/sample';
+  assert.equal(fixtureEndpoint({ WB_TRAFFIC_FIXTURE: endpoint }).href, endpoint);
+  for (const url of [endpoint + '?token=x', endpoint + '#fragment', 'http://127.0.0.1/sample',
+    'http://user@127.0.0.1:8080/sample', 'https://example.org/sample', 'http://2130706433:8080/sample']) {
+    assert.throws(() => fixtureEndpoint({ WB_TRAFFIC_FIXTURE: url }));
+  }
+  const arm = { action: 'arm', tabId: 't1', body: 'data' };
+  assert.equal(validateTraffic(arm).effect, 'fulfill');
+  for (const args of [{ ...arm, endpoint }, { ...arm, headers: {} }, { ...arm, status: 302 },
+    { ...arm, body: '한'.repeat(3000) }, { ...arm, mime: 'text/html' }, { ...arm, mime: 'application/json' },
+    { ...arm, effect: 'break' }, { action: 'resolve', tabId: 't1', ruleId: 'rule1', effect: 'delay' },
+    { action: 'arm', tabId: 't1', effect: 'delay', delayMs: 3001 },
+    { action: 'send', tabId: 't1', from: 'n1', method: 'POST' }]) {
+    assert.throws(() => validateTraffic(args), { code: 'INVALID_ARGUMENT' });
+  }
+});
