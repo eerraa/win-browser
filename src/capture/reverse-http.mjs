@@ -1,7 +1,10 @@
 import http from 'node:http';
 import https from 'node:https';
+import { isIP } from 'node:net';
+import { checkServerIdentity } from 'node:tls';
+import { boundOrigin, portOf } from './reverse-options.mjs';
 
-const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+const hopHeaders = ['connection', 'content-length', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
@@ -11,64 +14,132 @@ function endToEnd(headers) {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !omit.has(name)));
 }
 
-export function reverseHttpServer(upstreamPort, record, canRecord = () => true, tls) {
-  const scheme = tls ? 'https' : 'http';
-  const transport = tls ? https : http;
-  function forward(request, response) {
-    const listenPort = server.address().port;
-    const listener = '127.0.0.1:' + listenPort;
-    const destination = '127.0.0.1:' + upstreamPort;
-    const host = request.headers.host;
-    let target = request.url;
-    if (host !== listener && !(listenPort === (tls ? 443 : 80) && host === '127.0.0.1')) {
-      const allowed = !tls && (host === destination || (upstreamPort === 80 && host === '127.0.0.1'));
-      const prefix = 'http://' + host;
-      if (!allowed || !target.startsWith(prefix + '/')) target = '';
-      else target = target.slice(prefix.length);
+function entityFrame(headers) {
+  const [encoding, duplicateEncoding] = headers['transfer-encoding'] ?? [];
+  const [length, duplicateLength] = headers['content-length'] ?? [];
+  if (duplicateEncoding !== undefined || duplicateLength !== undefined) return null;
+  if (encoding !== undefined) {
+    return length === undefined && encoding.trim().toLowerCase() === 'chunked' ? { 'transfer-encoding': 'chunked' } : null;
+  }
+  if (length === undefined) return {};
+  return /^\d+$/.test(length) ? { 'content-length': length } : null;
+}
+
+function matchesOrigin(value, expected) {
+  const address = URL.parse(value);
+  return address && address.origin === expected && address.href === address.origin + '/';
+}
+
+function requestTarget(request, listening, port, explicitDestination) {
+  const [host, duplicate] = request.headersDistinct.host ?? [];
+  const authority = host?.toLowerCase();
+  if (!port || !authority || duplicate !== undefined) return {};
+  if (authority === listening.host || authority === listening.hostname + ':' + port) {
+    return { target: request.url, origin: listening.origin };
+  }
+  if (explicitDestination) {
+    const destination = new URL(explicitDestination);
+    const prefix = 'http://' + authority;
+    if ((prefix === explicitDestination || prefix === destination.origin) && request.url.startsWith(prefix + '/')) {
+      return { target: request.url.slice(prefix.length), origin: destination.origin };
     }
-    if (!methods.has(request.method) || !target.startsWith('/') || target.startsWith('//') || target.includes('#')
-      || request.headers['sec-fetch-site'] === 'cross-site'
-      || (request.headers.origin && request.headers.origin !== scheme + '://' + host)) {
+  }
+  return {};
+}
+
+export function reverseHttpServer({ listener, upstream, local }, record, canRecord = () => true) {
+  const { origin } = upstream;
+  const upstreamPort = portOf(origin);
+  const secureUpstream = origin.protocol === 'https:';
+  const transport = secureUpstream ? https : http;
+  const destination = local ? '127.0.0.1:' + upstreamPort : origin.host;
+  const explicitDestination = local && !listener.tls ? 'http://' + destination : null;
+  const identity = origin.hostname.replace(/^\[|\]$/g, '');
+  const tls = secureUpstream ? { ca: upstream.ca, rejectUnauthorized: true, minVersion: 'TLSv1.2',
+    servername: isIP(identity) ? '' : identity, checkServerIdentity: (_name, cert) => checkServerIdentity(identity, cert) } : {};
+  const capacity = 64;
+  let active = 0;
+  let listening;
+  function forward(request, response) {
+    const { target, origin: acceptedOrigin } = requestTarget(request, listening, server.address()?.port, explicitDestination);
+    const origins = request.headersDistinct.origin ?? [];
+    if (!methods.has(request.method) || !target?.startsWith('/') || target.startsWith('//') || target.includes('#')
+      || (!local && target.includes('\\')) || request.headersDistinct['sec-fetch-site']?.includes('cross-site')
+      || origins.length > 1 || (origins.length === 1 && !matchesOrigin(origins[0], acceptedOrigin))) {
       response.writeHead(403, { connection: 'close' }).end();
       return;
     }
-    if (!canRecord()) {
+    const framing = entityFrame(request.headersDistinct);
+    if (!framing) {
+      response.writeHead(400, { connection: 'close' }).end();
+      return;
+    }
+    if ((!local && active >= capacity) || !canRecord()) {
       response.writeHead(503, { connection: 'close' }).end();
       return;
     }
     const start = performance.now(), wall = Date.now();
     let responseVersion = null;
     let sent = 0, received = 0, status = null;
-    const upstream = transport.request({ hostname: '127.0.0.1', port: upstreamPort, method: request.method,
-      ...(tls ? { ca: tls.ca, rejectUnauthorized: true, minVersion: 'TLSv1.2' } : {}),
-      path: target, agent: false, headers: { ...endToEnd(request.headersDistinct), host: destination } });
+    const headers = endToEnd(request.headersDistinct);
+    if (!local) {
+      for (const name of Object.keys(headers)) {
+        if (name === 'forwarded' || name === 'x-real-ip' || name.startsWith('x-forwarded-')) delete headers[name];
+      }
+    }
+    let exchange;
     function failed() {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) response.destroy();
       else response.writeHead(502, { connection: 'close' }).end();
     }
-    upstream.on('error', failed);
-    upstream.setTimeout(30000, () => upstream.destroy(new Error('Upstream idle')));
-    request.on('error', () => upstream.destroy());
+    request.on('error', () => exchange?.destroy());
     response.on('close', () => {
-      upstream.destroy();
+      exchange?.destroy();
       record({ method: request.method, status, complete: request.complete && response.writableFinished && status !== null,
         requestBodyBytes: sent, responseBodyBytes: received, elapsedMs: Math.round(performance.now() - start) }, { target, wall, requestVersion: request.httpVersion, responseVersion });
     });
-    upstream.on('response', reply => {
+    try {
+      exchange = transport.request({ hostname: upstream.address, port: upstreamPort, method: request.method,
+        ...tls, path: target, agent: false, headers: { ...headers, ...framing, host: destination } });
+    } catch {
+      failed();
+      return;
+    }
+    exchange.on('error', failed);
+    exchange.setTimeout(30000, () => exchange.destroy(new Error('Upstream idle')));
+    if (!local) {
+      active++;
+      const deadline = setTimeout(() => exchange.destroy(new Error('Upstream connection timed out')), 10000).unref();
+      const connected = () => clearTimeout(deadline);
+      exchange.once('socket', socket => socket.once(secureUpstream ? 'secureConnect' : 'connect', connected));
+      exchange.once('close', () => { active--; connected(); });
+    }
+    exchange.on('response', reply => {
+      reply.on('error', failed);
+      const frame = entityFrame(reply.headersDistinct);
+      if (!frame) {
+        reply.destroy();
+        failed();
+        return;
+      }
       status = reply.statusCode;
       responseVersion = reply.httpVersion;
-      response.writeHead(status, endToEnd(reply.headersDistinct));
-      reply.on('error', failed);
+      const responseHeaders = endToEnd(reply.headersDistinct);
+      if (frame['content-length'] !== undefined) responseHeaders['content-length'] = frame['content-length'];
+      response.writeHead(status, responseHeaders);
       reply.on('data', bytes => { received += bytes.length; });
       reply.pipe(response);
     });
     request.on('data', bytes => { sent += bytes.length; });
-    request.pipe(upstream);
+    request.pipe(exchange);
   }
-  const server = tls ? https.createServer({ cert: tls.cert, key: tls.key, minVersion: 'TLSv1.2' }, forward)
+  const server = listener.tls ? https.createServer({ ...listener.tls, minVersion: 'TLSv1.2', handshakeTimeout: 10000 }, forward)
     : http.createServer(forward);
-  server.maxConnections = 64;
+  server.once('listening', () => { listening = boundOrigin(listener.origin, server.address().port); });
+  server.maxHeadersCount = 0;
+  server.maxConnections = capacity;
+  if (!local) server.setTimeout(30000);
   server.on('connect', (_request, socket) => socket.end('HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n'));
   server.on('upgrade', (_request, socket) => socket.end('HTTP/1.1 501 Not Implemented\r\nConnection: close\r\n\r\n'));
   return server;

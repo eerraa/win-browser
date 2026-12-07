@@ -6,6 +6,8 @@ import { once } from 'node:events';
 import { reverseHttpServer } from './reverse-http.mjs';
 import { sealSessionBytes } from './archive.mjs';
 import { readTlsFile } from './tls-options.mjs';
+import { boundOrigin, isSelfRoute, loopbackReverseOptions, portOf, readReverseOptions } from './reverse-options.mjs';
+import { isIP } from 'node:net';
 
 async function capturePassword(input) {
   if (input.isTTY) throw new Error('Expected a password line from a pipe');
@@ -35,41 +37,49 @@ async function capturePassword(input) {
   }
 }
 
-async function run() {
-  const secure = process.argv[2] === '--reverse-https';
-  const args = process.argv.slice(secure ? 3 : 2);
-  const required = secure ? 5 : 2;
-  if (args.length < required || args.length > required + 1 || !args.slice(0, 2).every(value => /^(?:0|[1-9]\d{0,4})$/.test(value) && Number(value) <= 65535)
+async function localOptions(args, secure) {
+  if (!args.slice(0, 2).every(value => /^(?:0|[1-9]\d{0,4})$/.test(value) && Number(value) <= 65535)
     || args[1] === '0' || args[0] === args[1]) {
-    throw new Error('Usage: bridge --reverse-http <listen-port or 0> <local-upstream-port>');
+    throw new Error('Invalid loopback ports');
   }
   const [listenPort, upstreamPort] = args.slice(0, 2).map(Number);
+  let tls;
+  if (secure) {
+    const [cert, key, ca] = await Promise.all(args.slice(2, 5).map(readTlsFile));
+    tls = { cert, key, ca };
+  }
+  return loopbackReverseOptions(listenPort, upstreamPort, tls);
+}
+
+async function run() {
+  const configured = process.argv[2] === '--reverse-app';
+  const secure = process.argv[2] === '--reverse-https';
+  const args = process.argv.slice(configured || secure ? 3 : 2);
+  const required = configured ? 1 : secure ? 5 : 2;
+  if (args.length < required || args.length > required + 1) throw new Error('Invalid capture arguments');
   const output = args[required] && path.resolve(args[required]);
   const extension = output && path.extname(output).toLowerCase();
   if (args.length > required && !['.har', '.zip'].includes(extension)) throw new Error('Invalid capture output');
   if (output && await lstat(output).then(() => true, error => { if (error.code !== 'ENOENT') throw error; return false; })) {
     throw new Error('Capture destination already exists');
   }
-  let tls;
-  if (secure) {
-    const [cert, key, ca] = await Promise.all(args.slice(2, 5).map(readTlsFile));
-    tls = { cert, key, ca };
-  }
+  const options = configured ? await readReverseOptions(args[0]) : await localOptions(args, secure);
+  if (isSelfRoute(options, portOf(options.listener.origin))) throw new Error('Capture targets its own listener');
   const password = extension === '.zip' ? await capturePassword(process.stdin) : undefined;
   try {
-    await capture(listenPort, upstreamPort, output, tls, password);
+    await capture(options, output, password);
   } finally { password?.fill(0); }
 }
 
-async function capture(listenPort, upstreamPort, output, tls, password) {
-  const scheme = tls ? 'https' : 'http';
-  const archive = output ? new CaptureHar(upstreamPort, scheme) : null;
+async function capture(options, output, password) {
+  const { listener, upstream } = options;
+  const archive = output ? new CaptureHar(upstream.origin.origin) : null;
   let closing = false;
   const sockets = new Set();
-  const server = reverseHttpServer(upstreamPort, (row, meta) => {
+  const server = reverseHttpServer(options, (row, meta) => {
     if (!closing) archive?.record(row, meta);
     process.stdout.write(JSON.stringify(row) + '\n');
-  }, () => !process.stdout.writableNeedDrain, tls);
+  }, () => !process.stdout.writableNeedDrain);
   server.on('connection', socket => {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
@@ -81,11 +91,11 @@ async function capture(listenPort, upstreamPort, output, tls, password) {
     for (const socket of sockets) socket.destroy();
     process.stdin.pause();
   }
-  server.listen(listenPort, '127.0.0.1');
+  server.listen({ port: portOf(listener.origin), host: listener.address, ipv6Only: isIP(listener.address) === 6 });
   await once(server, 'listening');
-  if (server.address().port === upstreamPort) {
+  if (isSelfRoute(options, server.address().port)) {
     close();
-    throw new Error('Listener and upstream ports must differ');
+    throw new Error('Capture targets its own listener');
   }
   const closed = once(server, 'close');
   process.stdout.on('error', close);
@@ -93,7 +103,10 @@ async function capture(listenPort, upstreamPort, output, tls, password) {
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
   process.stdin.resume();
-  process.stdout.write(JSON.stringify({ listening: scheme + '://127.0.0.1:' + server.address().port, upstreamPort }) + '\n');
+  const boundPort = server.address().port;
+  const listening = options.local ? listener.origin.protocol + '//127.0.0.1:' + boundPort
+    : boundOrigin(listener.origin, boundPort).origin;
+  process.stdout.write(JSON.stringify({ listening, upstreamPort: portOf(upstream.origin) }) + '\n');
   if (process.stdin.readableEnded) close();
   await closed;
   if (archive) {
@@ -106,6 +119,7 @@ async function capture(listenPort, upstreamPort, output, tls, password) {
 run().catch(() => {
   process.stderr.write('Capture failed. Use --reverse-http <listen-port or 0> <local-upstream-port> [new.har|new.zip]\n'
     + 'or --reverse-https <listen-port or 0> <local-upstream-port> <listener-cert.pem> <listener-key.pem> <upstream-ca.pem> [new.har|new.zip].\n'
+    + 'For an explicitly configured application use --reverse-app <absolute-config.json> [new.har|new.zip].\n'
     + 'ZIP output requires one password line on piped stdin before capture.\n');
   process.exitCode = 1;
 });

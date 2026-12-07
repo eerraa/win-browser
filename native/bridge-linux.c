@@ -46,7 +46,8 @@ static int launch(char **argv, const char *entry, int argc, const sigset_t *mask
         if (unsetenv("ELECTRON_RUN_AS_NODE")) return failure("environment");
     } else if (setenv("ELECTRON_RUN_AS_NODE", "1", 1)) return failure("environment");
     char *args[10] = { "runtime/electron", (char *)entry };
-    int first = (!strcmp(argv[1], "--reverse-https") || !strcmp(argv[1], "--serve-reports-https")) ? 1 : 2;
+    int first = (!strcmp(argv[1], "--reverse-https") || !strcmp(argv[1], "--reverse-app")
+        || !strcmp(argv[1], "--serve-reports-https")) ? 1 : 2;
     for (int i = first; i < argc; i++) args[i + 2 - first] = argv[i];
     if (syscall(SYS_close_range, 3U, ~0U, 0) != 0) return failure("close inherited descriptors");
     execv(args[0], args);
@@ -125,6 +126,9 @@ int main(int argc, char **argv) {
         entry = "app/capture.cjs";
     } else if (!strcmp(argv[1], "--reverse-https")) {
         if (argc != 7 && argc != 8) return 64;
+        entry = "app/capture.cjs";
+    } else if (!strcmp(argv[1], "--reverse-app")) {
+        if (argc != 3 && argc != 4) return 64;
         entry = "app/capture.cjs";
     } else if (!strcmp(argv[1], "--serve-reports")) {
         if (argc != 3) return 64;

@@ -5,7 +5,7 @@ export class CaptureHar {
   #entries = [];
   #omitted = 0;
 
-  constructor(port, scheme = 'http') { this.origin = scheme + '://127.0.0.1:' + port; }
+  constructor(origin) { this.origin = origin; }
 
   record(row, { target, wall, requestVersion, responseVersion }) {
     if (this.#entries.length >= CASE_LIMITS.harEntries) { this.#omitted++; return; }

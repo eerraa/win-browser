@@ -10,6 +10,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
@@ -289,6 +290,92 @@ test('packaged HTTPS reverse capture uses the supplied TLS identities and publis
   const saved = await readFile(output, 'utf8');
   assert.doesNotMatch(saved, /PRIVATE|session=|set-cookie/);
   assert.equal(JSON.parse(saved).log.entries[0].request.url, 'https://127.0.0.1:' + app.address().port + '/tls');
+});
+
+test('packaged application capture preserves one upstream identity for terminal and browser clients', { timeout: 60000 }, async t => {
+  const context = await connectionEnvironment(t);
+  const configFile = path.join(context.directory, 'capture.json');
+  const output = path.join(context.directory, 'application.har');
+  const pem = name => fileURLToPath(new URL('../fixtures/capture-test-' + name + '.pem', import.meta.url));
+  const [key, serverCert, listenerCert] = await Promise.all(['key', 'wrong-name', 'loopback'].map(name => readFile(pem(name))));
+  const sample = Buffer.from([0, 255, 23, 128]);
+  const received = [];
+  const app = https.createServer({ key, cert: serverCert }, async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received.push({ url: req.url, host: req.headers.host, sni: req.socket.servername,
+      forwarded: req.headers.forwarded, alias: req.headers['x-forwarded-host'], body: Buffer.concat(chunks) });
+    if (req.url === '/application') {
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<title>Pinned application</title><p>Pinned application</p>');
+    } else res.writeHead(201, { 'set-cookie': ['a=PRIVATE', 'b=PRIVATE'] }).end(sample);
+  });
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => { app.closeAllConnections(); app.close(); });
+  const upstreamHost = 'fixture.invalid:' + app.address().port;
+  const portFinder = net.createServer();
+  await new Promise(resolve => portFinder.listen(0, '127.0.0.1', resolve));
+  const samePort = portFinder.address().port;
+  await new Promise(resolve => portFinder.close(resolve));
+  await writeFile(configFile, JSON.stringify({ version: 1,
+    listener: { address: '127.0.0.1', origin: 'http://127.0.0.1:' + samePort },
+    upstream: { address: '127.0.0.1', origin: 'http://fixture.invalid:' + samePort } }));
+  await assert.rejects(promisify(execFile)(executable, ['--reverse-app', configFile], { windowsHide: true }),
+    { code: 1, stdout: '' });
+  async function start(listener, captureFile) {
+    await writeFile(configFile, JSON.stringify({ version: 1, listener,
+      upstream: { address: '127.0.0.1', origin: 'https://' + upstreamHost, ca: pem('wrong-name') } }));
+    const args = ['--reverse-app', configFile, ...(captureFile ? [captureFile] : [])];
+    const child = spawn(executable, args, { stdio: 'pipe', windowsHide: true });
+    const done = new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject); });
+    t.after(() => { child.stdin.end(); if (child.exitCode === null && child.signalCode === null) child.kill(); });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const next = async () => JSON.parse((await lines.next()).value);
+    const { listening } = await next();
+    return { listening, next, async close() { child.stdin.end(); assert.equal(await done, 0); } };
+  }
+
+  const capture = await start({ address: '127.0.0.1', origin: 'https://127.0.0.1:0',
+    cert: pem('loopback'), key: pem('key') }, output);
+  const terminal = (route, options = {}, foreignHost) => new Promise((resolve, reject) => {
+    const req = https.request(capture.listening, { ...options, path: route, ca: listenerCert, agent: false }, async res => {
+      try {
+        const parts = [];
+        for await (const part of res) parts.push(part);
+        resolve({ status: res.statusCode, cookies: res.headers['set-cookie'], body: Buffer.concat(parts) });
+      } catch (error) { reject(error); }
+    });
+    if (foreignHost) req.setHeader('host', foreignHost);
+    req.on('error', reject);
+    req.end(options.method === 'POST' ? sample : undefined);
+  });
+  assert.equal((await terminal('/sample', {}, 'other.invalid')).status, 403);
+  assert.equal((await terminal('https://' + upstreamHost + '/sample')).status, 403);
+  assert.equal((await terminal('/sample', { headers: { origin: 'https://other.invalid' } })).status, 403);
+  const reply = await terminal('/sample?secret=PRIVATE', { method: 'POST', headers: {
+    origin: capture.listening, forwarded: 'host=other.invalid', 'x-forwarded-host': 'other.invalid',
+  } });
+  assert.deepEqual(reply, { status: 201, cookies: ['a=PRIVATE', 'b=PRIVATE'], body: sample });
+  const row = await capture.next();
+  assert.deepEqual([row.complete, row.requestBodyBytes, row.responseBodyBytes], [true, sample.length, sample.length]);
+  assert.deepEqual(received, [{ url: '/sample?secret=PRIVATE', host: upstreamHost, sni: 'fixture.invalid',
+    forwarded: undefined, alias: undefined, body: sample }]);
+  await capture.close();
+  const saved = await readFile(output, 'utf8');
+  assert.doesNotMatch(saved, /PRIVATE|secret=|set-cookie/);
+  assert.equal(JSON.parse(saved).log.entries[0].request.url, 'https://' + upstreamHost + '/sample');
+
+  const browserCapture = await start({ address: '127.0.0.1', origin: 'http://127.0.0.1:0' });
+  for (const engine of ['camoufox', 'electron']) {
+    const browserContext = await connectionEnvironment(t);
+    browserContext.env.WB_ENGINE = engine;
+    const browser = await plainClient(t, browserContext);
+    const opened = await browser.call({ action: 'open', url: browserCapture.listening + '/application' });
+    assert.equal(opened.isError, false, textOf(opened));
+    assert.match(textOf(opened), /Pinned application/);
+    await browser.client.close();
+  }
+  await browserCapture.close();
+  assert.equal(received.filter(row => row.url === '/application' && row.host === upstreamHost && row.sni === 'fixture.invalid').length, 2);
 });
 
 test('packaged reverse capture seals projected live results and reopens with the piped password', { timeout: 15000 }, async t => {
