@@ -154,6 +154,14 @@ async function startFixtureServer() {
         </style>
         <label>Email <input id="email"></label>
         <label>Plan <select id="plan"><option value="free">Free</option><option value="pro">Pro</option></select></label>
+        <script>
+          window.planEvents = [];
+          for (const type of ['input', 'change']) {
+            document.addEventListener(type, event => {
+              if (event.target.id === 'plan') window.planEvents.push(event.type + ':' + event.isTrusted);
+            });
+          }
+        </script>
         <label class="consent-wrap">
           <input id="agreeBox" type="checkbox">
           <span class="consent-box"></span>
@@ -470,6 +478,10 @@ test('live Camoufox 158: token-saving perception, complete network/WebSocket/wor
 
   const formOpened = await host.execute({ action: 'open', url: srv.url + 'form' }, caller.next());
   const formTab = formOpened.tabId;
+  const selected = await host.execute({ action: 'select', tabId: formTab, ref: refOf(formOpened.text, 'combobox', 'Plan'), values: ['pro'] }, caller.next());
+  assert.equal(selected.disposition, 'executed');
+  const events = await host.execute({ action: 'evaluate', tabId: formTab, world: 'page', expression: 'window.planEvents' }, caller.next());
+  assert.deepEqual(events.value, ['input:false', 'change:false']);
   const agreeMatch = formOpened.text.match(/(e\d+) checkbox "I agree to the HubSpot Terms and Privacy Policy"/);
   assert.ok(agreeMatch, `Expected hidden consent checkbox proxy in:\n${formOpened.text}`);
   const agreeClick = await host.execute({ action: 'click', tabId: formTab, ref: agreeMatch[1] }, caller.next());

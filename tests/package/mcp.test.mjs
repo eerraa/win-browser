@@ -553,7 +553,15 @@ async function fixture(t) {
     if (req.url === '/form') {
       res.end(`<!doctype html><title>Packaged run fixture</title><label>Email <input id="email"></label>
         <label>Plan <select id="plan"><option value="free">Free</option><option value="pro">Pro</option></select></label>
-        <button onclick="navigator.sendBeacon('/count','x');document.querySelector('[role=status]').textContent='Saved '+email.value+' '+plan.value">Save</button>
+        <script>
+          window.planEvents = [];
+          for (const type of ['input', 'change']) {
+            document.addEventListener(type, event => {
+              if (event.target.id === 'plan') window.planEvents.push(event.type + ':' + event.isTrusted);
+            });
+          }
+        </script>
+        <button onclick="navigator.sendBeacon('/count','x');document.querySelector('[role=status]').textContent='Saved '+email.value+' '+plan.value+' '+window.planEvents.join(',')">Save</button>
         <p role="status"></p>`);
       return;
     }
@@ -866,7 +874,7 @@ test('packaged run executes a multi-step form flow in one call with exactly one 
   assert.deepEqual(ran.content.map(part => part.type), ['text']);
   assert.match(textOf(ran), /^executed run tab=t\d+ .*\nrun ok \d+ steps/);
   assert.match(textOf(ran), /\ne\d+ combobox "Plan" ="Pro"/, 'a label wrapping its select names it without the options');
-  assert.match(textOf(ran), /\nreturn "Saved qa@example.test pro"/);
+  assert.match(textOf(ran), /\nreturn "Saved qa@example\.test pro input:false,change:false"/);
   assert.equal(page.state.count, 1);
   const escape = await connection.call({ action: 'run', tabId, script: `
     let net = 'blocked';

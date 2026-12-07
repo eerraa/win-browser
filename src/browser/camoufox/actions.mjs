@@ -312,8 +312,11 @@ export class PageActions {
       await p.driver.callOn(frame, objectId, `function(values){
         if (!this.isConnected || this.disabled) throw new Error('changed');
         for (const option of this.options) option.selected = values.includes(option.value);
-        this.dispatchEvent(new Event('input', { bubbles: true }));
-        this.dispatchEvent(new Event('change', { bubbles: true }));
+        for (const type of ['input', 'change']) {
+          const event = this.ownerDocument.createEvent('Event');
+          event.initEvent(type, true, false);
+          this.dispatchEvent(event);
+        }
       }`, [args.values], true, signal, () => { this.connection.registry.owned(p.id, caller, signal, true); markSent(); });
       return;
     }

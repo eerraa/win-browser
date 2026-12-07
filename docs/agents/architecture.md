@@ -101,7 +101,7 @@ The paths below exist under both `src/browser/electron/` and `src/browser/camouf
 | `profiles.mjs` | `ProfileSessions` | Owns profile and session state. Electron binds Chromium sessions and clears temporary partitions. Camoufox also manages runtime startup, idle reclamation and profile locks |
 | `control.mjs` | `AutomationControl` | Routes trusted toolbar actions, Stop, handoff and return. Extends the shared `AutomationMode` |
 | `pages.mjs` | `PageRegistry` | Registers and looks up pages. Handles close, popups, protocol callbacks and per-page native requests |
-| `actions.mjs` | `PageActions` | Runs the per-tab lane with target validation, guarded input and settlement |
+| `actions.mjs` | `PageActions` | Runs the per-tab lane with target validation, guarded input and settlement. Camoufox creates bubbling `select` events with `ownerDocument.createEvent` because the walker world's `Event` constructor produces trusted events in Firefox 158 |
 | `observation.mjs` | `PageObservation` | Composes page views, resolves refs, captures screenshots and serves DevTools reads |
 | `scripts.mjs` | `HostScripts` | Admits script runs and supplies sandbox selection and final views |
 | `analysis.mjs` | `HostAnalysis` | Routes exports on both engines and investigations and cases on Camoufox. Owns analysis service invalidation and close |
