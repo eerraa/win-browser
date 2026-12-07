@@ -39,8 +39,8 @@ The Windows package is the reference. Linux x86_64 validation uses WSL2 Ubuntu. 
 | Consent and input idle | `native/consent.cpp`: `UserConsentVerifier`, `GetAsyncKeyState` | Linux reports native verification and physical input-idle queries unavailable; validate desktop return behavior and add target helpers when available |
 | IPC | named pipe `\\.\pipe\independent-browser-…` (`src/shared/paths.mjs` `connectionPaths`) | owner-only Unix socket directory implemented; Linux packaged EOF and launcher supervision covered; macOS verification requires a host |
 | Camoufox runtime | Windows x64 pin in `third_party/camoufox/provenance.json`, `src/setup/camoufox.mjs` | Linux x86_64 pin and archive setup in source; packaged Linux engine exercised; add a macOS pin on a target host |
-| Package and install | `scripts/package.mjs`, `scripts/clean-package.mjs`, `scripts/install-local.mjs` (junctions) | Linux x86_64 candidate and release layout; stable symlink installs covered by local fixtures; both packaged inspection workflows pass on Ubuntu x86_64 under WSL2/Xvfb. Verify Linux desktop control and the remaining package workflows |
-| Tests | `tests/native/`, launcher and junction tests in `tests/package/mcp.test.mjs` | per-OS equivalents |
+| Package and install | `scripts/package.mjs`, `scripts/clean-package.mjs`, `scripts/install-local.mjs` (junctions) | Linux x86_64 candidate and release layout, stable symlink install fixtures and the complete packaged MCP suite on Ubuntu under WSL2/Xvfb. Verify physical desktop control on a Linux workstation |
+| Tests | `tests/native/`, launcher and junction tests in `tests/package/mcp.test.mjs` | Ubuntu x86_64 covers the Linux native launcher and file selection, the core and browser suites, and both engines in the live and packaged suites. Live window behavior uses Xvfb with Openbox. Physical desktop interaction and macOS require target hosts |
 
 ## E1 Real-host evaluation
 

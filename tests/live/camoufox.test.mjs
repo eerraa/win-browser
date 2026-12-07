@@ -594,8 +594,10 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   await proc.start();
   rdp = new FirefoxRdpClient(proc.rdpPort);
   assert.equal(await rdp.ensureConnected(), true);
-  await assert.rejects(enableBackgroundWindows(rdp, 'wrong-process'), /background placement/);
-  await enableBackgroundWindows(rdp, proc.launchNonce);
+  if (process.platform === 'win32') {
+    await assert.rejects(enableBackgroundWindows(rdp, 'wrong-process'), /background placement/);
+    await enableBackgroundWindows(rdp, proc.launchNonce);
+  }
   await proc.send('Browser.newPage');
 
   const heightBefore = await rdp.chromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); return w.outerHeight - w.innerHeight; })()');

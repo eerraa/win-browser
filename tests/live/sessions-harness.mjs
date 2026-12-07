@@ -116,7 +116,7 @@ document.querySelector('#alias').value='';document.querySelector('#identity').te
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   await app.whenReady();
-  host = new BrowserHost({ dataDir: directory, consentHelperPath: process.env.WB_INPUT_HELPER,
+  host = new BrowserHost({ dataDir: directory, consentHelperPath: process.env.WB_INPUT_HELPER ?? null,
     toolbarPreloadPath, onRevokeConnection: async () => { throw new Error('No connection revoke in session tests'); } });
   const controller = new AbortController();
   const caller = { sessionId: 'fixture-caller', callId: 'session-fixture', signal: controller.signal,

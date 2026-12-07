@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { electronExecutable } from './electron-executable.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ test('review fixes in real Electron: handoff privacy, frame races, sensitive fie
   const directory = await mkdtemp(path.join(os.tmpdir(), 'browser-security-live-'));
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(path.join(root, 'node_modules/electron/dist/electron.exe'),
+  const child = spawn(electronExecutable,
     [path.join(root, 'tests/live/security-harness.mjs'), directory], { cwd: root, env });
   let stdout = '', stderr = '';
   child.stdout.on('data', value => { stdout += value; });

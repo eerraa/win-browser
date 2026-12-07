@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { electronExecutable } from './electron-executable.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ test('local application verification handles native requests autonomously in rea
   const data = await mkdtemp(path.join(os.tmpdir(), 'browser-autonomous-live-'));
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(path.join(root, 'node_modules/electron/dist/electron.exe'),
+  const child = spawn(electronExecutable,
     [path.join(root, 'tests/live/autonomous-harness.mjs'), data], { cwd: root, env, windowsHide: false });
   let stdout = '', stderr = '';
   child.stdout.on('data', chunk => { stdout += chunk; });

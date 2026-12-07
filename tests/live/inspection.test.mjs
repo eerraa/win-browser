@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { electronExecutable } from './electron-executable.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +20,7 @@ test('real Electron inspects masked traffic and cancels a delayed body on Stop',
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5 }));
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const { stdout } = await promisify(execFile)(path.resolve('node_modules/electron/dist/electron.exe'),
+  const { stdout } = await promisify(execFile)(electronExecutable,
     [path.resolve('tests/live/analysis-harness.mjs'), directory, '--inspection'], { env, timeout: 55000 });
   assert.match(stdout, /INSPECTION_PASSED/);
 });

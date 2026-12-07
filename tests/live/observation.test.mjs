@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { electronExecutable } from './electron-executable.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -26,9 +27,9 @@ test('simple-page first observations across independent Electron connections', {
   const run = async id => {
     const data = await mkdtemp(path.join(directory, `connection-${id}-`));
     const route = `/fixture?connection=${id}`;
-    const env = { ...process.env, PATH: path.join(process.env.SYSTEMROOT, 'System32') };
+    const env = { ...process.env, PATH: process.platform === 'win32' ? path.join(process.env.SYSTEMROOT, 'System32') : '/usr/bin:/bin' };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(path.join(root, 'node_modules/electron/dist/electron.exe'), [
+    const child = spawn(electronExecutable, [
       path.join(root, 'tests/live/observation-harness.mjs'), data,
       `http://127.0.0.1:${server.address().port}${route}`,
     ], { env, cwd: os.tmpdir(), windowsHide: false });

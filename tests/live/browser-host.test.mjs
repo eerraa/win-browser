@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { electronExecutable } from './electron-executable.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 async function launch(data, argument, marker) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(path.join(root, 'node_modules/electron/dist/electron.exe'),
+  const child = spawn(electronExecutable,
     [path.join(root, 'tests/live/harness.mjs'), data, argument], {
       cwd: root, env, windowsHide: false,
     });

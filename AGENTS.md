@@ -26,7 +26,7 @@ Owns, Not here and Update when.
 | Doc | Owns | Not here | Read when |
 | --- | --- | --- | --- |
 | `AGENTS.md` | identity, doc list, hard rules, repo map, commands, Edit table, done criteria | how code connects, rules, symbol-level steps | always first |
-| `docs/agents/requirements.md` | requirements C1–C15, acceptance criteria, covering suites and real-device status per criterion | behavior rules, test procedures | scoping a change; reporting verification |
+| `docs/agents/requirements.md` | requirements C1–C16, acceptance criteria, covering suites and real-device status per criterion | behavior rules, test procedures | scoping a change; reporting verification |
 | `docs/agents/architecture.md` | processes, call path, source layout and import direction, module map, Electron hooks, engine facts, page and window model, data and package layout | rules, edit steps, build steps | locating code, tracing a flow |
 | `docs/agents/contracts.md` | binding behavior rules with their reasons | requirements, code locations, protocol detail | before any behavior change or review |
 | `docs/agents/change-map.md` | symbol-level edit steps and rules to keep per Edit table ID | which files, tests and docs | implementing a request |

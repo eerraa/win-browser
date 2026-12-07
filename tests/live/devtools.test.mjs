@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { electronExecutable } from './electron-executable.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ test('real Electron agent DevTools: console, network, page world, inspect, perfo
   const directory = await mkdtemp(path.join(os.tmpdir(), 'browser-devtools-live-'));
   const env = { ...process.env, WB_HANDOFF_HTTP: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(path.join(root, 'node_modules/electron/dist/electron.exe'),
+  const child = spawn(electronExecutable,
     [path.join(root, 'tests/live/devtools-harness.mjs'), directory], { cwd: root, env, windowsHide: false });
   let stdout = '', stderr = '';
   child.stdout.on('data', bytes => { stdout += bytes; });
