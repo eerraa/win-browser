@@ -142,6 +142,21 @@ test('packaged fixture traffic stays opt-in and confined to one temporary tab', 
   await until(async () => dataOf(await connection.call({ action: 'network', tabId })).rows.some(row =>
     row.modifiedBy?.ruleId === throttle.ruleId && row.modifiedBy.outcome === 'throttled'), 'packaged fixture throttle');
   assert.equal(site.received, 3);
+  const pending = dataOf(await traffic({ action: 'arm', effect: 'break' }));
+  const beforeHandoff = await connection.call({ action: 'observe', tabId, mode: 'full' });
+  const paused = await connection.call({ action: 'click', tabId, ref: refOf(beforeHandoff, 'button', 'Read sample') });
+  assert.match(textOf(paused), new RegExp(pending.ruleId));
+  const handoff = await connection.call({ action: 'handoff', tabId: otherId });
+  assert.match(textOf(handoff), /mode native-handoff/);
+  assert.equal(site.received, 3);
+  const closed = await connection.call({ action: 'close_tab', tabId: otherId });
+  assert.equal(closed.isError, false, textOf(closed));
+  const afterHandoff = await connection.call({ action: 'observe', tabId, mode: 'full', wait: { text: 'cancelled' } });
+  assert.equal(afterHandoff.isError, false, textOf(afterHandoff));
+  assert.ok(textOf(afterHandoff).includes('cancelled'), textOf(afterHandoff));
+  const withdrawn = await traffic({ action: 'resolve', ruleId: pending.ruleId, effect: 'continue' });
+  assert.match(textOf(withdrawn), /TRAFFIC_NOT_HELD/);
+  assert.equal(site.received, 3);
 });
 
 for (const engine of ['camoufox', 'electron']) {

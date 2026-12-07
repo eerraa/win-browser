@@ -1999,8 +1999,14 @@ test('ending a fixture caller retires an unresolved breakpoint even after its ar
   const mark = traffic.request(p, { isIntercepted: true, requestId: 'sample', method: 'GET',
     url: endpoint.href, cause: 'TYPE_FETCH', frameId: 'root' });
   assert.equal(mark.outcome, 'held');
+  const confirm = p.runtime.rdp.chromeEval;
+  p.runtime.rdp.chromeEval = async () => false;
   caller.abort();
   assert.equal(p.trafficRule.retired, true);
+  await assert.rejects(traffic.disarm(p), { code: 'TRAFFIC_CLEANUP_UNCONFIRMED' });
+  assert.equal(mark.outcome, 'uncertain');
+  assert.equal(p.trafficRule.retired, true);
+  p.runtime.rdp.chromeEval = confirm;
   await traffic.disarm(p);
   assert.equal(mark.outcome, 'cancelled');
   assert.deepEqual(sent, ['Network.setRequestInterception']);

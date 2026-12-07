@@ -17,6 +17,7 @@ procedure changes.
 | `npm run test:live` | `tests/live/*.test.mjs` (15 files) | 21 (12 Electron, 9 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 30 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
+- The live fixture traffic test drops the cancellation acknowledgement at the RDP client and checks the failed and successful toolbar returns. The packaged fixture traffic test hands off a sibling tab while a request is held and checks the page result and fixture request count.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the
   high-bit scan fixture; it never raises a prompt or injects a key.

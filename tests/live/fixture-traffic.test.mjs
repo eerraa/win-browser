@@ -176,8 +176,17 @@ test('pinned Camoufox isolates page fulfil and distinguishes cancelling a held r
 test('fixture traffic through the host marks only the synthetic response and expires across Stop', { timeout: 60000 }, async t => {
   const site = await trafficFixture();
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'wb-cfx-live-'));
+  let loseCancellationAck = false;
   const host = new CamoufoxHost({ dataDir, executablePath: camoufoxExecutable(process.cwd()).executablePath,
-    headless: true, trafficEndpoint: site.endpoint, onRevokeConnection() {} });
+    headless: true, trafficEndpoint: site.endpoint, onRevokeConnection() {}, createRdp(port) {
+      const client = new FirefoxRdpClient(port);
+      const evaluate = client.chromeEval.bind(client);
+      client.chromeEval = async (text, timeout) => {
+        const result = await evaluate(text, timeout);
+        return loseCancellationAck && text.includes('network.disableRequestInterception()') ? false : result;
+      };
+      return client;
+    } });
   t.after(async () => {
     try { await host.close(); } finally {
       await site.close();
@@ -251,8 +260,19 @@ test('fixture traffic through the host marks only the synthetic response and exp
   assert.equal(site.received, 5);
   const stopped = await traffic({ action: 'arm', effect: 'break' });
   assert.match((await click(a)).text, new RegExp(stopped.ruleId));
+  loseCancellationAck = true;
   host.triggerControlBarAction('stop-automation', a.tabId);
   await assert.rejects(traffic({ ...resolution, ruleId: stopped.ruleId }), { code: 'AUTOMATION_PAUSED' });
+  host.triggerControlBarAction('resume', a.tabId);
+  const state = async () => (await browse({ action: 'list_tabs' })).tabs.find(tab => tab.tabId === a.tabId);
+  await waitForAnalysis(async () => (await state()).paused === 'return-failed', 'unconfirmed fixture cancellation', 5000);
+  assert.equal(site.received, 5);
+  loseCancellationAck = false;
+  host.triggerControlBarAction('resume', a.tabId);
+  await waitForAnalysis(async () => !(await state()).paused, 'confirmed fixture cancellation', 5000);
+  await assert.rejects(traffic({ ...resolution, ruleId: stopped.ruleId }), { code: 'TRAFFIC_NOT_HELD' });
+  const last = (await rows(a)).find(row => row.modifiedBy?.ruleId === stopped.ruleId);
+  assert.equal(last?.modifiedBy.outcome, 'cancelled');
   await browse({ action: 'handoff', tabId: a.tabId });
   assert.equal(site.received, 5);
 });

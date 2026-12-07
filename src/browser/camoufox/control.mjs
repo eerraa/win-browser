@@ -254,6 +254,8 @@ export class AutomationControl extends AutomationMode {
     try {
       await this.connection.queue.run(p.id, async () => {
         stage = 'cleanup';
+        const retired = [...this.connection.registry.pages.values()].filter(q => q.profile === p.profile && q.trafficRule?.retired);
+        await Promise.all(retired.map(q => this.connection.traffic.disarm(q)));
         await p.driver.waitForIdle(controller.signal);
         stage = 'automation-mode';
         await p.driver.setNativeMode(false);

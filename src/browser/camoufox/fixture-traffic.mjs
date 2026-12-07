@@ -94,6 +94,7 @@ export class FixtureTraffic {
         if (rule.held && rule.mark) rule.mark.outcome = 'cancelled';
         if (page.trafficRule === rule) delete page.trafficRule;
       })().catch(() => {
+        if (rule.held && rule.mark) rule.mark.outcome = 'uncertain';
         rule.cleanup = null;
         throw new BrowserHostError('TRAFFIC_CLEANUP_UNCONFIRMED', 'Fixture cancellation is unconfirmed');
       });
