@@ -26,6 +26,7 @@ for (const [entry, name] of [
   ['src/companion/main.mjs', 'companion'],
   ['src/companion/camoufox-main.mjs', 'companion-camoufox'],
   ['src/setup/main.mjs', 'setup'],
+  ['src/capture/main.mjs', 'capture'],
 ]) {
   const result = await build({
     absWorkingDir: root, entryPoints: [entry], outfile: `build/app/${name}.cjs`,

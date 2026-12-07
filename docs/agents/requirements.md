@@ -1,6 +1,6 @@
 # Requirements
 
-Owns: requirements C1–C15, their acceptance criteria, and per criterion the suites
+Owns: requirements C1–C16, their acceptance criteria, and per criterion the suites
 that cover it and its real-device status.
 Not here: the behavior rules (`contracts.md`), how to run suites and real-device
 checks (`testing.md`), rationale (`decisions.md`).
@@ -30,6 +30,7 @@ when tests pass.
 | C13 | Incident cases: on Camoufox, an opted-in agent groups browser evidence from several tabs and sessions with user reports, operator-supplied server logs and owned test scenarios, tells observed, reported, derived and inferred facts apart, judges a declared fault and its fix, and publishes a sealed report that a later connection or another person can verify. Browser recording during human control stays private by default. See `contracts.md` Analysis. |
 | C14 | An explicitly configured Camoufox registration exercises a declared loopback data fixture in a temporary session. Mutations preserve Stop and handoff, have bounded lifetimes, and are attributed in browser evidence. |
 | C15 | Each opted-in registration inspects bounded, masked traffic from an owned automation tab and describes coverage for search and comparison. |
+| C16 | An operator starts a loopback HTTP reverse proxy for a local application and observes the actual HTTP outcome from a separate client. |
 
 ## Acceptance criteria
 
@@ -86,5 +87,6 @@ Real device: the package registered at the stable MCP install path on the user's
 | AC40 | C4, C15 | Complete traffic entities report byte provenance, preserve masked JSON source spans and expose bounded protocol structure. | unit `inspection-entity` | not verified |
 | AC41 | C4, C15 | An opted-in caller reads and searches its tab, compares bounded original header values and bodies before masking, reads unchanged original samples, and sees gaps for unavailable evidence. Stop or handoff during a read discards pending data. | unit `inspection`, `inspection-source`, `inspection-args`; live `inspection`; package `mcp` | not verified |
 | AC42 | C1 | Camoufox setup selects the pinned Windows or Linux x86_64 archive, checks its size and hash, validates entry paths and types before extraction, and reuses an intact runtime with the platform executable. | core `setup/camoufox`, `paths` | not verified |
+| AC43 | C16 | A packaged reverse proxy passes binary entities and repeated end-to-end response headers to an external client, counts bytes, distinguishes upstream failure from an upstream status and closes on stdin EOF. Premature responses stay incomplete. | core `reverse-http`; package `mcp` | not verified |
 
 C10 governs every verification report (`testing.md` Rules) and has no criterion of its own.

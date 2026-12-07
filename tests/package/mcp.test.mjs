@@ -126,6 +126,53 @@ async function withFixtureToolbar(context, tabId, run) {
   }
 }
 
+test('packaged reverse HTTP capture forwards external client bytes and reports completed and unavailable upstreams', { timeout: 15000 }, async t => {
+  const body = Buffer.from([0, 255, 128, 13, 10, 0, 3]);
+  let received = 0;
+  const target = http.createServer(async (req, res) => {
+    received++;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (!Buffer.concat(chunks).equals(body) || req.url !== '/test?hidden=SAMPLE' || req.headers['x-hop']) {
+      res.writeHead(400).end();
+      return;
+    }
+    res.writeHead(201, { 'content-type': 'application/octet-stream', 'set-cookie': ['a=SAMPLE', 'b=SAMPLE'] }).end(body);
+  });
+  await new Promise(resolve => target.listen(0, '127.0.0.1', resolve));
+  t.after(() => { target.closeAllConnections(); target.close(); });
+  const child = spawn(executable, ['--reverse-http', '0', String(target.address().port)], { stdio: 'pipe', windowsHide: true });
+  const ended = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
+  t.after(() => { child.stdin.end(); if (child.exitCode === null) child.kill(); });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await lines.next()).value);
+  const { listening } = await next();
+  assert.match(listening, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal((await fetch(listening, { headers: { origin: 'https://example.invalid' } })).status, 403);
+  const reply = await new Promise((resolve, reject) => {
+    const req = http.request(listening + '/test?hidden=SAMPLE', { method: 'POST',
+      headers: { connection: 'close, x-hop', 'x-hop': 'SAMPLE' } }, resolve);
+    req.on('error', reject);
+    req.end(body);
+  });
+  assert.equal(reply.statusCode, 201);
+  assert.deepEqual(reply.headers['set-cookie'], ['a=SAMPLE', 'b=SAMPLE']);
+  const chunks = [];
+  for await (const chunk of reply) chunks.push(chunk);
+  assert.deepEqual(Buffer.concat(chunks), body);
+  const event = await next();
+  assert.deepEqual(event, { method: 'POST', status: 201, complete: true, requestBodyBytes: 7, responseBodyBytes: 7, elapsedMs: event.elapsedMs });
+  assert.ok(Number.isInteger(event.elapsedMs) && event.elapsedMs >= 0);
+  assert.equal(received, 1);
+  await new Promise(resolve => target.close(resolve));
+  assert.equal((await fetch(listening)).status, 502);
+  const failed = await next();
+  assert.deepEqual([failed.status, failed.complete], [null, false]);
+  child.stdin.end();
+  assert.equal(await ended, 0);
+  await assert.rejects(fetch(listening));
+});
+
 test('packaged human-control capture displays the indicator and returns only observed method and status', { timeout: 60000 }, async t => {
   const gates = new Map();
   const seen = new Set();

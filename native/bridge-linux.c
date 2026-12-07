@@ -112,7 +112,11 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "--browser")) entry = "app/companion-camoufox.cjs";
     if (!strcmp(argv[1], "--browser-electron")) entry = "app/companion.cjs";
     if (!strcmp(argv[1], "--setup-camoufox")) entry = "app/setup.cjs";
-    if (!entry || argc > (!strcmp(argv[1], "--setup-camoufox") ? 6 : 2)) return 64;
+    if (!strcmp(argv[1], "--reverse-http")) {
+        if (argc != 4) return 64;
+        entry = "app/capture.cjs";
+    } else if (argc > (!strcmp(argv[1], "--setup-camoufox") ? 6 : 2)) return 64;
+    if (!entry) return 64;
     if (signal(SIGCHLD, SIG_DFL) == SIG_ERR) return failure("child signal disposition");
     int parent = syscall(SYS_pidfd_open, getpid(), 0);
     if (parent < 0) return failure("launcher pidfd");

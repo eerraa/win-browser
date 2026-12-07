@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import http from 'node:http';
+import test from 'node:test';
+import { reverseHttpServer } from '../../src/capture/reverse-http.mjs';
+
+test('local reverse capture marks a truncated upstream reply incomplete and respects logging backpressure', { timeout: 5000 }, async t => {
+  let received = 0;
+  const target = http.createServer((_req, res) => {
+    received++;
+    res.writeHead(200, { 'content-length': 100 });
+    res.write('abc', () => setTimeout(() => res.destroy(), 20));
+  });
+  const listening = async server => {
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    return server.address().port;
+  };
+  let writable = false;
+  const outcome = Promise.withResolvers();
+  const proxy = reverseHttpServer(await listening(target), outcome.resolve, () => writable);
+  const url = 'http://127.0.0.1:' + await listening(proxy);
+  assert.equal((await fetch(url)).status, 503);
+  assert.equal(received, 0);
+  writable = true;
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+  await assert.rejects(response.arrayBuffer());
+  const event = await outcome.promise;
+  assert.deepEqual([event.complete, event.status, event.responseBodyBytes], [false, 200, 3]);
+  assert.equal(received, 1);
+});

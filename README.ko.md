@@ -256,6 +256,8 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 ---
 
+로컬 HTTP 서버로 들어오는 외부 클라이언트 요청을 보려면 터미널에서 `bin\bridge.exe --reverse-http 8765 8080`을 실행합니다. 서버는 8080번 포트에서 실행하고 클라이언트는 `http://127.0.0.1:8765`에 연결합니다. 프록시는 본문 바이트를 그대로 전달합니다. 터미널에는 메서드·서버 응답 상태·관측한 본문 바이트 수·경과 시간이 JSON 한 줄씩 출력됩니다. 표준 입력을 닫거나 프로세스를 종료하면 수집이 끝납니다. Linux 실행 파일은 `bin/bridge`입니다.
+
 MCP 등록에 `WB_HANDOFF_HTTP=1`을 설정하면 사람이 제어하는 동안 탭별로 HTTP 결과를 최대 32건 기록합니다. 툴바에 기록 설정이 표시됩니다. 제어를 반환한 뒤 `browse`에서 `{"action":"network","tabId":"t1"}`을 호출하면 `handoffHttp`에서 관측된 메서드와 응답 상태 또는 실패 여부를 볼 수 있습니다. Stop을 누르면 수집이 중단됩니다. 이 구간의 URL·자격 정보·본문은 비공개입니다.
 
 MCP 등록에 `WB_INSPECTION=1`을 설정하면 마스킹한 트래픽을 검사할 수 있습니다. `network` 목록에서 ID를 찾은 뒤 `{"action":"network","tabId":"t1","id":"n1","inspection":{"op":"read","view":"hex"}}`를 호출합니다. 요청 본문에는 `side:"request"`, 같은 탭의 두 레코드 비교에는 `op:"compare",otherId:"n2"`를 씁니다. 목록 검색은 바깥쪽 id를 생략하고 `{"op":"search","header":"content-type","body":"example"}`를 지정합니다. 다음 페이지에는 반환된 `nextBefore` 값을 `before`로 전달합니다. hex 결과는 엔진이 제공한 본문 바이트와 표시용 UTF-8을 구분합니다. 비교는 같은 탭에서 엔진이 제공한 원래 헤더 값과 본문을 대상으로 합니다. 토큰만 바뀌어도 `verdict:"different"`가 나오며, 화면에 표시한 값은 `visibleVerdict:"visible-equal"`일 수 있습니다. `source.headers.changedNames`는 값이 달라진 헤더를, `source.body`는 본문 판정과 근거를 알려 줍니다. `view:"source"`는 가공 없이 표시 가능한 원문을, `view:"source-hex"`는 엔진이 실제로 제공한 해당 바이트를 반환합니다. CDP가 문자열만 제공하면 원본 hex는 `bytes-unavailable`입니다. 보호 대상 값과 불투명 바이너리는 비공개 지문으로 대조할 수 있습니다.

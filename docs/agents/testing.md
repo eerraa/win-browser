@@ -11,12 +11,13 @@ procedure changes.
 
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
-| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 49 | `node_modules` | no |
+| `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/{termination,reverse-http}.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 50 | `node_modules` | no |
 | `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 286 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
-| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 34 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
+| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 35 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
+- For the reverse proxy run the packaged launcher against a local server. Compare binary request and response bytes and repeated response headers. Check the completion event, upstream refusal, EOF teardown and absence of private fields in the event.
 - For handoff HTTP metadata, release a fixture request from the server after native handoff. Check the returned method/status and omission of the private URL. The packaged Camoufox test reads the toolbar indicator, triggers Stop and checks the second server-observed request is absent after return.
 - Linux x86_64 package smoke: on an isolated X11 display run the three layout checks, then `node --test --test-name-pattern="opts into masked traffic inspection" tests/package/mcp.test.mjs` for both engines. Supply the Linux package and pinned Camoufox runtime. The Electron companion starts with null native helper paths.
 - The live runner executes one file at a time. The sessions, security and geometry harnesses operate on the same Windows desktop and exercise foreground focus and trusted input.

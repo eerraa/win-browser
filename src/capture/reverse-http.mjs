@@ -1,0 +1,58 @@
+import http from 'node:http';
+
+const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+
+function endToEnd(headers) {
+  const omit = new Set(hopHeaders);
+  for (const name of (headers.connection ?? []).join(',').split(',')) omit.add(name.trim().toLowerCase());
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !omit.has(name)));
+}
+
+export function reverseHttpServer(upstreamPort, record, canRecord = () => true) {
+  const server = http.createServer((request, response) => {
+    const listener = '127.0.0.1:' + server.address().port;
+    if (request.headers.host !== listener || !methods.has(request.method)
+      || !request.url.startsWith('/') || request.url.startsWith('//')
+      || request.headers['sec-fetch-site'] === 'cross-site'
+      || (request.headers.origin && request.headers.origin !== 'http://' + listener)) {
+      response.writeHead(403, { connection: 'close' }).end();
+      return;
+    }
+    if (!canRecord()) {
+      response.writeHead(503, { connection: 'close' }).end();
+      return;
+    }
+    const start = performance.now();
+    let sent = 0, received = 0, status = null;
+    const upstream = http.request({ hostname: '127.0.0.1', port: upstreamPort, method: request.method,
+      path: request.url, agent: false, headers: { ...endToEnd(request.headersDistinct), host: '127.0.0.1:' + upstreamPort } });
+    function failed() {
+      if (response.destroyed || response.writableEnded) return;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(502, { connection: 'close' }).end();
+    }
+    upstream.on('error', failed);
+    upstream.setTimeout(30000, () => upstream.destroy(new Error('Upstream idle')));
+    request.on('error', () => upstream.destroy());
+    response.on('close', () => {
+      upstream.destroy();
+      record({ method: request.method, status, complete: request.complete && response.writableFinished && status !== null,
+        requestBodyBytes: sent, responseBodyBytes: received, elapsedMs: Math.round(performance.now() - start) });
+    });
+    upstream.on('response', reply => {
+      status = reply.statusCode;
+      response.writeHead(status, endToEnd(reply.headersDistinct));
+      reply.on('error', failed);
+      reply.on('data', bytes => { received += bytes.length; });
+      reply.pipe(response);
+    });
+    request.on('data', bytes => { sent += bytes.length; });
+    request.pipe(upstream);
+  });
+  server.maxConnections = 64;
+  server.on('connect', (_request, socket) => socket.end('HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n'));
+  server.on('upgrade', (_request, socket) => socket.end('HTTP/1.1 501 Not Implemented\r\nConnection: close\r\n\r\n'));
+  return server;
+}

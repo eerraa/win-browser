@@ -278,3 +278,9 @@ Reasons: D4, D6, D10.
 | `src/browser/analysis/` | `export.mjs`: `AnalysisExporter`, `OMISSION_CODES`; `cases.mjs`: `LOG_FIELDS` |
 | `src/browser/runner/` | `bridge.mjs`: `RUNNER_OPS`, `RUNNER_FLOOD`, `RUNNER_WAIT`, `validateOp`; `run.mjs`: `RUN_LIMITS`, `syntaxError`; `api.mjs`: `RunnerError` |
 | `src/browser/electron/runner-sandbox.mjs`, `src/browser/camoufox/runner-sandbox.mjs` | `RUNNER_CSP` |
+
+## External HTTP reverse proxy
+
+The operator starts a standalone listener on IPv4 loopback with a fixed IPv4 loopback destination. Clients explicitly address the listener. Origin-form HTTP requests preserve entity bytes, use the destination Host and remove hop-by-hop headers. Both endpoints use HTTP/1 framing. CONNECT, protocol upgrades, foreign Host and cross-site browser requests are refused. No redirects or retries are initiated by the proxy. A request already forwarded may have taken effect if the client disconnects.
+
+Each accepted request writes one JSON outcome with method, upstream status or null, completion, observed entity-byte counts and elapsed milliseconds. A generated 502 has no upstream status. Logging excludes URLs, field values and bodies. The process admits up to 64 concurrent connections. When output is backpressured it returns 503 to new requests until the reader catches up. End standard input or stop the launcher to close the listener and its active connections.
