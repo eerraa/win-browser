@@ -118,6 +118,17 @@ test('packaged fixture traffic stays opt-in and confined to one temporary tab', 
     const network = await connection.call({ action: 'network', tabId });
     assert.equal(textOf(network).includes(rule.ruleId), view === target, textOf(network));
   }
+  const tabId = tabOf(target);
+  const traffic = args => connection.client.callTool({ name: 'traffic', arguments: { tabId, ...args } });
+  const held = dataOf(await traffic({ action: 'arm', effect: 'break' }));
+  const observation = await connection.call({ action: 'observe', tabId, mode: 'full' });
+  const clicked = await connection.call({ action: 'click', tabId, ref: refOf(observation, 'button', 'Read sample') });
+  assert.match(textOf(clicked), new RegExp(held.ruleId));
+  assert.equal(site.received, 1);
+  const answer = { action: 'resolve', ruleId: held.ruleId, effect: 'close' };
+  assert.equal(dataOf(await traffic(answer)).outcome, 'cancelled');
+  assert.match(textOf(await traffic(answer)), /TRAFFIC_NOT_HELD/);
+  assert.equal(site.received, 1);
 });
 
 for (const engine of ['camoufox', 'electron']) {

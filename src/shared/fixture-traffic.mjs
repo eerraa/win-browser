@@ -12,27 +12,49 @@ export function fixtureEndpoint(env = process.env) {
   return url;
 }
 
+const effects = ['fulfill', 'close', 'delay', 'break'];
 export const trafficTool = {
   name: 'traffic',
-  description: 'Arm one temporary Camoufox tab for the next top-frame GET fetch of the registered fixture endpoint. The synthetic response expires in 30 seconds. Network evidence names the rule. Stop and handoff discard it.',
+  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A breakpoint signals its ruleId; resolve once to continue, close or fulfill. Stop and handoff discard rules and cancel held requests. Read modifiedBy in browse network.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'tabId'],
-    properties: { action: { type: 'string', enum: ['arm', 'disarm'] }, tabId: { type: 'string' },
+    properties: { action: { type: 'string', enum: ['arm', 'resolve', 'disarm'] }, tabId: { type: 'string' },
+      effect: { type: 'string', enum: [...effects, 'continue'] }, ruleId: { type: 'string' },
+      delayMs: { type: 'integer', minimum: 1, maximum: 3000 },
       body: { type: 'string', maxLength: 8192 }, mime: { type: 'string', enum: ['text/plain', 'application/json'] },
       status: { type: 'integer', minimum: 200, maximum: 599 } } },
 };
 
 export function validateTraffic(args) {
-  const invalid = () => fail('INVALID_ARGUMENT', 'Expected arm with a bounded text or JSON fixture response, or disarm with tabId', { requestedInputDispatched: false });
-  if (!args || !['arm', 'disarm'].includes(args.action) || typeof args.tabId !== 'string' || !/^t[1-9]\d*$/.test(args.tabId)) invalid();
-  const { action, tabId, body, mime = 'text/plain', status = 200 } = args;
-  const allowed = action === 'arm' ? ['action', 'tabId', 'body', 'mime', 'status'] : ['action', 'tabId'];
-  if (Object.keys(args).some(key => !allowed.includes(key))) invalid();
-  if (action === 'disarm') return { action, tabId };
-  if (typeof body !== 'string' || Buffer.byteLength(body) > 8192 || !Number.isInteger(status)
-    || status < 200 || status > 599 || (status >= 300 && status < 400) || [204, 205].includes(status)
-    || !['text/plain', 'application/json'].includes(mime)) invalid();
-  if (mime === 'application/json') {
-    try { JSON.parse(body); } catch { invalid(); }
+  const invalid = () => fail('INVALID_ARGUMENT', 'Invalid fixture action, effect or response parameters', { requestedInputDispatched: false });
+  const { action, tabId, ruleId, delayMs, body, mime = 'text/plain', status = 200 } = args ?? {};
+  if (typeof tabId !== 'string' || !/^t[1-9]\d*$/.test(tabId)) invalid();
+  const allowed = new Set(['action', 'tabId']);
+  const result = { action, tabId };
+  if (action !== 'disarm') {
+    const effect = args.effect ?? (action === 'arm' ? 'fulfill' : undefined);
+    if (action === 'resolve') {
+      if (!['continue', 'close', 'fulfill'].includes(effect) || !/^rule[1-9]\d*$/.test(ruleId) || typeof ruleId !== 'string') invalid();
+      allowed.add('ruleId');
+      result.ruleId = ruleId;
+    } else if (action !== 'arm' || !effects.includes(effect)) invalid();
+    allowed.add('effect');
+    result.effect = effect;
+    if (effect === 'delay') {
+      if (!Number.isInteger(delayMs) || delayMs < 1 || delayMs > 3000) invalid();
+      allowed.add('delayMs');
+      result.delayMs = delayMs;
+    }
+    if (effect === 'fulfill') {
+      if (typeof body !== 'string' || Buffer.byteLength(body) > 8192 || !Number.isInteger(status)
+        || status < 200 || status > 599 || (status >= 300 && status < 400) || [204, 205].includes(status)
+        || !['text/plain', 'application/json'].includes(mime)) invalid();
+      if (mime === 'application/json') {
+        try { JSON.parse(body); } catch { invalid(); }
+      }
+      for (const key of ['body', 'mime', 'status']) allowed.add(key);
+      Object.assign(result, { body, mime, status });
+    }
   }
-  return { action, tabId, body, mime, status };
+  if (Object.keys(args).some(key => !allowed.has(key))) invalid();
+  return result;
 }

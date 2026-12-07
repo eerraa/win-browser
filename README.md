@@ -162,7 +162,7 @@ The `browse` MCP tool has 33 actions.
 
 ## Local fixture responses
 
-Set `WB_TRAFFIC_FIXTURE` on a Camoufox registration to a data URL such as `http://127.0.0.1:8080/sample`. Open the fixture origin in a temporary session. Call `traffic` with `{"action":"arm","tabId":"t1","body":"under maintenance"}` to supply the next matching GET fetch or XHR in that tab. `browse network` shows the rule in `modifiedBy`. The rule expires after 30 seconds, on Stop or on handoff.
+Set `WB_TRAFFIC_FIXTURE` on a Camoufox registration to a data URL such as `http://127.0.0.1:8080/sample`. Open the fixture origin in a temporary session. Call `traffic` with `{"action":"arm","tabId":"t1","body":"under maintenance"}` to supply the next matching GET fetch or XHR in that tab. `browse network` shows the rule in `modifiedBy`. The rule expires after 30 seconds, on Stop or on handoff. Choose `effect:"delay"` with `delayMs` (1–3000), `effect:"close"` or `effect:"break"` to exercise those paths. After a breakpoint signal, call `traffic` with `action:"resolve"`, the tab and rule IDs, and `effect:"continue"`, `"close"` or `"fulfill"`.
 
 ## Opt-in DevTools analysis
 

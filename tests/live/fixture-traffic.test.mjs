@@ -134,10 +134,13 @@ test('fixture traffic through the host marks only the synthetic response and exp
   const { sessionId } = await browse({ action: 'create_session', name: 'fixture' });
   const open = () => browse({ action: 'open', sessionId, url: site.origin });
   const a = await open(), b = await open();
-  const read = async (tab, expected) => {
+  const click = async tab => {
     const view = await browse({ action: 'observe', tabId: tab.tabId, mode: 'full' });
     const ref = view.text.match(/(e\d+) button "Read sample"/)[1];
-    await browse({ action: 'click', tabId: tab.tabId, ref });
+    return browse({ action: 'click', tabId: tab.tabId, ref });
+  };
+  const read = async (tab, expected) => {
+    await click(tab);
     const result = await browse({ action: 'observe', tabId: tab.tabId, mode: 'full', wait: { text: expected } });
     assert.ok(result.text.includes(expected), result.text);
   };
@@ -161,4 +164,27 @@ test('fixture traffic through the host marks only the synthetic response and exp
   }
   await read(a, 'original sample');
   assert.equal(site.received, 2);
+  const traffic = args => host.traffic({ tabId: a.tabId, ...args }, caller);
+  const breakpoint = await traffic({ action: 'arm', effect: 'break' });
+  const pending = await click(a);
+  assert.match(pending.text, new RegExp(breakpoint.ruleId));
+  assert.equal(site.received, 2);
+  const resolution = { action: 'resolve', ruleId: breakpoint.ruleId, effect: 'continue' };
+  assert.equal((await traffic(resolution)).outcome, 'continued');
+  await assert.rejects(traffic(resolution), { code: 'TRAFFIC_NOT_HELD' });
+  assert.equal(site.received, 3);
+  await traffic({ action: 'arm', effect: 'delay', delayMs: 200 });
+  await read(a, 'original sample');
+  await bounded((async () => {
+    while (site.received < 4) await new Promise(resolve => setTimeout(resolve, 20));
+  })(), 3000, 'delayed fixture request');
+  await traffic({ action: 'arm', effect: 'close' });
+  await read(a, 'cancelled');
+  assert.equal(site.received, 4);
+  const stopped = await traffic({ action: 'arm', effect: 'break' });
+  assert.match((await click(a)).text, new RegExp(stopped.ruleId));
+  host.triggerControlBarAction('stop-automation', a.tabId);
+  await assert.rejects(traffic({ ...resolution, ruleId: stopped.ruleId }), { code: 'AUTOMATION_PAUSED' });
+  await browse({ action: 'handoff', tabId: a.tabId });
+  assert.equal(site.received, 4);
 });

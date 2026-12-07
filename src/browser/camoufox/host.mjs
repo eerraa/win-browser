@@ -157,7 +157,7 @@ export class CamoufoxHost {
 
     if (action === 'open') return this.#connection.registry.openTab(args, caller, signal);
 
-    if (action === 'run') return this.#connection.scripts.runScript(args, caller, signal);
+    if (action === 'run') return this.#connection.traffic.runScript(() => this.#connection.scripts.runScript(args, caller, signal));
 
     if (devtoolsActions.has(action) && action !== 'inspect') return this.#connection.observation.devtoolsRead(args, caller, signal);
 

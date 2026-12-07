@@ -4,15 +4,32 @@ import { cancelPageInterception } from './traffic-fence.mjs';
 
 export class FixtureTraffic {
   #sequence = 0;
+  #scripts = 0;
   constructor(registry, endpoint) {
     this.registry = registry;
     this.endpoint = endpoint;
+  }
+
+  async runScript(run) {
+    if ([...this.registry.pages.values()].some(page => page.trafficRule?.args.effect === 'break')) {
+      fail('TRAFFIC_BUSY', 'Disarm the fixture breakpoint before running a script');
+    }
+    this.#scripts++;
+    try { return await run(); } finally { this.#scripts--; }
   }
 
   async execute(input, caller, signal) {
     const args = validateTraffic(input);
     if (!this.endpoint) fail('TRAFFIC_DISABLED', 'No fixture endpoint is registered');
     const page = this.registry.owned(args.tabId, caller, signal, true);
+    if (args.action === 'resolve') {
+      const rule = page.trafficRule;
+      if (rule?.id !== args.ruleId || rule.retired || !rule.held || rule.args.effect !== 'break') {
+        fail('TRAFFIC_NOT_HELD', 'No matching unresolved fixture breakpoint', { requestedInputDispatched: false });
+      }
+      await this.#resolve(page, rule, args);
+      return { tabId: page.id, ruleId: rule.id, outcome: rule.mark.outcome };
+    }
     if (args.action === 'disarm') {
       await this.disarm(page);
       return { tabId: page.id, armed: false };
@@ -26,6 +43,7 @@ export class FixtureTraffic {
     if (!page.runtime.rdp?.connected || page.dialog || page.trafficWorkerSeen) {
       fail('TRAFFIC_UNAVAILABLE', 'A connected top-level fixture document with unambiguous request ownership is required');
     }
+    if (args.effect === 'break' && this.#scripts) fail('TRAFFIC_BUSY', 'A script is running');
     if (page.trafficRule) fail('TRAFFIC_BUSY', 'Disarm the previous rule first');
     const rule = { id: 'rule' + ++this.#sequence, args, active: false, retired: false };
     page.trafficRule = rule;
@@ -62,10 +80,12 @@ export class FixtureTraffic {
     if (!rule) return;
     rule.retired = true;
     clearTimeout(rule.timer);
+    clearTimeout(rule.delay);
     if (!rule.cleanup) {
       rule.cleanup = (async () => {
         await rule.setup?.catch(() => {});
         if (!page.closed) await cancelPageInterception(page.runtime.rdp, page.targetId);
+        if (rule.held && rule.mark) rule.mark.outcome = 'cancelled';
         if (page.trafficRule === rule) delete page.trafficRule;
       })().catch(() => {
         rule.cleanup = null;
@@ -91,14 +111,54 @@ export class FixtureTraffic {
       return;
     }
     rule.active = false;
-    const { body, mime, status } = rule.args;
-    const headers = [{ name: 'Content-Type', value: mime + '; charset=utf-8' }, { name: 'Cache-Control', value: 'no-store' },
-      { name: 'X-Content-Type-Options', value: 'nosniff' }];
     page.profile.simulatedTraffic = true;
-    const modifiedBy = { ruleId: rule.id, effect: 'fulfill', outcome: 'dispatched' };
-    dispatch('Network.fulfillInterceptedRequest', { status, statusText: '', headers, base64body: Buffer.from(body).toString('base64') })
-      .then(() => { modifiedBy.outcome = 'fulfilled'; }, () => { modifiedBy.outcome = 'uncertain'; })
-      .finally(() => { if (page.trafficRule === rule) this.invalidate(page); });
-    return modifiedBy;
+    rule.held = params.requestId;
+    rule.mark = { ruleId: rule.id, effect: rule.args.effect, outcome: 'held' };
+    if (rule.args.effect === 'break') {
+      this.registry.signal(page, { kind: 'state', state: 'fixture request held ' + rule.id });
+      page.settleInterrupt?.('fixture-breakpoint');
+    } else if (rule.args.effect === 'delay') {
+      rule.delay = setTimeout(() => {
+        if (!rule.retired && page.trafficRule === rule) this.#resolve(page, rule, { effect: 'continue' }).catch(() => {});
+      }, rule.args.delayMs);
+    } else {
+      this.#resolve(page, rule, rule.args).catch(() => {});
+    }
+    return rule.mark;
+  }
+
+  async #resolve(page, rule, args) {
+    const requestId = rule.held;
+    rule.held = null;
+    const details = { requestId };
+    let method, outcome;
+    switch (args.effect) {
+      case 'continue':
+        method = 'Network.resumeInterceptedRequest';
+        outcome = 'continued';
+        break;
+      case 'close':
+        method = 'Network.abortInterceptedRequest';
+        details.errorCode = 'NS_BINDING_ABORTED';
+        outcome = 'cancelled';
+        break;
+      case 'fulfill':
+        method = 'Network.fulfillInterceptedRequest';
+        Object.assign(details, { status: args.status, statusText: '', base64body: Buffer.from(args.body).toString('base64'),
+          headers: [{ name: 'Content-Type', value: args.mime + '; charset=utf-8' },
+            { name: 'Cache-Control', value: 'no-store' }, { name: 'X-Content-Type-Options', value: 'nosniff' }] });
+        outcome = 'fulfilled';
+        break;
+    }
+    rule.mark.outcome = 'dispatched';
+    try {
+      await page.runtime.proc.send(method, details, page.sessionId);
+      rule.mark.outcome = outcome;
+    } catch {
+      rule.mark.outcome = 'uncertain';
+      throw new BrowserHostError('TRAFFIC_UNCERTAIN', 'Fixture disposition is unconfirmed; do not repeat it', { replaySafe: false });
+    } finally {
+      if (page.trafficRule === rule) await this.disarm(page);
+    }
   }
 }
