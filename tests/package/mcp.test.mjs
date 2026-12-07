@@ -11,6 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
+import { bounded } from '../../src/shared/async.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';
@@ -718,7 +719,7 @@ async function raw(t, context) {
   });
   const pending = new Map();
   let exited = false;
-  const exit = new Promise(resolve => child.once('exit', (code, signal) => {
+  const exit = new Promise(resolve => child.once('close', (code, signal) => {
     exited = true;
     for (const waiter of pending.values()) waiter.reject(new Error(`Packaged MCP exited (${code ?? signal})`));
     pending.clear();
@@ -1026,13 +1027,19 @@ test('packaged connection authority: Camoufox persists default profile across cl
   const context = await connectionEnvironment(t);
   const page = await fixture(t);
 
-  const first = await plainClient(t, context);
-  assert.equal(dataOf(await first.call({ action: 'status' })).profilePersistence, 'persistent-pending');
-  const open1 = await first.call({ action: 'open', url: page.url + 'sessions/persist' });
+  const first = await raw(t, context);
+  let requestId = 0;
+  const callFirst = async args => {
+    const { result, error } = await first.request(++requestId, 'tools/call', { name: 'browse', arguments: args });
+    assert.ok(result, JSON.stringify(error));
+    return result;
+  };
+  assert.equal(dataOf(await callFirst({ action: 'status' })).profilePersistence, 'persistent-pending');
+  const open1 = await callFirst({ action: 'open', url: page.url + 'sessions/persist' });
   assert.equal(open1.isError, false, textOf(open1));
   const tab1 = tabOf(open1);
-  assert.equal(dataOf(await first.call({ action: 'status' })).profilePersistence, 'persistent');
-  const write1 = await first.call({
+  assert.equal(dataOf(await callFirst({ action: 'status' })).profilePersistence, 'persistent');
+  const write1 = await callFirst({
     action: 'evaluate', tabId: tab1, world: 'page',
     expression: 'document.cookie="persistToken=kept-v061; Path=/; Max-Age=3600"; localStorage.setItem("persistKey","kept-v061"); "ok"',
   });
@@ -1049,11 +1056,12 @@ test('packaged connection authority: Camoufox persists default profile across cl
   assert.deepEqual(valueOf(readBusy), { cookie: '', local: null });
   await busy.client.close();
 
-  await first.client.close();
-  await until(async () => {
-    try { await stat(path.join(context.directory, 'profiles', 'camoufox-default.lock')); return false; }
-    catch (err) { return err?.code === 'ENOENT'; }
-  }, 'persistent profile lock released on clean MCP close');
+  const lockPath = path.join(context.directory, 'profiles', 'camoufox-default.lock');
+  assert.ok((await stat(lockPath)).isFile());
+  first.child.stdin.end();
+  const exited = await bounded(first.exit, 20000, 'Packaged Camoufox shutdown after stdin EOF');
+  assert.deepEqual(exited, { code: 0, signal: null });
+  await assert.rejects(stat(lockPath), { code: 'ENOENT' });
 
   const second = await plainClient(t, context);
   const open2 = await second.call({ action: 'open', url: page.url + 'sessions/persist' });
