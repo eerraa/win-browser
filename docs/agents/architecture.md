@@ -53,8 +53,8 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | --- | --- | --- |
 | `src/mcp/` | MCP stdio server, `browse`/`analyze` schemas, result text, gateway | `shared/` only, so the MCP bundle carries no engine code |
 | `src/companion/` | named-pipe RPC server and one entry per engine | `browser/`, `shared/` |
-| `src/browser/electron/` | Electron host (profiles), CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
-| `src/browser/camoufox/` | Camoufox host (profiles), Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
+| `src/browser/electron/` | Electron host (profiles, control), CDP frames, window presentation, permissions, dialogs, consent, runner sandbox, preloads | `electron`, every `browser/` folder except `camoufox/` |
+| `src/browser/camoufox/` | Camoufox host (profiles, control), Juggler and RDP drivers, `#nav-bar` toolbar, runner sandbox; pure Node | every `browser/` folder except `electron/` |
 | `src/browser/common/` | engine-neutral host helpers, lanes, settle, signals, native requests, redaction | `shared/`; `host-common.mjs` and `signals.mjs` also `perception/render.mjs` |
 | `src/browser/perception/` | walker source and the pure text projection | `common/redact.mjs` only |
 | `src/browser/devtools/` | DevTools recording and reads for both engines | `common/`, `shared/` |
@@ -87,6 +87,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | --- | --- | --- |
 | `host.mjs` | Connection composition and `browse` dispatch | `BrowserHost` |
 | `profiles.mjs` | Profile binding, session lifecycle, runtime ownership and cleanup | `ProfileSessions` |
+| `control.mjs` | Toolbar actions, automation mode, Stop, handoff and return | `AutomationControl` |
 | `frames.mjs` | CDP attach, frame tree (at most `FRAME_CAP` frames; setup failures become unavailable frames), walker installation, per-frame snapshots, quiet probes outside the execution fence, targeting and hit chain, dispatch guard, sensitive checks, paint-holding wait, native mode with focus emulation, page-world contexts, DevTools event forwarding | `FrameDriver`: `snapshot`, `quiet`, `describe`, `inspectTarget`, `resolveObject`, `inView`, `pointFor`, `hitChain`, `armGuard`, `disarmGuard`, `sensitivePresent`, `privatize`, `inputReady`, `setNativeMode`, `evaluateUser`, `devtoolsCommand`, `devtoolsFlush`; `FRAME_CAP`, `INPUT_BINDING` |
 | `cdp-execution.mjs` | CDP command fence: after a cancelled or timed-out command, later commands wait until the dispatch and any termination settle (derived, R13) | `createBrowserCdpExecution` |
 | `presentation.mjs` | one window per page (toolbar, page view, shield), mode machine, toolbar IPC, en/ko strings, occlusion | `PagePresentation`, `TOOLBAR_HEIGHT`, `STRINGS` |
@@ -105,6 +106,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | --- | --- | --- |
 | `host.mjs` | Connection composition and `browse` dispatch | `CamoufoxHost` |
 | `profiles.mjs` | Profile binding, session lifecycle, runtime ownership and cleanup | `ProfileSessions` |
+| `control.mjs` | Toolbar actions, automation mode, Stop, handoff and return | `AutomationControl` |
 | `juggler.mjs` | NUL-delimited Juggler pipe transport and process lifecycle (`-wait-for-browser`, `CAMOU_CONFIG_*`, `CAMOU_PREFS_*`, ephemeral loopback RDP port) | `CamoufoxProcess`, `JugglerTransport`, `chunkCamouEnv`, `defaultCamouConfig`, `defaultCamouPrefs` |
 | `driver.mjs` | frame driver over Juggler and RDP with the `FrameDriver` seam of `electron/frames.mjs`: isolated walker, eval and DevTools worlds, trusted-input binding, iframe owner mapping, per-frame snapshots, points, hit chain, dispatch guard, element inspection, performance, dialogs | `CamoufoxFrameDriver`, `FRAME_CAP`, `INPUT_BINDING` |
 | `rdp.mjs` | local Firefox RDP client: `console` expressions, page-world evaluate, `inspect` rules and listeners, worker and service-worker network events, lazy headers and bodies, `chromeEval` for the toolbar | `FirefoxRdpTransport`, `FirefoxRdpClient` |
@@ -116,6 +118,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 
 | Path | Role | Key symbols |
 | --- | --- | --- |
+| `automation-mode.mjs` | Connection mode configuration and persisted trusted elevation | `AutomationMode` |
 | `host-common.mjs` | helpers and constants both hosts compose: caller checks, upload validation, signal draining, result presentation, ref lookup and retirement, waits, error tagging | `TILE`, `SHORT_SETTLE`, `NATIVE_REQUEST_ACK_GRACE_MS`, `MIN_POINT_OPACITY`, `MAX_SESSION_TABS`, `MAX_TEMPORARY_SESSIONS`, `RETURN_TIMEOUT_MS`, `canElevate`, `ownerPages`, `assertLiveCaller`, `validateUploadFiles`, `drainPageSignals`, `buildDialogFirst`, `buildPendingUncertain`, `buildUnobserved`, `lookupLiveRef`, `failStaleRef`, `resolveFrameRef`, `retirePerceivedRefs`, `presentModel`, `waitForCondition`, `tagNotDispatchedError`, `classifyRunError` |
 | `queue.mjs` | per-key FIFO lane; abort settles the caller while the operation keeps fencing | `FenceQueue` |
 | `settle.mjs` | bounded post-dispatch settle and navigation arming | `armNavigation`, `settle`, `SETTLE_BOUNDS` |
@@ -204,7 +207,7 @@ Files are under `src/browser/electron/`.
 | CDP | `webContents.debugger` 1.3: `Page.javascriptDialogOpening/Closed`, `Page.fileChooserOpened`, `Input.*`, `DOM.*`, `Runtime.*` | `frames.mjs` |
 | CDP DevTools recording | page and iframe sessions at the start of `enable` (before `Runtime.enable`), workers after their startup release: `Network.enable` with the buffers in `DEVTOOLS_LIMITS`, `Log.enable`, `Performance.enable` (main), `Runtime.enable` (workers); `Runtime.discardConsoleEntries` every `DEVTOOLS_LIMITS.discardEvery` console events; one `Runtime.getIsolateId` round trip per session (`devtoolsFlush`) before a return | `frames.mjs` `#record`, `devtoolsFlush`, `onMessage`; `src/browser/devtools/recorder.mjs` |
 | CDP DevTools reads | `Runtime.evaluate` (`throwOnSideEffect`), `Network.getResponseBody`, `Performance.getMetrics`, `Page.createIsolatedWorld`; `inspect`: `DOM.describeNode`, lazy `CSS.enable`, `DOM.getDocument`, `DOM.pushNodesByBackendIdsToFrontend`, `CSS.getMatchedStylesForNode`, `DOM.resolveNode`, `DOMDebugger.getEventListeners` | `src/browser/devtools/reads.mjs` through `FrameDriver.devtoolsCommand`/`send` |
-| Human DevTools | `openDevTools({mode:'detach'})`, `closeDevTools`, `isDevToolsOpened`, `devtools-opened`, `devtools-closed` | `host.mjs` `#openDevTools`, `#closeDevTools`, `#devtoolsMode`, `#registerPage` |
+| Human DevTools | `openDevTools({mode:'detach'})`, `closeDevTools`, `isDevToolsOpened`, `devtools-opened`, `devtools-closed` | `control.mjs` (human DevTools), page registration (event guards) |
 | Permissions | `setPermissionCheckHandler`, `setPermissionRequestHandler`, `select-hid-device`, `select-usb-device`, `<kind>-device-removed`, `setDevicePermissionHandler(null)` | `permissions.mjs` |
 | Refused APIs | `setDisplayMediaRequestHandler`, `select-serial-port`, `select-bluetooth-device` | `permissions.mjs`, `host.mjs` |
 | JS dialogs | wrapped `dialog.showMessageBox` | `dialogs.mjs` |
@@ -310,7 +313,7 @@ Where the code enforces `contracts.md` rules.
 | `src/browser/electron/frames.mjs` | iframe startup | An iframe target whose initialization failed stays paused at startup and never blocks the page. |
 | `src/browser/electron/presentation.mjs` | `PagePresentation` | Windows open with `showInactive()`; the taskbar highlight is `flashFrame(true)`, cleared on focus or timeout. |
 | `src/browser/camoufox/presentation.mjs` | `CamoufoxPresentation` | The taskbar highlight is `win.getAttention()`; `defaultCamouPrefs` (`focusmanager.testmode`, background tab loads) keep windows from taking focus. |
-| `src/browser/electron/host.mjs` | `#resume`, `#handoff` | Retry after an `automation-mode` failure forces `driver.reconnect`; Take control on a wedged debugger calls `detachForRecovery` and sets `detachedWhilePrivate`. |
+| `src/browser/electron/control.mjs` | `resume`, `#handoff` | Retry after an `automation-mode` failure forces `driver.reconnect`; Take control on a wedged debugger calls `detachForRecovery` and sets `detachedWhilePrivate`. |
 | `src/browser/electron/presentation.mjs` | `waitForRelease` | The release wait honors the drain abort signal, so Stop unblocks the tab lane at once. |
 | `src/browser/electron/presentation.mjs` | `#suppressShieldTakeover` | In elevated automation, shield input is `preventDefault`ed and released through `#nativeRelease`, without held-shield controls or `unknownGesture`. |
 | `native/consent.cpp` | `--input-idle` | Idle needs, before and after sampling, the exact foreground HWND and PID, the thread's `UOI_IO` input desktop, hook-control access, token integrity, equal UIAccess, unchanged last-input time. |

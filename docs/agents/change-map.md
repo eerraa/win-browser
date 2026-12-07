@@ -26,6 +26,7 @@ steps here.
 
 ## R2 Toolbar, window chrome, labels, languages
 
+- Trusted elevation: `src/browser/common/automation-mode.mjs` `AutomationMode.elevateByPerson`.
 - Shared labels: `src/shared/ui-strings.mjs` `CONTROL_STRINGS` (a new locale adds its key here)
   and `controlStrings`.
 - Electron: `E/presentation.mjs` `STRINGS` (maps `CONTROL_STRINGS`; locale selection in the
@@ -38,7 +39,7 @@ steps here.
   `installPageMenu` (including `revert-standard`).
 - Camoufox: `C/presentation.mjs` `toolbarLabels`, `formatPausedStatus`, `ALLOWED_BAR_ACTIONS`,
   `buildChromeToolbarBootstrap` (idempotent per token), `ChromeToolbarClient` (`sync`, `flash`, `#ensureMounted` retry until a positive mount count),
-  `CamoufoxPresentation.barEntry`. `C/host.mjs` `#syncControlBar`, `#onControlBarAction`,
+  `CamoufoxPresentation.barEntry`. `C/control.mjs` `syncControlBar`, `onControlBarAction`,
   `triggerControlBarAction`, `#elevateByPerson`, `#revertToStandard`.
 - Keep: chrome CSP and no navigation in chrome; the toolbar never resumes by itself; address bar
   and history only in native handoff; one-way `revert-standard` lowers the entire connection
@@ -49,15 +50,15 @@ steps here.
 
 - Electron: `E/presentation.mjs` (`beginDrain`, `enterNative`, `beginReturn`, `finishReturn`,
   `failClosed`, `shieldKeyboard`, `shieldMouse`, `nativeKeyboard`, `nativeMouse`, frame event
-  handlers); `E/host.mjs` (`#pause`, `#handoff`, `#resume`, `#owned`); `E/permissions.mjs`
+  handlers); `E/control.mjs`, `E/host.mjs` (`pause`, `handoff`, `resume`, `#owned`); `E/permissions.mjs`
   `admits` (requests during native handoff).
 - Camoufox: `C/presentation.mjs` `CamoufoxPresentation` (`beginDrain`, `enterNative`,
-  `beginReturn`, `finishReturn`, `failReturn`, `pauseInAutomation`, `failClosed`); `C/host.mjs`
-  (`#pause`, `#handoff`, `#resume`, `#owned`, `#onControlBarAction`).
-- Return failures (Electron): `E/host.mjs` `#resume` (bounded by `RETURN_TIMEOUT_MS` from
+  `beginReturn`, `finishReturn`, `failReturn`, `pauseInAutomation`, `failClosed`); `C/control.mjs`, `C/host.mjs`
+  (`pause`, `handoff`, `#resume`, `#owned`, `onControlBarAction`).
+- Return failures (Electron): `E/control.mjs` `resume` (bounded by `RETURN_TIMEOUT_MS` from
   `src/browser/common/host-common.mjs`; stage and code metadata; reconnect before automation
   configuration, including a forced reconnect after an `automation-mode` failure; conservative
-  `privatize(since, detachedWhilePrivate)`; no late commit or lost Stop). `E/host.mjs` `#handoff`
+  `privatize(since, detachedWhilePrivate)`; no late commit or lost Stop). `E/control.mjs` `handoff`
   (distinct `human`, `shield`, `agent` and `inherited` sources; bounded drain re-wait for targets
   attaching during `setNativeMode`; the human Take control detach escape). `E/frames.mjs`
   (`setNativeMode`, `#probeDescendants`, `#retireIfDead`, `reconnect(force)`,
@@ -87,9 +88,9 @@ steps here.
   per-frame degradation, `snapshot`, `quiet`, `describe`, `resolveObject`, `inView`, `prepare`,
   `pointFor` with `#ownersStable`, `toRoot`, `hitChain`, `armGuard`, `sensitivePresent`,
   `privatize`, `inputReady`, `presented`, target and worker attach, `INPUT_BINDING`);
-  `E/host.mjs` (`#read`, `#perceive`, `#present`, `#screenshot`, `#validate`, `#validatePoint`,
+  `E/host.mjs`, `E/control.mjs` (`#read`, `#perceive`, `#present`, `#screenshot`, `#validate`, `#validatePoint`,
   `#perform`, `#arm`, `#afterDispatch`, `#assertNoSensitive`, `#signal`, `#beginPrivate`).
-- Camoufox: `C/driver.mjs` `CamoufoxFrameDriver` (R22); `C/host.mjs` (`#readLane`, `#perceive`,
+- Camoufox: `C/driver.mjs` `CamoufoxFrameDriver` (R22); `C/host.mjs`, `C/control.mjs` (`#readLane`, `#perceive`,
   `#present`, `#screenshot`, `#validateTarget`, `#validatePoint`, `#perform`, `#arm`,
   `#assertNoSensitive`, `#signal`, `#beginPrivate`).
 - Contract: `src/shared/contract.mjs` (`keys`, target fields, the words-only `find` rule in
@@ -228,8 +229,8 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   `evaluateUser(world)`). Camoufox plumbing: R22.
 - Arguments: R1 (`src/shared/contract.mjs` `fields`, `devtoolsActions`, `validateArgs`;
   `src/mcp/tool.mjs`). Keep schema growth to one-line descriptions.
-- Human DevTools: `E/consent.mjs` `installPageMenu` (`open-devtools` item); `E/host.mjs`
-  (`#openDevTools` with `devtoolsOpening`, `#closeDevTools` from `#devtoolsMode` and `#resume`,
+- Human DevTools: `E/consent.mjs` `installPageMenu` (`open-devtools` item); `E/control.mjs`
+  (`openDevTools` with `devtoolsOpening`, `#closeDevTools` from `#devtoolsMode` and `#resume`,
   the `devtools-opened` guard, frame `closed`).
 - Result signals: `DevToolsRecorder.since(cursor)` → `#drainSignals` (counts only, through
   `drainPageSignals`). Dialog-first refusals: `#dialogFirst` (`buildDialogFirst`).
@@ -391,8 +392,8 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   and context events). Extend the recorder projection and keep the raw engine identity private.
   Share body admission and redaction (`redactInvestigationText`). Keep console and network
   rendering in `browse` unchanged, including fields, cursors and masking.
-- Lifecycle: `C/host.mjs` (`#owned`, `#devtoolsMode`, `#navigatePage`, `#closePageRecord`,
-  `#invalidate`, `#revoke`) and `src/browser/analysis/investigation.mjs` `Investigation`
+- Lifecycle: `C/host.mjs`, `C/control.mjs` (`#owned`, `devtoolsMode`, `#navigatePage`, `#closePageRecord`,
+  `invalidate`, `#revoke`) and `src/browser/analysis/investigation.mjs` `Investigation`
   (connection-scoped snapshot storage, typed query and comparisons under the evidence and
   lifetime rules in `contracts.md` Analysis, Investigations).
 - Sources: `src/browser/analysis/source-maps.mjs` `resolveOperatorMap` and

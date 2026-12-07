@@ -270,7 +270,7 @@ export class ProfileSessions {
         for (const p of this.connection.pages.values()) {
           if (!p.closed && p.runtime === runtime) {
             p.connected = false;
-            this.connection.pause(p, 'presentation-lost');
+            this.connection.control.pause(p, 'presentation-lost');
           }
         }
         try { runtime.toolbar?.close(); } catch {}
@@ -311,7 +311,7 @@ export class ProfileSessions {
         getExpectedNonce: () => runtime.proc?.launchNonce ?? '',
         headless: this.host.headless || !this.host.enableRdp,
         locale: this.host.locale,
-        onAction: (action, tabId, mode) => this.connection.onControlBarAction(action, tabId, mode, runtime),
+        onAction: (action, tabId, mode) => this.connection.control.onControlBarAction(action, tabId, mode, runtime),
       });
       this.runtimes.set(key, runtime);
       return runtime;

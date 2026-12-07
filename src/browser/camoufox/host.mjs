@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { FenceQueue } from '../common/queue.mjs';
 import { bounded, pause } from '../../shared/async.mjs';
-import { BrowserPolicy, camoufoxCapabilities } from '../../shared/policy.mjs';
+import { BrowserPolicy } from '../../shared/policy.mjs';
 import { BrowserRequests } from '../common/requests.mjs';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
 import { DevToolsRecorder } from '../devtools/recorder.mjs';
@@ -20,20 +20,20 @@ import {
   BrowserHostError, devtoolsActions, fail, freshId, inputActions, keys, matchesTarget, pageURL, RUN_BOUNDS,
   validateArgs,
 } from '../../shared/contract.mjs';
-import { saveUserPreferences } from '../../shared/preferences.mjs';
 import { inspectProfiles, slugFromDirName } from '../../shared/profile-lock.mjs';
 import {
   assertDescribedRef, assertLiveCaller, buildDialogFirst, buildPendingUncertain, buildUnobserved,
-  canElevate, classifyRunError, clipText, drainPageSignals, failStaleRef, hostOf, lookupLiveRef,
-  MAX_SESSION_TABS, MAX_TEMPORARY_SESSIONS, MIN_POINT_OPACITY, NATIVE_REQUEST_ACK_GRACE_MS, ownerPages,
-  presentModel, releaseClosedPage, resolveFrameRef, retirePerceivedRefs, RETURN_TIMEOUT_MS,
-  SHORT_PROBE_ACTIONS, SHORT_SETTLE, tagNotDispatchedError, TILE, validateUploadFiles, waitForCondition,
+  classifyRunError, clipText, drainPageSignals, failStaleRef, hostOf, lookupLiveRef, MAX_SESSION_TABS,
+  MIN_POINT_OPACITY, NATIVE_REQUEST_ACK_GRACE_MS, ownerPages, presentModel, releaseClosedPage,
+  resolveFrameRef, retirePerceivedRefs, SHORT_PROBE_ACTIONS, SHORT_SETTLE, tagNotDispatchedError, TILE,
+  validateUploadFiles, waitForCondition,
 } from '../common/host-common.mjs';
 import { CamoufoxFrameDriver } from './driver.mjs';
 import { decodePngPixels, pngClipMatchesTile } from './png.mjs';
 import { CamoufoxPresentation } from './presentation.mjs';
 import { createCamoufoxRunnerSandboxFactory } from './runner-sandbox.mjs';
-import { MAX_PERSISTENT_PROFILES, DEFAULT_IDLE_PROFILE_TIMEOUT_MS, ProfileSessions } from './profiles.mjs';
+import { DEFAULT_IDLE_PROFILE_TIMEOUT_MS, ProfileSessions } from './profiles.mjs';
+import { AutomationControl } from './control.mjs';
 
 const L = DEVTOOLS_LIMITS;
 
@@ -41,30 +41,23 @@ export class CamoufoxHost {
   #connection = {
     host: this,
     pages: new Map(),
+    queue: new FenceQueue(),
     closed: false,
+    analysis: undefined,
+    investigation: undefined,
     revoking: false,
+    signals: new SignalQueue(),
     closePageRecord: (...args) => this.#closePageRecord(...args),
-    onControlBarAction: (...args) => this.#onControlBarAction(...args),
     onJugglerMessage: (...args) => this.#onJugglerMessage(...args),
     ownerPages: (...args) => this.#ownerPages(...args),
-    pause: (...args) => this.#pause(...args),
+    revoke: (...args) => this.#revoke(...args),
+    signal: (...args) => this.#signal(...args),
   };
-  #queue = new FenceQueue();
-  #analysis;
-  #investigation;
   #cases;
   #revokeFlight;
-  #automationMode = 'standard';
-  #configuredAutomationMode = 'standard';
-  #automationModeSource = 'default';
-  #automationModePinned = false;
-  #automationPreferenceReason = null;
-  #revertedThisConnection = false;
   #refs = new RefRegistry();
-  #signals = new SignalQueue();
   #tabSequence = 0;
   #snapshotSequence = 0;
-  #activeTabId = null;
   #firstWindowCued = false;
 
   constructor({
@@ -89,10 +82,10 @@ export class CamoufoxHost {
     }
     this.dataDir = path.resolve(dataDir);
     this.dataRoot = typeof dataRoot === 'string' && path.isAbsolute(dataRoot) ? path.resolve(dataRoot) : null;
-    this.#analysis = new AnalysisExporter({ dataRoot: this.dataRoot, channel, engine: 'camoufox' });
-    this.#investigation = new Investigation(this.dataRoot);
-    this.#cases = new Cases({ dataRoot: this.dataRoot, investigation: this.#investigation });
-    this.#investigation.onDisposed = id => this.#cases.onSnapshotDisposed(id);
+    this.#connection.analysis = new AnalysisExporter({ dataRoot: this.dataRoot, channel, engine: 'camoufox' });
+    this.#connection.investigation = new Investigation(this.dataRoot);
+    this.#cases = new Cases({ dataRoot: this.dataRoot, investigation: this.#connection.investigation });
+    this.#connection.investigation.onDisposed = id => this.#cases.onSnapshotDisposed(id);
     this.defaultProfileSlug = 'default';
     if (typeof profilesRoot === 'string' && path.isAbsolute(profilesRoot)) {
       this.profilesRoot = path.resolve(profilesRoot);
@@ -119,201 +112,21 @@ export class CamoufoxHost {
     this.connectionId = typeof connectionId === 'string' && connectionId ? connectionId : freshId();
     this.onRevokeConnection = onRevokeConnection;
     this.policy = policy;
-    this.#automationMode = automationMode;
-    this.#configuredAutomationMode = automationMode;
-    this.#automationModeSource = automationModeSource;
-    this.#automationModePinned = automationModePinned ?? ['env', 'policy', 'policy-invalid'].includes(automationModeSource);
-    this.#automationPreferenceReason = automationPreferenceReason;
+    this.#connection.control = new AutomationControl(this.#connection, {
+      automationMode, automationModeSource, automationModePinned, automationPreferenceReason,
+    });
     this.nativeRequests = new BrowserRequests();
     this.createProcess = createProcess;
     this.createRdp = createRdp;
     this.createRunnerSandbox = createRunnerSandbox ?? (executablePath ? createCamoufoxRunnerSandboxFactory({ executablePath }) : null);
   }
 
-  #canElevate() {
-    return canElevate({
-      closed: this.#connection.closed,
-      revoking: this.#connection.revoking,
-      automationMode: this.#automationMode,
-      pinned: this.#automationModePinned,
-      reverted: this.#revertedThisConnection,
-      dataRoot: this.dataRoot,
-    });
-  }
-
   status() {
-    const rdpActive = [...this.#connection.profiles.runtimes.values()].some(r => !r.closed && r.rdp?.connected);
-    const namedPersistentSupported = Boolean(this.persistentProfilesEnabled && this.profilesRoot);
-    return {
-      state: this.#connection.closed ? 'closed' : this.#connection.revoking ? 'terminating-revocation' : 'connected',
-      engine: 'camoufox',
-      runtime: `Camoufox ${this.camoufoxVersion}`,
-      connectionId: this.connectionId,
-      automationMode: this.#automationMode,
-      profilePersistence: this.#connection.profiles.defaultProfilePersistence,
-      tabCount: [...this.#connection.pages.values()].filter(p => !p.closed).length,
-      pausedCount: [...this.#connection.pages.values()].filter(p => !p.closed && p.paused).length,
-      capabilities: camoufoxCapabilities({
-        policy: this.policy,
-        automationMode: this.#automationMode,
-        configuredAutomationMode: this.#configuredAutomationMode,
-        automationModeSource: this.#automationModeSource,
-        automationModePinned: this.#automationModePinned,
-        automationPreferenceReason: this.#automationPreferenceReason,
-        canElevate: this.#canElevate(),
-        persistentPreference: Boolean(this.dataRoot),
-        enableRdp: this.enableRdp,
-        rdpConnected: rdpActive,
-        namedPersistentProfiles: namedPersistentSupported,
-        maxTemporarySessions: MAX_TEMPORARY_SESSIONS,
-        maxActivePersistentProfiles: MAX_PERSISTENT_PROFILES,
-      }),
-    };
-  }
-
-  #profileBadgeLabel(runtime) {
-    if (runtime.profileSlug) return runtime.profileSlug;
-    if (runtime.persistence === 'ephemeral-busy') {
-      return String(this.locale).toLowerCase().startsWith('ko') ? '임시' : 'temp';
-    }
-    return '';
-  }
-
-  #syncControlBar(targetRuntime = null) {
-    if (this.#connection.closed) return;
-    const targets = targetRuntime ? [targetRuntime] : [...this.#connection.profiles.runtimes.values()];
-    const elevated = this.#automationMode === 'elevated';
-    const canElevate = this.#canElevate();
-    for (const runtime of targets) {
-      if (!runtime || runtime.closed || !runtime.toolbar) continue;
-      const tabs = [...this.#connection.pages.values()]
-        .filter(p => !p.closed && p.runtime === runtime)
-        .map(p => p.presentation.barEntry({
-          title: p.currentTitle,
-          url: p.currentUrl,
-          browsingContextId: runtime.rdp?.browsingContextId?.(p.id) ?? null,
-        }));
-      const browserPid = runtime.proc?.pid ?? 0;
-      const profileLabel = this.#profileBadgeLabel(runtime);
-      const profilePersistent = runtime.persistence === 'persistent';
-      const payload = !tabs.length
-        ? { elevated, canElevate, profileLabel, profilePersistent, activeId: '', tabs: [], visible: false, browserPid }
-        : (() => {
-          const activePage = runtime.activeTabId ? this.#connection.pages.get(runtime.activeTabId) : null;
-          if (!activePage || activePage.closed || activePage.runtime !== runtime) {
-            runtime.activeTabId = tabs.at(-1).id;
-          }
-          return {
-            elevated,
-            canElevate,
-            profileLabel,
-            profilePersistent,
-            activeId: runtime.activeTabId,
-            tabs,
-            visible: true,
-            browserPid,
-          };
-        })();
-      runtime.toolbar.sync(payload);
-    }
-  }
-
-  #flashControlBar(tabId = '') {
-    const p = tabId ? this.#connection.pages.get(tabId) : null;
-    if (p && !p.closed && p.runtime?.toolbar) {
-      p.runtime.toolbar.flash(tabId);
-      return;
-    }
-    for (const runtime of this.#connection.profiles.runtimes.values()) {
-      if (!runtime.closed) runtime.toolbar?.flash(tabId);
-    }
+    return this.#connection.control.status();
   }
 
   triggerControlBarAction(action, tabId = null, mode = null) {
-    return this.#onControlBarAction(action, tabId, mode, null);
-  }
-
-  #onControlBarAction(action, tabId, mode = null, sourceRuntime = null) {
-    if (this.#connection.closed || this.#connection.revoking) return false;
-    if (action === 'revoke') { this.#revoke().catch(() => {}); return true; }
-    if (action === 'revert-standard') { return this.#revertToStandard(); }
-    if (action === 'set-automation-mode') {
-      if (mode === 'standard') return this.#revertToStandard();
-      if (mode === 'elevated') return this.#elevateByPerson();
-      return false;
-    }
-    if (action === 'resume-all') {
-      for (const q of this.#connection.pages.values()) {
-        if (!q.closed && (q.presentation.mode !== 'automation' || q.paused)) {
-          this.#resume(q).catch(() => {});
-        }
-      }
-      return true;
-    }
-    let p = null;
-    if (tabId) {
-      p = this.#connection.pages.get(tabId) ?? null;
-      if (!p || p.closed || (sourceRuntime && p.runtime !== sourceRuntime)) return false;
-    } else {
-      const candidateId = sourceRuntime?.activeTabId ?? this.#activeTabId;
-      p = candidateId ? this.#connection.pages.get(candidateId) : null;
-      if (p && (p.closed || (sourceRuntime && p.runtime !== sourceRuntime))) p = null;
-    }
-    if (!p || p.closed) return false;
-    if (action === 'stop-automation') {
-      this.#pause(p, 'explicit-stop');
-      this.#signal(p, { kind: 'state', state: 'stopped' });
-      return true;
-    }
-    if (action === 'take-control') {
-      this.#handoff(p, 'human-handoff', 'human').catch(() => {});
-      return true;
-    }
-    if (action === 'resume') {
-      this.#resume(p).catch(() => {});
-      return true;
-    }
-    return false;
-  }
-
-  #revertToStandard() {
-    if (this.#connection.closed || this.#connection.revoking) return false;
-    const wasElevated = this.#automationMode === 'elevated';
-    this.#revertedThisConnection = true;
-    if (wasElevated) {
-      this.#automationMode = 'standard';
-      this.#automationModeSource = 'revoked-by-user';
-      for (const q of this.#connection.pages.values()) {
-        if (q.closed) continue;
-        this.#signal(q, { kind: 'state', state: 'automation mode reverted to standard by person' });
-      }
-      this.#syncControlBar();
-    }
-    if (!this.#automationModePinned && this.dataRoot) {
-      return saveUserPreferences(this.dataRoot, { automationMode: 'standard' })
-        .then(() => true)
-        .catch(() => false);
-    }
-    return true;
-  }
-
-  async #elevateByPerson() {
-    if (!this.#canElevate()) return false;
-    try {
-      await saveUserPreferences(this.dataRoot, { automationMode: 'elevated' });
-    } catch {
-      return false;
-    }
-    if (!this.#canElevate()) return false;
-    this.#automationMode = 'elevated';
-    this.#automationModeSource = 'user-preference';
-    this.#automationPreferenceReason = null;
-    for (const q of this.#connection.pages.values()) {
-      if (q.closed) continue;
-      this.#signal(q, { kind: 'state', state: 'automation mode elevated by person (saved)' });
-    }
-    this.#syncControlBar();
-    return true;
+    return this.#connection.control.triggerControlBarAction(action, tabId, mode);
   }
 
   #assertCaller(caller, signal) {
@@ -337,47 +150,7 @@ export class CamoufoxHost {
   #signal(p, event) {
     if (p.closed) return;
     if (p.presentation.mode !== 'automation' && !CONTROL_SIGNALS.has(event.kind)) return;
-    this.#signals.push(p.owner, { tabId: p.id, ...event });
-  }
-
-  #devtoolsMode(p) {
-    p.profile.devtoolsPrivacy.update();
-    for (const q of this.#connection.pages.values()) {
-      if (!q.closed && q.profile === p.profile) {
-        q.devtools?.boundary();
-        this.#investigation.invalidate(q);
-        this.#analysis.invalidate(q);
-      }
-    }
-    const allow = p.presentation.mode === 'automation';
-    if (p.runtime?.rdp?.connected) p.runtime.rdp.setWatching(p.id, allow).catch(() => {});
-  }
-
-  #beginPrivate(p) {
-    if (p.privateSince === null) p.privateSince = Date.now();
-    this.#signals.purge(p.owner, p.id);
-    this.nativeRequests.withdrawPage(p);
-  }
-
-  #invalidate(p, reason) {
-    this.#analysis.invalidate(p);
-    p.modelFresh = null;
-    if (reason === 'handoff-draining') this.#beginPrivate(p);
-    this.#devtoolsMode(p);
-    if (['Page.frameNavigated', 'Page.frameDetached', 'navigation', 'closed'].includes(reason)) {
-      this.nativeRequests.withdrawPage(p);
-    }
-  }
-
-  #pause(p, reason) {
-    if (p.closed) return;
-    p.paused = reason;
-    const syncedByPresentation = p.presentation.mode === 'automation' && p.presentation.pausedReason !== reason;
-    if (syncedByPresentation) {
-      p.presentation.pauseInAutomation(reason);
-    }
-    this.#invalidate(p, reason);
-    if (!syncedByPresentation) this.#syncControlBar(p.runtime);
+    this.#connection.signals.push(p.owner, { tabId: p.id, ...event });
   }
 
   #ownerPages(owner) { return ownerPages(this.#connection.pages, owner); }
@@ -398,7 +171,7 @@ export class CamoufoxHost {
           popup.paused = opener.paused ?? 'inherited-native-handoff';
           popup.presentation.beginDrain('inherited-native-handoff');
           popup.presentation.enterNative('inherited-native-handoff');
-          this.#devtoolsMode(popup);
+          this.#connection.control.devtoolsMode(popup);
         } else {
           this.#signal(opener, { kind: 'popup', popupTabId: popup.id, title: '', url: '' });
           opener.settleInterrupt?.('popup');
@@ -486,8 +259,8 @@ export class CamoufoxHost {
       id,
       sessionLabel: `${profile.name} (${profile.id})`,
       locale: this.locale,
-      isElevated: () => this.#automationMode === 'elevated',
-      onSync: () => this.#syncControlBar(runtime),
+      isElevated: () => this.#connection.control.automationMode === 'elevated',
+      onSync: () => this.#connection.control.syncControlBar(runtime),
     });
     p.devtools = new DevToolsRecorder(
       () => p.presentation.mode,
@@ -498,11 +271,11 @@ export class CamoufoxHost {
     );
     p.driver = new CamoufoxFrameDriver({
       page: p, process: runtime.proc, sessionId, rdp: runtime.rdp,
-      invalidate: reason => this.#invalidate(p, reason),
+      invalidate: reason => this.#connection.control.invalidate(p, reason),
     });
     p.onInvestigationNavigation = () => {
-      this.#investigation.invalidate(p, { navigation: true });
-      this.#analysis.invalidate(p);
+      this.#connection.investigation.invalidate(p, { navigation: true });
+      this.#connection.analysis.invalidate(p);
     };
     p.onNavigated = url => {
       if (!p.closed && p.presentation.mode === 'automation') {
@@ -513,14 +286,14 @@ export class CamoufoxHost {
       if (p.closed || p.presentation.mode !== 'automation') return;
       p.paused = 'unexpected-page-input';
       p.presentation.failClosed('unexpected-page-input');
-      this.#invalidate(p, 'unexpected-page-input');
+      this.#connection.control.invalidate(p, 'unexpected-page-input');
       this.#signal(p, { kind: 'state', state: `paused (${kind}: unexpected-page-input)` });
     };
     p.onDialogOpened = evt => {
       if (p.closed) return;
       p.dialog = { ...evt, attempted: false };
-      this.#investigation.invalidate(p);
-      this.#analysis.invalidate(p);
+      this.#connection.investigation.invalidate(p);
+      this.#connection.analysis.invalidate(p);
       if (p.presentation.mode !== 'automation') return;
       const req = this.#nativeDialog(p, p.dialog);
       this.#signal(p, { kind: 'dialog', type: evt.type, message: evt.message, requestRef: req?.requestRef });
@@ -544,8 +317,8 @@ export class CamoufoxHost {
       for (const msg of early) p.driver.onMessage(msg.method, msg.params);
     }
     runtime.activeTabId = id;
-    this.#activeTabId = id;
-    this.#syncControlBar(runtime);
+    this.#connection.control.activeTabId = id;
+    this.#connection.control.syncControlBar(runtime);
     return p;
   }
 
@@ -593,7 +366,7 @@ export class CamoufoxHost {
             15000, 'Dialog response', signal);
           await p.driver.waitForIdle(signal);
           if (p.dialog === dialogRecord) p.dialog = null;
-          this.#invalidate(p, 'dialog-handled');
+          this.#connection.control.invalidate(p, 'dialog-handled');
           return { requestRef: record.requestRef, kind: record.kind, resolution: 'resolved' };
         },
         withdraw: () => {},
@@ -637,7 +410,7 @@ export class CamoufoxHost {
           this.#owned(p.id, caller, signal, true);
           await bounded(p.driver.setFileInputFiles(frameId, evt.element.objectId, files, { signal }),
             15000, 'File picker response', signal);
-          this.#invalidate(p, 'file-picker-responded');
+          this.#connection.control.invalidate(p, 'file-picker-responded');
           return { requestRef: record.requestRef, kind: record.kind, resolution: 'selected' };
         },
         withdraw: () => {
@@ -656,14 +429,14 @@ export class CamoufoxHost {
     if (!p.closedByAgent) this.#signal(p, { kind: 'closed', closedTabId: p.id });
     p.closed = true;
     p.connected = false;
-    this.#investigation.invalidate(p);
-    this.#analysis.invalidate(p);
+    this.#connection.investigation.invalidate(p);
+    this.#connection.analysis.invalidate(p);
     p.runtime?.rdp?.detachTab(p.id);
     this.nativeRequests.withdrawPage(p);
     this.#refs.retireTab(p.id);
     p.runtime?.bySessionId.delete(p.sessionId);
     p.runtime?.byTargetId.delete(p.targetId);
-    this.#queue.abort(p.id, new BrowserHostError('CLOSED_TAB', 'Tab closed'));
+    this.#connection.queue.abort(p.id, new BrowserHostError('CLOSED_TAB', 'Tab closed'));
     p.presentation.destroy();
     releaseClosedPage(p);
     this.#connection.profiles.scheduleProfileIdle(p.profile);
@@ -716,7 +489,7 @@ export class CamoufoxHost {
           },
           watchResources: p.presentation.mode === 'automation',
         }).catch(() => {});
-        this.#syncControlBar(runtime);
+        this.#connection.control.syncControlBar(runtime);
       }
       await this.#navigatePage(p, url, signal);
       return p;
@@ -744,7 +517,7 @@ export class CamoufoxHost {
           p.devtools?.recordRdp(phase, rtype, item, target?.targetType || null);
         },
         watchResources: p.presentation.mode === 'automation',
-      }).then(() => this.#syncControlBar(p.runtime)).catch(() => {});
+      }).then(() => this.#connection.control.syncControlBar(p.runtime)).catch(() => {});
     }
   }
 
@@ -769,18 +542,18 @@ export class CamoufoxHost {
     p.currentUrl = model.url || p.currentUrl;
     p.currentTitle = model.title || p.currentTitle;
     p.modelFresh = { generation, url: p.currentUrl, at: Date.now() };
-    if (p.currentUrl !== prevUrl || p.currentTitle !== prevTitle) this.#syncControlBar(p.runtime);
+    if (p.currentUrl !== prevUrl || p.currentTitle !== prevTitle) this.#connection.control.syncControlBar(p.runtime);
     return model;
   }
 
   #drainSignals(p, caller, header = false) {
-    return drainPageSignals(p, caller, { signals: this.#signals, nativeRequests: this.nativeRequests, header });
+    return drainPageSignals(p, caller, { signals: this.#connection.signals, nativeRequests: this.nativeRequests, header });
   }
 
   #present(p, model, caller, result, opts = {}) {
     return presentModel(p, model, caller, result, opts, {
       refs: this.#refs,
-      signals: this.#signals,
+      signals: this.#connection.signals,
       nativeRequests: this.nativeRequests,
       pages: this.#connection.pages,
       nextSnapshotId: () => `s${++this.#snapshotSequence}`,
@@ -871,11 +644,11 @@ export class CamoufoxHost {
   }
 
   #pendingUncertain(p, args, state, caller, code = 'DIALOG_OPEN') {
-    return buildPendingUncertain(p, args, state, caller, { signals: this.#signals, nativeRequests: this.nativeRequests, code });
+    return buildPendingUncertain(p, args, state, caller, { signals: this.#connection.signals, nativeRequests: this.nativeRequests, code });
   }
 
   #unobserved(p, args, cause, state = {}, caller = null) {
-    return buildUnobserved(p, args, cause, state, caller, { signals: this.#signals, nativeRequests: this.nativeRequests });
+    return buildUnobserved(p, args, cause, state, caller, { signals: this.#connection.signals, nativeRequests: this.nativeRequests });
   }
 
   #arm(p) {
@@ -923,86 +696,14 @@ export class CamoufoxHost {
     return { frame: root, point: { x, y } };
   }
 
-  async #handoff(p, reason = 'human-handoff', source = 'agent') {
-    if (p.closed) return { tabId: p.id, mode: 'closed' };
-    if (p.presentation.mode === 'native-handoff') {
-      if (source === 'agent') this.#flashControlBar(p.id);
-      return { tabId: p.id, mode: 'native-handoff', paused: p.paused };
-    }
-    const gen = p.presentation.beginDrain(reason);
-    p.paused = reason;
-    this.#invalidate(p, 'handoff-draining');
-    try {
-      await p.driver.waitForIdle();
-      await p.driver.setNativeMode(true);
-      p.presentation.enterNative(reason, gen);
-      this.#devtoolsMode(p);
-      this.#signal(p, { kind: 'state', state: 'handoff' });
-      if (source === 'agent') this.#flashControlBar(p.id);
-    } catch {
-      p.presentation.failClosed(reason);
-    }
-    return { tabId: p.id, mode: p.presentation.mode, paused: p.paused };
-  }
-
-  async #resume(p) {
-    if (p.closed) return;
-    if (p.dialog) {
-      p.returnAttempt++;
-      p.returnFailure = { attempt: p.returnAttempt, stage: 'withdraw-requests', code: 'DIALOG_OPEN', retry: 'human-only' };
-      p.presentation.failReturn(p.returnFailure);
-      return;
-    }
-    const attempt = ++p.returnAttempt;
-    const gen = p.presentation.beginReturn();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error('Return timed out')), RETURN_TIMEOUT_MS);
-    let stage = 'queue';
-    try {
-      await this.#queue.run(p.id, async () => {
-        stage = 'cleanup';
-        await p.driver.waitForIdle(controller.signal);
-        stage = 'automation-mode';
-        await p.driver.setNativeMode(false);
-        stage = 'privacy';
-        const since = p.privateSince ?? 0;
-        await p.driver.privatize(since, false, controller.signal);
-        stage = 'observation';
-        await p.driver.snapshot({}, controller.signal);
-        stage = 'devtools-flush';
-        p.devtools.boundary();
-        stage = 'commit';
-        if (p.presentation.generation !== gen || (p.paused === 'explicit-stop' && p.presentation.mode !== 'returning')) {
-          throw new Error('Return superseded by newer pause');
-        }
-        p.privateSince = null;
-        p.paused = null;
-        p.returnFailure = null;
-        p.presentation.finishReturn(gen);
-        this.#devtoolsMode(p);
-        this.#signal(p, { kind: 'state', state: 'returned' });
-      }, controller.signal);
-    } catch (error) {
-      p.returnFailure = {
-        attempt, stage,
-        code: error?.code ?? (controller.signal.aborted ? 'RETURN_TIMEOUT' : 'RETURN_FAILED'),
-        retry: 'human-only',
-      };
-      p.paused = 'return-failed';
-      p.presentation.failReturn(p.returnFailure);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   async #revoke() {
     if (this.#revokeFlight) return this.#revokeFlight;
     this.#connection.revoking = true;
-    this.#investigation.close();
+    this.#connection.investigation.close();
     this.#cases.close();
-    this.#analysis.close();
+    this.#connection.analysis.close();
     for (const p of this.#connection.pages.values()) {
-      if (!p.closed) this.#pause(p, 'permission-revocation');
+      if (!p.closed) this.#connection.control.pause(p, 'permission-revocation');
     }
     const disposition = {
       connectionId: this.connectionId, disposition: 'terminating-revocation',
@@ -1033,10 +734,10 @@ export class CamoufoxHost {
       const owned = tabId => this.#owned(tabId, caller, signal);
       if (args.action === 'report') {
         if (args.op === 'publish') {
-          return await this.#analysis.publishCase(args, caller, signal, report => this.#cases.publication(report, owned, caller.sessionId));
+          return await this.#connection.analysis.publishCase(args, caller, signal, report => this.#cases.publication(report, owned, caller.sessionId));
         }
-        return await this.#analysis.export(args, caller, signal, owned,
-          report => this.#investigation.selection(report, owned, caller.sessionId));
+        return await this.#connection.analysis.export(args, caller, signal, owned,
+          report => this.#connection.investigation.selection(report, owned, caller.sessionId));
       }
       if (args.action === 'snapshot') return await this.#cases.snapshot(args, owned, caller, signal);
       if (args.action === 'case') return this.#cases.caseOp(args, caller.sessionId);
@@ -1047,7 +748,7 @@ export class CamoufoxHost {
         return this.#cases[args.action](args, owned, caller.sessionId);
       }
       if (args.action === 'help' || args.action === 'status') fail('INVALID_ARGUMENT', 'Discovery is handled by the MCP gateway');
-      return this.#investigation.read(args, owned, caller.sessionId);
+      return this.#connection.investigation.read(args, owned, caller.sessionId);
     } catch (error) {
       if (error instanceof BrowserHostError) error.requestedInputDispatched = false;
       throw error;
@@ -1128,12 +829,12 @@ export class CamoufoxHost {
           persistent: p.profile.persistence === 'persistent',
           url: priv ? null : p.currentUrl, title: priv ? null : p.currentTitle,
           mode: p.presentation.mode, generation: p.presentation.generation,
-          paused: p.paused, visible: p.visible, connected: p.connected, busy: this.#queue.isBusy(p.id),
-          automationMode: this.#automationMode,
+          paused: p.paused, visible: p.visible, connected: p.connected, busy: this.#connection.queue.isBusy(p.id),
+          automationMode: this.#connection.control.automationMode,
           returnFailure: p.returnFailure,
         };
       });
-      return { automationMode: this.#automationMode, engine: 'camoufox', tabs };
+      return { automationMode: this.#connection.control.automationMode, engine: 'camoufox', tabs };
     }
 
     if (action === 'open') {
@@ -1143,7 +844,7 @@ export class CamoufoxHost {
       const p = await this.#createPage(caller, profile, url, signal);
       if (!this.#firstWindowCued) {
         this.#firstWindowCued = true;
-        this.#flashControlBar(p.id);
+        this.#connection.control.flashControlBar(p.id);
       }
       const model = await this.#perceive(p, caller, signal);
       return this.#present(p, model, caller, { action: 'open', disposition: 'executed', tabId: p.id }, {
@@ -1173,7 +874,7 @@ export class CamoufoxHost {
           const both = AbortSignal.any([signal, viewSignal]);
           const t = this.#owned(id, caller, both);
           if (t.dialog) return this.#dialogFirst(t, caller, 'observe').text;
-          const res = await this.#queue.run(t.id, async laneSignal => {
+          const res = await this.#connection.queue.run(t.id, async laneSignal => {
             this.#owned(t.id, caller, laneSignal);
             t.presentation.assertObservable();
             const liveUrl = t.driver.rootFrame()?.url || t.currentUrl;
@@ -1279,9 +980,9 @@ export class CamoufoxHost {
       }
       if (p.dialog === dlg) p.dialog = null;
       if (dlg.nativeRequest) this.nativeRequests.withdraw(dlg.nativeRequest, 'Handled via handle_dialog');
-      this.#invalidate(p, 'dialog-handled');
+      this.#connection.control.invalidate(p, 'dialog-handled');
       try {
-        return await this.#queue.run(p.id, async laneSignal => {
+        return await this.#connection.queue.run(p.id, async laneSignal => {
           const model = await this.#perceive(p, caller, laneSignal);
           return this.#present(p, model, caller, { action: 'handle_dialog', disposition: 'executed', tabId: p.id }, { snapshot: 'diff' });
         }, signal);
@@ -1311,7 +1012,7 @@ export class CamoufoxHost {
     }
     if (action === 'handoff') {
       const p = this.#owned(args.tabId, caller, signal, false);
-      const res = await this.#handoff(p, 'human-handoff', 'agent');
+      const res = await this.#connection.control.handoff(p, 'human-handoff', 'agent');
       return {
         disposition: res.mode === 'native-handoff' ? 'executed' : 'uncertain',
         action: 'handoff', tabId: p.id,
@@ -1324,7 +1025,7 @@ export class CamoufoxHost {
       const p = this.#owned(args.tabId, caller, signal, false);
       p.visible = action === 'show';
       if (action === 'hide') { p.presentation.generation++; this.#refs.retireTab(p.id); }
-      else this.#flashControlBar(p.id);
+      else this.#connection.control.flashControlBar(p.id);
       const title = action === 'show' && p.presentation.mode === 'automation' ? p.currentTitle : '';
       return {
         disposition: 'executed', action, tabId: p.id,
@@ -1368,7 +1069,7 @@ export class CamoufoxHost {
       if (state.acked || p.dialog) decide(); else setTimeout(decide, NATIVE_REQUEST_ACK_GRACE_MS);
     };
 
-    const actual = this.#queue.run(p.id, async laneSignal => {
+    const actual = this.#connection.queue.run(p.id, async laneSignal => {
       this.#owned(p.id, caller, laneSignal, mutation, args.action === 'navigate');
       await p.driver.waitForIdle(laneSignal);
       p.actor = caller.requestOwner ?? { caller, signal };
@@ -1480,7 +1181,7 @@ export class CamoufoxHost {
     } catch (error) {
       return classifyRunError(error, {
         p, args, state, caller, mutation, signal, timeoutSignal: timeout.signal,
-        signals: this.#signals, nativeRequests: this.nativeRequests,
+        signals: this.#connection.signals, nativeRequests: this.nativeRequests,
       });
     } finally {
       state.delivered = true;
@@ -1664,7 +1365,7 @@ export class CamoufoxHost {
       fail('INVALID_TEXT_TARGET', 'Target is not an editable text input');
     }
     const assertSensitiveInputAllowed = () => {
-      if (['fill', 'type'].includes(args.action) && info.sensitive && args.text && this.#automationMode !== 'elevated') {
+      if (['fill', 'type'].includes(args.action) && info.sensitive && args.text && this.#connection.control.automationMode !== 'elevated') {
         fail('SENSITIVE_INPUT_REFUSED', 'Typing into sensitive fields (passwords, OTP, verification codes) requires human handoff in standard mode; clear with text:"" or enable elevated mode');
       }
     };
@@ -1720,7 +1421,7 @@ export class CamoufoxHost {
   }
 
   endSession(callerSessionId) {
-    this.#signals.end(callerSessionId);
+    this.#connection.signals.end(callerSessionId);
     for (const p of this.#connection.pages.values()) {
       if (p.owner === callerSessionId) this.nativeRequests.withdrawPage(p);
     }
@@ -1729,8 +1430,8 @@ export class CamoufoxHost {
   async close() {
     if (this.#connection.closed) return;
     this.#connection.closed = true;
-    const analysisClosed = this.#analysis.close();
-    const investigationClosed = this.#investigation.close();
+    const analysisClosed = this.#connection.analysis.close();
+    const investigationClosed = this.#connection.investigation.close();
     this.#cases.close();
     this.nativeRequests.close();
     this.#connection.profiles.fenceProfiles();
