@@ -11,7 +11,7 @@ const child = spawn(process.execPath, ['--test', ...(selected.length ? selected 
   'tests/browser/dialogs.test.mjs', 'tests/browser/user-agent.test.mjs', 'tests/browser/devtools.test.mjs',
   'tests/browser/perception.test.mjs', 'tests/browser/runner.test.mjs',
   'tests/browser/queue.test.mjs', 'tests/browser/permission-broker.test.mjs', 'tests/browser/analysis.test.mjs', 'tests/browser/inspection-masks.test.mjs', 'tests/browser/inspection-entity.test.mjs', 'tests/browser/inspection.test.mjs', 'tests/browser/inspection-source.test.mjs',
-  'tests/browser/inspection-sockets.test.mjs', 'tests/browser/investigation.test.mjs', 'tests/browser/cases.test.mjs'])], {
+  'tests/browser/inspection-headers.test.mjs', 'tests/browser/inspection-sockets.test.mjs', 'tests/browser/investigation.test.mjs', 'tests/browser/cases.test.mjs'])], {
   cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'],
 });
 let stdout = '', stderr = '';

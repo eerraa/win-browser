@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
 import { setCookieAttributes } from '../devtools/evidence.mjs';
+import { inspectNetworkHeaders } from '../devtools/header-evidence.mjs';
+import { HEADER_SOURCE_LIMITS } from '../devtools/inspection-source.mjs';
 import { clip, redactURL } from '../common/redact.mjs';
 import { fail } from '../../shared/contract.mjs';
 
@@ -224,7 +226,7 @@ export class FirefoxRdpClient {
             t.once('close', err => { clearTimeout(timer); reject(err); });
           });
           this.#transport = transport;
-          transport.on('event', msg => this.#onEvent(msg));
+          transport.on('event', msg => { if (this.#transport === transport) this.#onEvent(msg); });
           transport.on('close', err => {
             if (this.#transport === transport) this.#transport = null;
             this.#chromeConsoleActor = null;
@@ -316,7 +318,7 @@ export class FirefoxRdpClient {
           continue;
         }
         if (!state.onResource) continue;
-        for (const item of items) state.onResource('available', resourceType, item, msg.from, state.targets.get(msg.from));
+        for (const item of items) state.onResource('available', resourceType, item, msg.from, state.targets.get(msg.from), state.networkEpoch);
       }
       return;
     }
@@ -387,6 +389,7 @@ export class FirefoxRdpClient {
     const state = this.#watchers.get(pageId);
     if (!state || !this.connected || state.watching === enabled) return;
     state.watching = enabled;
+    state.networkEpoch = enabled ? Symbol() : undefined;
     const method = enabled ? 'watchResources' : 'unwatchResources';
     try {
       if (enabled) {
@@ -691,6 +694,46 @@ export class FirefoxRdpClient {
     const toMap = list => Object.fromEntries((list ?? []).map(h => [h.name, h.value]));
     return { reqHeaders: req?.headers ? toMap(req.headers) : undefined, resHeaders: res?.headers ? toMap(res.headers) : undefined,
       setCookieAttributes: setCookieAttributes(res?.headers) };
+  }
+
+  async inspectNetworkHeaders(pageId, { actor, epoch }, side, status, signal) {
+    const transport = this.#transport;
+    const current = () => transport && !transport.closed && this.#transport === transport
+      && this.#watchers.get(pageId)?.networkEpoch === epoch && !signal?.aborted;
+    if (!epoch || !current()) return undefined;
+    const response = side === 'response';
+    const reply = await transport.request(actor, response ? 'getResponseHeaders' : 'getRequestHeaders', {}, { signal });
+    if (!Array.isArray(reply?.headers) || reply.headers.length > HEADER_SOURCE_LIMITS.rows) return undefined;
+    const strings = new Set([reply.rawHeaders, ...reply.headers.map(row => row?.value)]
+      .filter(value => value?.type === 'longString' && typeof value.actor === 'string').map(value => value.actor));
+    try { return current() ? await this.#inspectHeaderReply(transport, reply, current, response, status, signal) : undefined; }
+    finally {
+      if (this.#transport === transport && !transport.closed) {
+        for (const string of strings) void transport.request(string, 'release', {}, { timeoutMs: 1000 }).catch(() => {});
+      }
+    }
+  }
+
+  async #inspectHeaderReply(transport, reply, current, response, status, signal) {
+    const length = value => typeof value === 'string' ? Buffer.byteLength(value)
+      : value?.type === 'longString' && typeof value.actor === 'string' && Number.isSafeInteger(value.length) ? value.length : NaN;
+    let total = 0;
+    for (const { name, value } of reply.headers) {
+      if (typeof name !== 'string') return undefined;
+      const valueLength = length(value);
+      if (!(valueLength >= 0)) return undefined;
+      total += Buffer.byteLength(name) + valueLength;
+      if (!Number.isFinite(total) || total > HEADER_SOURCE_LIMITS.bytes) return undefined;
+    }
+    const complete = async value => {
+      if (typeof value === 'string') return value;
+      if (!current() || !(length(value) >= 0 && length(value) <= HEADER_SOURCE_LIMITS.bytes)) return undefined;
+      const long = await transport.request(value.actor, 'substring', { start: 0, end: value.length }, { signal });
+      return current() && typeof long?.substring === 'string' && long.substring.length === value.length ? long.substring : undefined;
+    };
+    const headers = await Promise.all(reply.headers.map(async ({ name, value }) => ({ name, value: await complete(value) })));
+    const text = !response && reply.rawHeaders !== undefined ? await complete(reply.rawHeaders).catch(() => undefined) : undefined;
+    return current() ? inspectNetworkHeaders(headers, { text, status: response ? status : undefined, engine: 'rdp' }) : undefined;
   }
 
   async getNetworkPostData(actor, signal) {

@@ -206,7 +206,8 @@ export class PageObservation {
     const p = this.connection.registry.owned(args.tabId, caller, signal, false);
     p.presentation.assertObservable();
     if (args.inspection) {
-      const inspection = await inspectTraffic(p, args, caller, signal, () => this.connection.registry.owned(p.id, caller, signal));
+      const inspection = await inspectTraffic(p, args, caller, signal, () => this.connection.registry.owned(p.id, caller, signal),
+        (actor, side, status, active) => p.runtime?.rdp?.inspectNetworkHeaders?.(p.id, actor, side, status, active));
       return { tabId: p.id, sessionId: p.profile.id, sessionName: p.profile.name, disposition: 'observed', ...inspection };
     }
     if (action === 'console' && args.expression === undefined) {

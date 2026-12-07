@@ -394,8 +394,8 @@ export class PageRegistry {
       if (runtime.rdp) {
         await runtime.rdp.attachTab(p.id, {
           matchTab: t => t.url === 'about:blank' || t.url === url,
-          onResource: (phase, rtype, item, _from, target) => {
-            p.devtools?.recordRdp(phase, rtype, item, target?.targetType || null);
+          onResource: (phase, rtype, item, _from, target, networkEpoch) => {
+            p.devtools?.recordRdp(phase, rtype, item, target?.targetType || null, networkEpoch);
           },
           watchResources: p.presentation.mode === 'automation',
         }).catch(() => {});
@@ -423,8 +423,8 @@ export class PageRegistry {
     if (p.runtime?.rdp && !p.runtime.rdp.hasTab?.(p.id)) {
       p.runtime.rdp.attachTab(p.id, {
         matchTab: t => t.url === p.currentUrl,
-        onResource: (phase, rtype, item, _from, target) => {
-          p.devtools?.recordRdp(phase, rtype, item, target?.targetType || null);
+        onResource: (phase, rtype, item, _from, target, networkEpoch) => {
+          p.devtools?.recordRdp(phase, rtype, item, target?.targetType || null, networkEpoch);
         },
         watchResources: p.presentation.mode === 'automation',
       }).then(() => this.connection.control.syncControlBar(p.runtime)).catch(() => {});

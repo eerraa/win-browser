@@ -172,6 +172,7 @@ The paths below exist under both `src/browser/electron/` and `src/browser/camouf
 | --- | --- | --- |
 | `recorder.mjs` | per-page bounded console, exception, log and network records for both engines, page and profile privacy windows, export and investigation projections | `DevToolsRecorder` (`attach`, `detach`, `boundary`, `record`, `recordJuggler`, `exportSnapshot`, `investigationSnapshot`) |
 | `cdp-recorder.mjs` | CDP attach, replay cutoff, network buffer allocation, stylesheets and event ingestion | `CdpRecorder` (`attach`, `detach`, `record`, `attachmentId`, `isReplay`) |
+| `cdp-header-chains.mjs` | bounded per-attachment HTTP extra events, redirect association and terminal updates of admitted records | `CdpHeaderChains` |
 | `camoufox-recorder.mjs` | Juggler frame and document attribution, WebSocket events, Firefox RDP worker resources and enrichment | `CamoufoxRecorder` (`recordJuggler`, `recordWebSocket`, `recordRdp`, `rdpActorForEnrichment`, `enrichRdp`) |
 | `limits.mjs` | buffer, row and size limits; row helpers | `DEVTOOLS_LIMITS`, `compact`, `sessionKey`, `firstLine` |
 | `privacy.mjs` | wall-clock spans in which recording was not allowed; late events inside them are dropped | `PrivacyWindows` |
@@ -180,6 +181,7 @@ The paths below exist under both `src/browser/electron/` and `src/browser/camouf
 | `inspection.mjs` | read, search and compare across admitted recorder projections with post-await checks | `inspectTraffic`, `invalidateInspection` |
 | `inspection-source.mjs` | private original samples, typed body fingerprints and per-header comparison | `entitySource`, `headerSource`, `compareSources`, `originalView` |
 | `inspection-entity.mjs`, `message-codecs.mjs` | bounded headers, entity byte provenance, JSON source spans and framed message decoders | `inspectHeaders`, `inspectEntity`, `inspectRequest`, `inspectResponse`, `decodeMessage` |
+| `header-evidence.mjs` | masked header projections and HTTP/1 ASCII block verification against structured fields | `inspectNetworkHeaders` |
 | `socket-frames.mjs` | bounded message normalization, transcript metadata and off-transcript directional projections | `SocketFrames.append`, `inspectSocketMessage` |
 | `query.mjs` | console and network row filters, collapse and paging | `parseFilter`, `collapse`, `page` |
 | `reads.mjs` | reads outside recording: response bodies, generated script bytes, side-effect-free page reads, performance, element selection and inspection | `responseBody`, `generatedScriptBytes`, `pageRead`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
@@ -188,8 +190,9 @@ The inspection sources have different fidelity:
 
 | Source | Request | Response or frame |
 | --- | --- | --- |
-| Juggler HTTP | Base64 POST data; repeated header entries from the engine list | Base64 entity body; eviction and truncation flags |
-| Electron CDP | Complete canonical base64 post-data entries in sequence prove byte provenance. Decoded post text needs a matching length and retains text provenance | A base64 binary reply supplies entity bytes; a decoded text reply supplies characters. CDP exposes header objects |
+| Juggler HTTP | Base64 POST data; header entries from the engine list | Base64 entity body; eviction and truncation flags |
+| Electron CDP | Complete canonical base64 post-data entries in sequence prove byte provenance. Decoded post text needs a matching length and retains text provenance. Header association follows the announced extra events | Binary replies supply entity bytes, text replies supply characters. Validated HTTP/1 header blocks supply order and source whitespace when the extra-event object confirms the fields |
+| Firefox RDP HTTP | Exact channel ID, method and URL digest connect a Juggler record to a live RDP watcher actor. An ASCII request block may supply order and whitespace | `visitOriginalResponseHeaders` supplies original field rows. Firefox can reconstruct its response header block with combined values. The structured list supplies comparison evidence |
 | Firefox RDP worker | Headers can be projected on enrichment. Missing recorded body evidence stays unavailable | Long-string reads require the complete substring and matching size; base64 data stays unavailable for inspection pending worker byte verification |
 | WebSocket | Last admitted outgoing data message | Last admitted incoming data message. Both pinned engines expose binary messages as base64. Camoufox Juggler exposes text as byte-valued code units, then `SocketFrames` validates UTF-8. Electron CDP exposes decoded text. CDP binds socket IDs to the live debugger attachment and anchors monotonic event time to the handshake wall time when available |
 

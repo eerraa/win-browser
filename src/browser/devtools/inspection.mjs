@@ -64,7 +64,7 @@ function display(body, view) {
 const stableHeaders = value => value.rows.map(({ name, value, jwt }) => [name.toLowerCase(), value, jwt])
   .sort(([a], [b]) => a.localeCompare(b));
 
-export async function inspectTraffic(page, args, caller, signal, own) {
+export async function inspectTraffic(page, args, caller, signal, own, readHeaders) {
   const active = AbortSignal.any([flight(page).signal, caller.signal, ...(signal ? [signal] : [])]);
   const generation = page.presentation.generation;
   const check = () => {
@@ -89,7 +89,17 @@ export async function inspectTraffic(page, args, caller, signal, own) {
       records.push({ id: token.id, body: { status: 'unavailable' } });
       continue;
     }
-    const headers = side === 'request' ? target.inspectionRequestHeaders : target.inspectionResponseHeaders;
+    let headers = side === 'request' ? target.inspectionRequestHeaders : target.inspectionResponseHeaders;
+    const actor = readHeaders && (options.op !== 'search' || options.header) && recorder.inspectionHeaderActor(target);
+    if (actor) {
+      const enriched = await bounded(readHeaders(actor, side, target.s, active), L.commandMs, 'Inspection headers', active).catch(() => undefined);
+      check();
+      if (recorder.inspectionTarget(token) !== target) {
+        records.push({ id: token.id, body: { status: 'unavailable' } });
+        continue;
+      }
+      headers = enriched ?? headers;
+    }
     let body, source;
     if (options.op === 'search' && !options.body) body = { status: 'not-requested' };
     else if (target.ws) {
@@ -103,7 +113,7 @@ export async function inspectTraffic(page, args, caller, signal, own) {
       if (options.codec && body.status === 'complete' && body.text !== undefined) {
         body = inspectEntity({ text: body.text, codec: options.codec });
       }
-    } else {
+    } else if (target.st === 'done' && !target.exportResponseFailed) {
       const captured = captures.get(target);
       if (captured && captured.token.rev === token.rev && captured.token.investigationRevision === token.investigationRevision
         && captured.token.sharedRevision === token.sharedRevision) source = captured.source;
@@ -115,9 +125,11 @@ export async function inspectTraffic(page, args, caller, signal, own) {
         check();
         source ??= sourceOf(body);
       }
-    }
+    } else body = { status: 'unavailable' };
     sources[index] = source;
-    records.push({ id: token.id, headers, headerCoverage: headers ? 'browser-projection' : 'unavailable', body });
+    const headerCoverage = headers?.scope === 'browser-exposed' ? 'browser-projection' : headers?.scope ?? 'unavailable';
+    const bodyScope = side === 'response' && headers?.status === 304 && target.s === 200 ? 'revalidated-cache-entity' : undefined;
+    records.push({ id: token.id, headers, headerCoverage, ...(bodyScope ? { bodyScope } : {}), body });
   }
   check();
   for (const [index, token] of tokens.entries()) {

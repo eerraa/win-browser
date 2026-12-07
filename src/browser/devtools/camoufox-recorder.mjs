@@ -12,6 +12,7 @@ export class CamoufoxRecorder {
   #websockets = new Map();
   #rdpActors = new Map();
   #rdpByResourceId = new Map();
+  #rdpHeaderActors = new Map();
   #droppedFrames = 0;
   #frames = new Map();
   #contextFrames = new Map();
@@ -278,7 +279,7 @@ export class CamoufoxRecorder {
         mt: mt || entry.mt,
         fixtureReplayable: entry.fixtureEpoch !== undefined && header(headers, 'x-wb-fixture-data') === 'replayable',
         fixtureAllowsHead: entry.fixtureEpoch !== undefined && (header(headers, 'allow') ?? '').split(',').some(method => method.trim() === 'HEAD'),
-        ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(params.headers) } : {}),
+        ...(inspectionRegistration.enabled ? { inspectionResponseHeaders: inspectHeaders(params.headers, { status: params.status }) } : {}),
         resHeaders: redactHeaders(headers),
         setCookieAttributes: setCookieAttributes(params.headers),
         correlation: this.#recording.mergeCorrelation(entry.correlation, 'response', headers),
@@ -401,7 +402,7 @@ export class CamoufoxRecorder {
     }
   }
 
-  recordRdp(phase, resourceType, item, targetType = null) {
+  recordRdp(phase, resourceType, item, targetType = null, networkEpoch) {
     if (!item) return;
     const isShared = targetType === 'service_worker' || targetType === 'shared_worker';
     const wall = typeof item.timeStamp === 'number' ? item.timeStamp
@@ -426,7 +427,18 @@ export class CamoufoxRecorder {
       if (!actor) return;
       const resId = item.resourceId;
       const fromWorker = item.innerWindowId === null || targetType === 'worker' || isShared;
-      if (!fromWorker) return;
+      if (!fromWorker) {
+        if (inspectionRegistration.enabled && networkEpoch && Number.isSafeInteger(resId) && typeof item.method === 'string'
+          && typeof item.url === 'string' && item.url.length <= SOURCE_URL_CHARS && this.#recording.admit('network', wall)) {
+          const key = String(resId);
+          const previous = this.#rdpHeaderActors.get(key);
+          const candidate = { actor, epoch: networkEpoch, method: item.method, urlKey: this.#urlKey(item.url) };
+          if (!previous || previous.epoch !== networkEpoch) this.#rdpHeaderActors.set(key, candidate);
+          else if (previous.actor !== actor) this.#rdpHeaderActors.set(key, { epoch: networkEpoch });
+          if (this.#rdpHeaderActors.size > L.network) this.#rdpHeaderActors.delete(this.#rdpHeaderActors.keys().next().value);
+        }
+        return;
+      }
       const existing = resId === undefined ? undefined : this.#recording.request(String(resId));
       if (existing) {
         if (!existing.rdpActor) existing.rdpActor = actor;
@@ -451,6 +463,7 @@ export class CamoufoxRecorder {
       const entry = {
         id: this.#recording.nextRequestId(), key, source: 'rdp', rdpActor: actor, rdpResourceId: resId, session: rdpSession,
         url: redactedUrl, m: method, ty: String(item.cause?.type || 'other').toLowerCase(),
+        rdpHeaderEpoch: networkEpoch,
         st: 'run', t0: wall / 1000, wall,
         in: isShared ? targetType : 'worker',
         shared: isShared || undefined,
@@ -491,6 +504,13 @@ export class CamoufoxRecorder {
   rdpActorForEnrichment(e) {
     if (e.source === 'rdp' && e.rdpActor && !e.rdpEnriched && e.st !== 'incomplete') return e.rdpActor;
     return null;
+  }
+  inspectionHeaderActor(entry) {
+    if (entry.source === 'rdp' && entry.rdpHeaderEpoch) return { actor: entry.rdpActor, epoch: entry.rdpHeaderEpoch };
+    if (entry.source !== 'juggler' || !entry.investigation?.urlKey) return undefined;
+    const channel = /^(\d+)(?:-redirect\d+)?$/.exec(entry.requestId)?.[1];
+    const actor = this.#rdpHeaderActors.get(channel);
+    return actor?.method === entry.m && actor.urlKey === entry.investigation.urlKey ? actor : undefined;
   }
   enrichRdp(e, { reqHeaders, resHeaders, reqBody, setCookieAttributes: cookieAttributes } = {}) {
     if (!e || e.st === 'incomplete') return;

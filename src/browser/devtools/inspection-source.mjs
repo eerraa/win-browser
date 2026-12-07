@@ -2,6 +2,8 @@ import { createHmac, randomBytes } from 'node:crypto';
 
 const evidence = new WeakMap();
 let key;
+export const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/;
+export const HEADER_SOURCE_LIMITS = Object.freeze({ rows: 128, bytes: 65536 });
 
 function digest(value, encoding) {
   key ??= randomBytes(32);
@@ -41,22 +43,22 @@ export function originalView(source, hex, fallback) {
   return { status: 'complete', representation: source.basis, text: source.original.toString() };
 }
 
-export function headerSource(input) {
+export function headerSource(input, { basis, ordered = Array.isArray(input) } = {}) {
   const list = Array.isArray(input);
   const rows = list ? input : Object.entries(input);
-  if (rows.length > 128) return undefined;
+  if (rows.length > HEADER_SOURCE_LIMITS.rows) return undefined;
   const groups = new Map(), order = [];
   let size = 0;
   for (const row of rows) {
     const [name, value] = Array.isArray(row) ? row : [row.name, row.value];
-    if (typeof name !== 'string' || typeof value !== 'string' || !/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/.test(name)) return undefined;
+    if (typeof name !== 'string' || typeof value !== 'string' || !HEADER_NAME.test(name)) return undefined;
     size += Buffer.byteLength(name) + Buffer.byteLength(value);
-    if (size > 65536) return undefined;
+    if (size > HEADER_SOURCE_LIMITS.bytes) return undefined;
     order.push(name);
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(value);
   }
-  return { basis: list ? 'engine-header-list' : 'engine-header-object', order: list ? order : undefined,
+  return { basis: basis ?? (list ? 'engine-header-list' : 'engine-header-object'), order: ordered ? order : undefined,
     fields: new Map([...groups].map(([name, values]) => [name, digest(JSON.stringify(values), 'utf16le')])) };
 }
 

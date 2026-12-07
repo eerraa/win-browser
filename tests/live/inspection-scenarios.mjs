@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { inspectionFixture, verifyInspection, verifySocketInspection, socketCanary } from '../fixtures/inspection.mjs';
+import { headerInspectionFixture, verifyHeaderInspection } from '../fixtures/inspection-headers.mjs';
 import { waitForAnalysis } from '../fixtures/analysis.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 
 export async function runInspectionScenarios({ engine, createHost, control, driver, bodyMethod }) {
   const fixture = await inspectionFixture();
+  const headerFixture = await headerInspectionFixture();
   const host = createHost();
   const caller = { sessionId: 'inspection', callId: 'inspection', signal: new AbortController().signal, assertLive() {} };
   const browse = args => host.execute(args, caller);
@@ -15,6 +17,9 @@ export async function runInspectionScenarios({ engine, createHost, control, driv
     const { tabId } = await browse({ action: 'open', url });
     const network = args => browse({ action: 'network', tabId, ...args });
     const id = await verifyInspection(network, engine);
+    const headerTab = await browse({ action: 'open', url: headerFixture.url + '/' });
+    await verifyHeaderInspection(args => browse({ action: 'network', tabId: headerTab.tabId, ...args }), engine, headerFixture);
+    await browse({ action: 'close_tab', tabId: headerTab.tabId });
     {
       const ws = await browse({ action: 'open', url: fixture.url + '/socket-unicode.html' });
       await waitForAnalysis(async () => {
@@ -80,5 +85,6 @@ export async function runInspectionScenarios({ engine, createHost, control, driv
     driver.prototype[bodyMethod] = original;
     await host.close();
     await fixture.close();
+    await headerFixture.close();
   }
 }

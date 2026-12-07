@@ -273,6 +273,8 @@ Set `WB_INSPECTION=1` on a registration to inspect masked traffic. List `browse`
 
 For WebSocket rows on Camoufox or Electron, inspection reads the latest outgoing or incoming data message according to `side`. The comparison verdict between two sockets covers those messages, with upgrade headers reported separately. Binary messages up to 16 KiB support private byte comparison. Explicit `codec:"messagepack"` and `codec:"protobuf"` views show bounded structure when the registration has no custom field masks.
 
+HTTP inspection reports the header source in `headerCoverage`. A verified HTTP/1 header block or Firefox's original field list can preserve duplicate rows. Redirect headers can be inspected by their own record ID. During cache revalidation, `headers.status` may report 304 and `bodyScope` identifies the cached entity.
+
 Use `WB_MASK_FIELDS=x-customer,account` on the MCP registration to mask additional HTTP headers and JSON fields. Unstructured bodies are withheld when field rules are set.
 
 ## Safety Model & Configuration

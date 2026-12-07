@@ -2,7 +2,7 @@ import { inspectionRegistration } from '../../shared/inspection-policy.mjs';
 import { redactBody, redactHeaders, redactText, sensitiveField } from '../common/redact.mjs';
 import { header } from './evidence.mjs';
 import { DEVTOOLS_LIMITS as L } from './limits.mjs';
-import { entitySource, headerSource, retainSource } from './inspection-source.mjs';
+import { entitySource, HEADER_NAME, headerSource, retainSource } from './inspection-source.mjs';
 import { decodeMessage } from './message-codecs.mjs';
 
 export const ENTITY_LIMIT = 16384;
@@ -82,13 +82,13 @@ export function inspectEntity({ bytes, text, type = '', codec, complete = true }
   }
 }
 
-export function inspectHeaders(input) {
+export function inspectHeaders(input, { sourceRows = input, ordered, basis, scope = 'browser-exposed', status, omitted: missing = 0 } = {}) {
   if (!input) return undefined;
   const rows = [], pairs = Array.isArray(input) ? input : Object.entries(input);
-  let used = 0, omitted = 0, clipped = 0;
+  let used = 0, omitted = missing, clipped = 0;
   for (const pair of pairs) {
     const [name, raw] = Array.isArray(pair) ? pair : [pair.name, pair.value];
-    if (rows.length >= 64 || used >= 4096 || !/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/.test(name)) { omitted++; continue; }
+    if (rows.length >= 64 || used >= 4096 || typeof name !== 'string' || !HEADER_NAME.test(name)) { omitted++; continue; }
     const value = redactHeaders({ [name]: raw })[name];
     if (typeof value !== 'string' || used + name.length + value.length > 4096) { omitted++; continue; }
     if (value.includes('…(+')) clipped++;
@@ -101,7 +101,8 @@ export function inspectHeaders(input) {
     }
     rows.push(row);
   }
-  return retainSource({ rows, omitted, clipped, scope: 'browser-exposed' }, headerSource(input));
+  const projection = { rows, omitted, clipped, scope, ...(status === undefined ? {} : { status }) };
+  return retainSource(projection, missing ? undefined : headerSource(sourceRows, { basis, ordered }));
 }
 
 export function base64Entity(value, limit) {

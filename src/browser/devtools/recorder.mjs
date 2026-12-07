@@ -126,6 +126,8 @@ export class DevToolsRecorder {
       admitInspectionSocketEvent: (time, session) => this.#admit('websocket', time, session),
       withholdInspectionSocket: () => { this.#socketWithheld++; },
       retireInspectionSockets: attachment => this.#retireInspectionSockets(attachment),
+      hasInspectionHeaderEntry: entry => this.#ids.get(entry.id) === entry && !this.#frozen.has(entry.key)
+        && this.#cdp.attachmentId(entry.session) === entry.attachmentId,
       recordConsole: (row, evidence) => this.#log(row, evidence),
     };
     const recorder = this;
@@ -158,8 +160,12 @@ export class DevToolsRecorder {
     this.#camoufox.recordWebSocket(event, params, sessionId);
   }
 
-  recordRdp(phase, resourceType, item, targetType = null) {
-    this.#camoufox.recordRdp(phase, resourceType, item, targetType);
+  recordRdp(phase, resourceType, item, targetType = null, networkEpoch) {
+    this.#camoufox.recordRdp(phase, resourceType, item, targetType, networkEpoch);
+  }
+
+  inspectionHeaderActor(entry) {
+    return this.#camoufox.inspectionHeaderActor(entry);
   }
 
   rdpActorForEnrichment(id) {
@@ -197,10 +203,16 @@ export class DevToolsRecorder {
   boundary() {
     this.#handoffHttp?.boundary();
     const page = this.#windows.update();
-    if (page !== this.#pageAllowed) this.#humanTransition(page);
+    if (page !== this.#pageAllowed) {
+      this.#humanTransition(page);
+      if (!page) this.#cdp.discardInspectionHeaders();
+    }
     const sharedWasAllowed = this.#sharedAllowed;
     this.#sharedAllowed = this.shared === this.#windows ? page : this.shared.update();
-    if (sharedWasAllowed !== this.#sharedAllowed) this.#sharedRevision++;
+    if (sharedWasAllowed !== this.#sharedAllowed) {
+      this.#sharedRevision++;
+      if (!this.#sharedAllowed) this.#cdp.discardInspectionHeaders(true);
+    }
     if (!page || !this.#sharedAllowed) {
       for (const entry of this.#running) if (!page || entry.shared) this.#freeze(entry);
     }
@@ -444,10 +456,11 @@ export class DevToolsRecorder {
         && !this.#windows.holds(socket.wall) && this.#requests.get(socket.key) === socket
         && this.#sharedAllowed && this.#sharedRevision === token.sharedRevision ? socket : null;
     }
-    const entry = this.exportBodyTarget(token);
-    if (!entry || entry.ws || this.#windows.holds(entry.wall)
+    const entry = this.#recordForEvidence(token);
+    if (!entry || this.#frozen.has(entry.key) || this.#windows.holds(entry.wall)
       || ((entry.shared || entry.investigationShared) && this.shared.holds(entry.wall))) return null;
-    return entry;
+    if (entry.st === 'redirected') return entry;
+    return (entry.st === 'done' || entry.st === 'fail') && this.#requests.get(entry.key) === entry ? entry : null;
   }
 
   bodyTarget(id) {
@@ -548,14 +561,20 @@ export class DevToolsRecorder {
 
   exportBodyTarget(snapshot) {
     this.boundary();
+    const entry = this.#recordForEvidence(snapshot);
+    if (!entry || entry.exportResponseFailed) return null;
+    try { return this.bodyTarget(snapshot.id); }
+    catch { return null; }
+  }
+
+  #recordForEvidence(snapshot) {
     const entry = this.#ids.get(snapshot.id);
-    if (!entry || entry.rev !== snapshot.rev || entry.exportResponseFailed || !this.#windows.allowed()
+    if (!entry || entry.rev !== snapshot.rev || !this.#windows.allowed()
       || (entry.shared && (!this.#sharedAllowed || snapshot.sharedRevision !== this.#sharedRevision))) return null;
     if (snapshot.investigationRevision !== undefined && (
       snapshot.investigationRevision !== (entry.investigationRevision ?? 0)
       || (entry.investigationShared && (!this.#sharedAllowed || snapshot.sharedRevision !== this.#sharedRevision)))) return null;
     if (!entry.source && entry.attachmentId !== this.#cdp.attachmentId(entry.session)) return null;
-    try { return this.bodyTarget(snapshot.id); }
-    catch { return null; }
+    return entry;
   }
 }

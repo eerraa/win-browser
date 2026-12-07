@@ -272,6 +272,8 @@ MCP 등록에 `WB_INSPECTION=1`을 설정하면 마스킹한 트래픽을 검사
 
 Camoufox와 Electron의 WebSocket 행은 `side`에 따라 가장 최근에 보내거나 받은 데이터 메시지를 표시합니다. 두 소켓의 비교 판정은 선택한 메시지에 적용되며, 업그레이드 헤더의 비교 결과는 `source.headers`에 담깁니다. 최대 16 KiB의 바이너리 메시지는 비공개 지문으로 바이트를 대조합니다. 사용자 지정 마스크가 없는 등록에서는 `codec:"messagepack"` 또는 `codec:"protobuf"`로 제한된 메시지 구조를 볼 수 있습니다.
 
+HTTP 검사 결과의 `headerCoverage`는 헤더 출처를 표시합니다. 검증된 HTTP/1 헤더 블록이나 Firefox의 원래 헤더 목록에서 중복 행을 볼 수 있습니다. 리디렉션 헤더는 해당 응답의 레코드 ID로 확인합니다. 캐시 재검증 시 `headers.status`에 304가 표시될 수 있으며, `bodyScope`는 캐시된 본문을 식별합니다.
+
 MCP 등록에 `WB_MASK_FIELDS=x-customer,account`를 지정하면 해당 HTTP 헤더와 JSON 필드가 가려집니다. 필드 규칙을 설정하면 비구조화 본문도 숨깁니다.
 
 ## 안전 모델 및 설정

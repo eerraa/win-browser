@@ -17,6 +17,7 @@ import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 import { importSaz } from '../../src/browser/analysis/saz-import.mjs';
 import { sessionArchive } from '../fixtures/session-archive.mjs';
 import { inspectionFixture, verifyInspection, verifySocketInspection } from '../fixtures/inspection.mjs';
+import { headerInspectionFixture, verifyHeaderInspection } from '../fixtures/inspection-headers.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';
@@ -455,6 +456,17 @@ for (const engine of ['camoufox', 'electron']) {
       assert.equal(result.isError, false, textOf(result));
       return dataOf(result);
     }, engine);
+    const headerSite = await headerInspectionFixture();
+    t.after(() => headerSite.close());
+    const headerPage = await enabled.call({ action: 'open', url: headerSite.url + '/' });
+    assert.equal(headerPage.isError, false, textOf(headerPage));
+    const headerTab = tabOf(headerPage);
+    await verifyHeaderInspection(async args => {
+      const result = await enabled.call({ action: 'network', tabId: headerTab, ...args });
+      assert.equal(result.isError, false, textOf(result));
+      return dataOf(result);
+    }, engine, headerSite);
+    await enabled.call({ action: 'close_tab', tabId: headerTab });
     const socketPage = await enabled.call({ action: 'open', url: site.url + '/socket-binary.html' });
     assert.equal(socketPage.isError, false, textOf(socketPage));
     const socketTab = tabOf(socketPage);
