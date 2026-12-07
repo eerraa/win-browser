@@ -7,7 +7,7 @@ export async function trafficFixture() {
     res.setHeader('Cache-Control', 'no-store');
     if (req.url === '/sample') {
       received++;
-      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('original sample');
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-WB-Fixture-Data': 'replayable' }).end('original sample');
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/html' }).end(

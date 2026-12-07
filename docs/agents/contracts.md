@@ -173,6 +173,8 @@ Electron page windows.
 
 A Camoufox registration with `WB_TRAFFIC_FIXTURE` admits one exact canonical HTTP URL on a literal loopback address with a port. The calling connection owns the visible temporary tab. Its top document must have the registered origin. A rule applies once to a top-frame GET fetch or XHR and expires after 30 seconds. Worker creation makes ownership ambiguous and retires the rule. Restrict synthetic data to text or JSON, with no-store and nosniff headers.
 
+An original completed fixture GET with a server-declared `X-WB-Fixture-Data: replayable` response can be sent once from its network ID. Require a current same-document record with no recorded authorization, cookie or body, exclude cached and synthetic sources, use an isolated browser GET with credentials omitted, redirects refused and a selected text or JSON Accept header. Consume the source before dispatch and correlate the new `replayOf` with a single-use request marker. The tab budget is 16 sends.
+
 A request breakpoint signals its rule ID and leaves the action lane available. One explicit resolution continues, closes or fulfils it. An expired breakpoint cancels the request. A delayed request waits at most three seconds within the rule lifetime. Script runs and armed breakpoints exclude each other.
 
 Stop, handoff, navigation, visibility loss and close retire the rule. Before disabling interception, cancel requests held by Firefox in the same browser task. A failed cancellation keeps the rule retired. Resume requires a fresh arm. Mark attempted effects in network evidence, including an uncertain acknowledgement. A simulated session cannot confirm a server fault. The existing temporary-session publication rule applies.

@@ -153,6 +153,12 @@ test('fixture traffic through the host marks only the synthetic response and exp
   const rows = async tab => (await browse({ action: 'network', tabId: tab.tabId })).rows.filter(r => r.u.endsWith('/sample'));
   assert.deepEqual((await rows(a))[0].modifiedBy, { ruleId: rule.ruleId, effect: 'fulfill', outcome: 'fulfilled' });
   assert.equal((await rows(b))[0].modifiedBy, undefined);
+  const original = (await rows(b))[0];
+  const send = () => host.traffic({ action: 'send', tabId: b.tabId, from: original.id, accept: 'application/json' }, caller);
+  assert.equal((await send()).status, 200);
+  assert.equal((await rows(b)).at(-1).replayOf, original.id);
+  await assert.rejects(send(), { code: 'TRAFFIC_SPENT' });
+  assert.equal(site.received, 2);
   await arm(a);
   host.triggerControlBarAction('stop-automation', a.tabId);
   await assert.rejects(arm(a), { code: 'AUTOMATION_PAUSED' });
@@ -163,28 +169,28 @@ test('fixture traffic through the host marks only the synthetic response and exp
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   await read(a, 'original sample');
-  assert.equal(site.received, 2);
+  assert.equal(site.received, 3);
   const traffic = args => host.traffic({ tabId: a.tabId, ...args }, caller);
   const breakpoint = await traffic({ action: 'arm', effect: 'break' });
   const pending = await click(a);
   assert.match(pending.text, new RegExp(breakpoint.ruleId));
-  assert.equal(site.received, 2);
+  assert.equal(site.received, 3);
   const resolution = { action: 'resolve', ruleId: breakpoint.ruleId, effect: 'continue' };
   assert.equal((await traffic(resolution)).outcome, 'continued');
   await assert.rejects(traffic(resolution), { code: 'TRAFFIC_NOT_HELD' });
-  assert.equal(site.received, 3);
+  assert.equal(site.received, 4);
   await traffic({ action: 'arm', effect: 'delay', delayMs: 200 });
   await read(a, 'original sample');
   await bounded((async () => {
-    while (site.received < 4) await new Promise(resolve => setTimeout(resolve, 20));
+    while (site.received < 5) await new Promise(resolve => setTimeout(resolve, 20));
   })(), 3000, 'delayed fixture request');
   await traffic({ action: 'arm', effect: 'close' });
   await read(a, 'cancelled');
-  assert.equal(site.received, 4);
+  assert.equal(site.received, 5);
   const stopped = await traffic({ action: 'arm', effect: 'break' });
   assert.match((await click(a)).text, new RegExp(stopped.ruleId));
   host.triggerControlBarAction('stop-automation', a.tabId);
   await assert.rejects(traffic({ ...resolution, ruleId: stopped.ruleId }), { code: 'AUTOMATION_PAUSED' });
   await browse({ action: 'handoff', tabId: a.tabId });
-  assert.equal(site.received, 4);
+  assert.equal(site.received, 5);
 });

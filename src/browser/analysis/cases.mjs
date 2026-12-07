@@ -164,6 +164,7 @@ function networkRecord(snapshot, row, bodies) {
   const record = comparableRecord(row);
   return {
     id: row.id, kind: 'network', source: 'browser-recorded', layer: 'browser', snapshotId: snapshot.id,
+    ...(row.replayOf ? { replayOf: row.replayOf } : {}), ...(row.replaySourceOmitted ? { replaySourceOmitted: true } : {}),
     ...(row.modifiedBy ? { modifiedBy: row.modifiedBy } : {}),
     url: row.url, method: row.method, status: row.status, state: row.state, resource: row.resource, type: row.type,
     protocol: row.protocol, wall: row.wall, elapsed: row.elapsed, timings: row.timings, provenance: row.provenance,

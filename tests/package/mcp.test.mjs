@@ -129,6 +129,12 @@ test('packaged fixture traffic stays opt-in and confined to one temporary tab', 
   assert.equal(dataOf(await traffic(answer)).outcome, 'cancelled');
   assert.match(textOf(await traffic(answer)), /TRAFFIC_NOT_HELD/);
   assert.equal(site.received, 1);
+  const otherId = tabOf(other);
+  const original = dataOf(await connection.call({ action: 'network', tabId: otherId })).rows.find(row => row.u.endsWith('/sample'));
+  const send = { action: 'send', tabId: otherId, from: original.id, accept: 'application/json' };
+  assert.equal(dataOf(await traffic(send)).replayOf, original.id);
+  assert.match(textOf(await traffic(send)), /TRAFFIC_SPENT/);
+  assert.equal(site.received, 2);
 });
 
 for (const engine of ['camoufox', 'electron']) {

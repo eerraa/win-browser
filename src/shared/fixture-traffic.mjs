@@ -15,10 +15,11 @@ export function fixtureEndpoint(env = process.env) {
 const effects = ['fulfill', 'close', 'delay', 'break'];
 export const trafficTool = {
   name: 'traffic',
-  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A breakpoint signals its ruleId; resolve once to continue, close or fulfill. Stop and handoff discard rules and cancel held requests. Read modifiedBy in browse network.',
+  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A breakpoint signals its ruleId; resolve once to continue, close or fulfill. Stop and handoff discard rules and cancel held requests. Read modifiedBy in browse network. Send one credential-free GET from an eligible network record using from and optional accept; the fixture response must have opted in with X-WB-Fixture-Data: replayable.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'tabId'],
-    properties: { action: { type: 'string', enum: ['arm', 'resolve', 'disarm'] }, tabId: { type: 'string' },
+    properties: { action: { type: 'string', enum: ['arm', 'resolve', 'disarm', 'send'] }, tabId: { type: 'string' },
       effect: { type: 'string', enum: [...effects, 'continue'] }, ruleId: { type: 'string' },
+      from: { type: 'string' }, accept: { type: 'string', enum: ['text/plain', 'application/json'] },
       delayMs: { type: 'integer', minimum: 1, maximum: 3000 },
       body: { type: 'string', maxLength: 8192 }, mime: { type: 'string', enum: ['text/plain', 'application/json'] },
       status: { type: 'integer', minimum: 200, maximum: 599 } } },
@@ -30,7 +31,13 @@ export function validateTraffic(args) {
   if (typeof tabId !== 'string' || !/^t[1-9]\d*$/.test(tabId)) invalid();
   const allowed = new Set(['action', 'tabId']);
   const result = { action, tabId };
-  if (action !== 'disarm') {
+  if (action === 'send') {
+    const { from, accept = 'text/plain' } = args;
+    if (typeof from !== 'string' || !/^n[1-9]\d*$/.test(from) || !['text/plain', 'application/json'].includes(accept)) invalid();
+    allowed.add('from');
+    allowed.add('accept');
+    Object.assign(result, { from, accept });
+  } else if (action !== 'disarm') {
     const effect = args.effect ?? (action === 'arm' ? 'fulfill' : undefined);
     if (action === 'resolve') {
       if (!['continue', 'close', 'fulfill'].includes(effect) || !/^rule[1-9]\d*$/.test(ruleId) || typeof ruleId !== 'string') invalid();

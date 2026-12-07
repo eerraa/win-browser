@@ -190,7 +190,10 @@ export class AutomationControl extends AutomationMode {
   }
 
   invalidate(p, reason) {
-    if (p.paused || !p.connected || !p.visible || p.presentation.mode !== 'automation') this.connection.traffic.invalidate(p);
+    if (p.paused || !p.connected || !p.visible || p.presentation.mode !== 'automation') {
+      p.fixtureEpoch = (p.fixtureEpoch ?? 0) + 1;
+      this.connection.traffic.invalidate(p);
+    }
     this.connection.analysis.invalidateExport(p);
     p.modelFresh = null;
     if (reason === 'handoff-draining') this.#beginPrivate(p);

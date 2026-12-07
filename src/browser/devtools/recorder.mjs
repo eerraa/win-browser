@@ -304,7 +304,7 @@ export class DevToolsRecorder {
     return compact({
       rows: selected.map(entry => compact({
         id: entry.id, m: entry.m === 'GET' ? undefined : entry.m, u: clip(entry.url, L.url), ty: entry.ty, s: entry.s,
-        modifiedBy: entry.modifiedBy, mt: entry.mt, sz: entry.sz, ms: entry.ms, err: entry.err, c: entry.c,
+        modifiedBy: entry.modifiedBy, replayOf: entry.replayOf, mt: entry.mt, sz: entry.sz, ms: entry.ms, err: entry.err, c: entry.c,
         st: ['run', 'incomplete'].includes(entry.st) ? entry.st : undefined, in: entry.in,
       })),
       next, omitted, withheld: this.#withheld.network || undefined, dropped: this.#dropped.network || undefined,
@@ -332,10 +332,19 @@ export class DevToolsRecorder {
     }
   }
 
+  assertFixtureSource(id, epoch) {
+    const entry = this.#entry(id);
+    if (!entry.fixtureReplayable || entry.fixtureEpoch !== epoch || entry.replayOf || entry.modifiedBy || entry.st !== 'done'
+      || entry.c || entry.redirectTo || entry.redirectFrom || this.#frozen.has(entry.key)
+      || this.#requests.get(entry.key) !== entry || this.#windows.holds(entry.wall)) {
+      fail('TRAFFIC_SOURCE', 'Expected an original completed, public, replay-enabled fixture read from this document');
+    }
+  }
+
   detail(id) {
     const e = this.#entry(id);
     return compact({
-      id, modifiedBy: e.modifiedBy, url: e.url, m: e.m, ty: e.ty, s: e.s, statusText: e.statusText, mt: e.mt,
+      id, modifiedBy: e.modifiedBy, replayOf: e.replayOf, url: e.url, m: e.m, ty: e.ty, s: e.s, statusText: e.statusText, mt: e.mt,
       st: e.st === 'done' ? undefined : e.st, err: e.err, c: e.c, sz: e.sz, transferSize: e.transferSize,
       ms: e.ms, timing: e.timing, proto: e.proto, ip: e.ip, tls: e.tls,
       redirectFrom: e.redirectFrom, redirectTo: e.redirectTo, handshake: e.handshakeRequestId,

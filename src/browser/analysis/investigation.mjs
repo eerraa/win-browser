@@ -116,6 +116,7 @@ function freezeEvidence(snapshotId, evidence) {
   const networkIds = new Map(evidence.network.map((row, index) => [row.id, prefix + '.n' + (index + 1)]));
   const network = evidence.network.map(row => ({
     id: networkIds.get(row.id), url: row.url, method: row.method, status: row.status, type: row.type, protocol: row.protocol,
+    ...(row.replayOf ? { replayOf: networkIds.get(row.replayOf), replaySourceOmitted: !networkIds.has(row.replayOf) } : {}),
     ...(row.modifiedBy ? { modifiedBy: row.modifiedBy } : {}),
     wall: row.wall, elapsed: row.elapsed, timings: row.timings, state: row.state, resource: row.resource,
     bodySize: row.bodySize, transferSize: row.transferSize, contentSize: row.contentSize,
@@ -148,6 +149,7 @@ function networkSummary(row) {
   const codes = row.errorSignals?.codes?.map(code => code.value);
   return { id: row.id, url: row.url, method: row.method, status: row.status ?? null, resource: row.resource,
     ...(row.modifiedBy ? { modifiedBy: row.modifiedBy } : {}),
+    ...(row.replayOf ? { replayOf: row.replayOf } : {}), ...(row.replaySourceOmitted ? { replaySourceOmitted: true } : {}),
     state: row.state, provenance: row.provenance, ...(codes ? { errorCodes: codes } : {}) };
 }
 

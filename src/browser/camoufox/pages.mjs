@@ -6,6 +6,7 @@ import { BrowserHostError, fail, pageURL } from '../../shared/contract.mjs';
 import {
   assertLiveCaller, MAX_SESSION_TABS, ownerPages, releaseClosedPage, validateUploadFiles,
 } from '../common/host-common.mjs';
+import { fixtureSource } from './fixture-replay.mjs';
 import { CamoufoxFrameDriver } from './driver.mjs';
 import { CamoufoxPresentation } from './presentation.mjs';
 
@@ -128,7 +129,8 @@ export class PageRegistry {
           this.connection.traffic.invalidate(p);
         }
         const modifiedBy = method === 'Network.requestWillBeSent' ? this.connection.traffic.request(p, params) : undefined;
-        p.driver.onMessage(method, modifiedBy ? { ...params, modifiedBy } : params);
+        const source = method === 'Network.requestWillBeSent' && fixtureSource(p, params, this.connection.traffic.endpoint);
+        p.driver.onMessage(method, modifiedBy || source ? { ...params, ...source, modifiedBy } : params);
       }
       else if (!p) {
         let queue = runtime.earlyMessages.get(sessionId);
@@ -171,6 +173,7 @@ export class PageRegistry {
       invalidate: reason => this.connection.control.invalidate(p, reason),
     });
     p.onInvestigationNavigation = () => {
+      p.fixtureEpoch = (p.fixtureEpoch ?? 0) + 1;
       this.connection.traffic.invalidate(p);
       this.connection.analysis.invalidate(p, { navigation: true });
     };

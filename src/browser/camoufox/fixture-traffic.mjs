@@ -1,5 +1,6 @@
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { validateTraffic } from '../../shared/fixture-traffic.mjs';
+import { sendFixture } from './fixture-replay.mjs';
 import { cancelPageInterception } from './traffic-fence.mjs';
 
 export class FixtureTraffic {
@@ -43,6 +44,8 @@ export class FixtureTraffic {
     if (!page.runtime.rdp?.connected || page.dialog || page.trafficWorkerSeen) {
       fail('TRAFFIC_UNAVAILABLE', 'A connected top-level fixture document with unambiguous request ownership is required');
     }
+    if (args.action === 'send') return sendFixture(page, args, caller, signal, this.registry, this.endpoint);
+    if (page.fixtureSend) fail('TRAFFIC_BUSY', 'A fixture send is pending');
     if (args.effect === 'break' && this.#scripts) fail('TRAFFIC_BUSY', 'A script is running');
     if (page.trafficRule) fail('TRAFFIC_BUSY', 'Disarm the previous rule first');
     const rule = { id: 'rule' + ++this.#sequence, args, active: false, retired: false };
