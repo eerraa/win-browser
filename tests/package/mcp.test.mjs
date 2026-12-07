@@ -22,6 +22,7 @@ import { inspectionFixture, verifyInspection, verifySocketInspection } from '../
 import { headerInspectionFixture, verifyHeaderInspection } from '../fixtures/inspection-headers.mjs';
 import { entityInspectionFixture, verifyEntityInspection } from '../fixtures/inspection-entities.mjs';
 import { protobufInspectionFixture, verifyProtobufInspection } from '../fixtures/inspection-protobuf.mjs';
+import { handoffHttpFixture } from '../fixtures/handoff-http.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
 import { incidentApp } from '../fixtures/incident-app.mjs';
@@ -348,39 +349,21 @@ test('packaged reverse capture seals projected live results and reopens with the
   assert.equal(log.entries[0].response.status, 201);
 });
 
-test('packaged human-control capture displays the indicator and returns only observed method and status', { timeout: 60000 }, async t => {
-  const gates = new Map();
-  const seen = new Set();
-  const server = http.createServer((req, res) => {
-    if (req.url.startsWith('/gate-')) {
-      gates.set(req.url, () => res.end());
-      return;
-    }
-    if (req.url.startsWith('/PRIVATE-')) {
-      seen.add(req.url);
-      res.writeHead(req.url.endsWith('first') ? 418 : 409);
-      res.end();
-      return;
-    }
-    res.setHeader('Content-Type', 'text/html');
-    res.end(`<!doctype html><title>Handoff fixture</title><script>
-      for (const stage of ['first','second']) fetch('/gate-' + stage).then(() => fetch('/PRIVATE-' + stage, {method:'POST'}));
-    </script>`);
-  });
-  t.after(() => { server.closeAllConnections(); server.close(); });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+test('packaged human-control capture displays the indicator and groups observed redirect outcomes', { timeout: 60000 }, async t => {
+  const fixture = await handoffHttpFixture();
+  const { gates, seen } = fixture;
+  t.after(() => fixture.close());
   const context = await connectionEnvironment(t);
   context.env.WB_HANDOFF_HTTP = '1';
   const connection = await plainClient(t, context);
-  const tabId = tabOf(await connection.call({ action: 'open', url: `http://127.0.0.1:${server.address().port}/` }));
+  const tabId = tabOf(await connection.call({ action: 'open', url: fixture.url }));
   await until(() => gates.size === 2, 'both fixture gates');
   assert.match(textOf(await connection.call({ action: 'handoff', tabId })), /mode native-handoff/);
   const state = async () => dataOf(await connection.call({ action: 'list_tabs' })).tabs.find(tab => tab.tabId === tabId);
   await withFixtureToolbar(context, tabId, async (clickToolbar, toolbarStatus) => {
     await until(async () => /HTTP/.test(await toolbarStatus()), 'capture indicator in selected tab');
     gates.get('/gate-first')();
-    await until(() => seen.has('/PRIVATE-first'), 'handoff request');
-    await delay(250);
+    await until(() => seen.has('/end-observed'), 'browser observed the final handoff response');
     await until(() => clickToolbar('stop'), 'toolbar Stop');
     await until(async () => (await state()).paused === 'explicit-stop', 'Stop takes effect');
     await until(async () => { const status = await toolbarStatus(); return status && !status.includes('HTTP'); }, 'capture indicator removed');
@@ -391,7 +374,10 @@ test('packaged human-control capture displays the indicator and returns only obs
   });
   const result = await connection.call({ action: 'network', tabId });
   assert.doesNotMatch(textOf(result), /PRIVATE-/);
-  assert.deepEqual((dataOf(result).handoffHttp.rows ?? []).filter(row => row.method === 'POST'), [{ method: 'POST', status: 418 }]);
+  const { rows, redirectChains } = dataOf(result).handoffHttp;
+  assert.deepEqual(rows.filter(row => row.method === 'POST'), [{ method: 'POST', status: 303 }]);
+  assert.deepEqual(redirectChains.map(chain => chain.map(index => rows[index])), [[{ method: 'POST', status: 303 }, { method: 'GET', status: 418 }]]);
+  assert.ok(!rows.some(row => row.status === 409));
 });
 
 test('packaged fixture traffic stays opt-in and confined to one temporary tab', { timeout: 60000 }, async t => {

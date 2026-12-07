@@ -34,12 +34,12 @@ Sign-in, passwords, CAPTCHA, 2FA: check status.automationMode. In standard mode,
 
 export function connectionInstructions(engine = 'camoufox', analysis = false) {
   const instructions = engine === 'electron' ? ELECTRON_INSTRUCTIONS : CAMOUFOX_INSTRUCTIONS;
-  return analysis ? instructions.replace('DevTools withheld counts are cumulative privacy exclusions.',
-    engine === 'electron' ? 'DevTools withheld counts are cumulative. See analyze help for HTTP exports.'
-      : 'See analyze help for snapshots and reports.') : instructions;
+  const guidance = analysis ? (engine === 'electron' ? 'See analyze help for HTTP exports.' : 'See analyze help for snapshots and reports.')
+    : 'DevTools withheld is cumulative.';
+  return instructions.replace('DevTools withheld counts are cumulative privacy exclusions.', guidance + ' handoffHttp links redirects.');
 }
 
-export const CONNECTION_INSTRUCTIONS = CAMOUFOX_INSTRUCTIONS;
+export const CONNECTION_INSTRUCTIONS = connectionInstructions();
 
 export function analysisTool() {
   return {

@@ -519,3 +519,59 @@ test('handoff HTTP metadata keeps paired main-session outcomes and drops private
     assert.equal(new DevToolsRecorder(() => 'automation', () => undefined).networkRows({}).handoffHttp, undefined);
   }
 });
+
+test('handoff HTTP metadata connects observed redirect outcomes without crossing a control boundary', () => {
+  for (const engine of ['cdp', 'juggler']) {
+    let state = 1;
+    const recorder = new DevToolsRecorder(() => state === 'readable' ? 'automation' : 'native-handoff', () => undefined,
+      undefined, undefined, [], () => state);
+    const record = engine === 'cdp' ? recorder.record.bind(recorder) : recorder.recordJuggler.bind(recorder);
+    const start = (id, method, extra) => {
+      const request = { method, url: 'https://secret.test/PRIVATE?credential=PRIVATE' };
+      record('Network.requestWillBeSent', { requestId: id, ...(engine === 'cdp' ? { request } : request), ...extra });
+    };
+    const status = (id, code) => record('Network.responseReceived', { requestId: id, status: code, response: { status: code } });
+    const redirect = (id, next) => {
+      if (engine === 'cdp') start(id, 'GET', { redirectResponse: { status: 303 } });
+      else {
+        status(id, 303);
+        start(next, 'GET', { redirectedFrom: id });
+      }
+    };
+    const next = engine === 'cdp' ? 'private-first' : 'private-next';
+    start('private-first', 'POST');
+    start('interleaved', 'GET');
+    redirect('private-first', next);
+    status('interleaved', 204);
+    status(next, 418);
+    start('crossing', 'POST');
+    state = 'stopped';
+    recorder.boundary();
+    state = 'readable';
+    recorder.boundary();
+    state = 2;
+    redirect('crossing', 'crossing-next');
+    status(engine === 'cdp' ? 'crossing' : 'crossing-next', 400);
+    state = 'readable';
+    const result = recorder.networkRows({}).handoffHttp;
+    assert.deepEqual(result.rows, [
+      { method: 'POST', status: 303 }, { method: 'GET', status: 204 }, { method: 'GET', status: 418 }, { method: 'GET', status: 400 },
+    ]);
+    assert.deepEqual(result.redirectChains, [[0, 2]]);
+    assert.equal(result.discarded, 1);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE|private-|secret.test/);
+
+    if (engine !== 'cdp') continue;
+    state = 3;
+    start('reattached', 'POST');
+    recorder.detach(undefined);
+    recorder.attach(undefined);
+    redirect('reattached');
+    status('reattached', 401);
+    state = 'readable';
+    const afterAttach = recorder.networkRows({}).handoffHttp;
+    assert.deepEqual(afterAttach.rows.at(-1), { method: 'GET', status: 401 });
+    assert.deepEqual(afterAttach.redirectChains, [[0, 2]]);
+    assert.equal(afterAttach.discarded, 2);
+  }
+});

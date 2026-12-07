@@ -13,6 +13,7 @@ import { camoufoxExecutable, connectionPaths } from '../../src/shared/paths.mjs'
 import { runInspectionScenarios } from './inspection-scenarios.mjs';
 
 process.env.WB_INSPECTION = '1';
+process.env.WB_HANDOFF_HTTP = '1';
 process.env.WB_MASK_FIELDS = 'account,x-customer';
 
 test('real Electron inspects masked traffic and cancels a delayed body on Stop', { timeout: 60000 }, async t => {
@@ -35,7 +36,7 @@ test('real Camoufox inspects masked traffic and cancels a delayed body on Stop',
   const paths = connectionPaths(root, channel);
   await mkdir(paths.directory, { recursive: true });
   await runInspectionScenarios({ engine: 'camoufox', root, directory: paths.analysis, driver: CamoufoxFrameDriver, bodyMethod: 'jugglerResponseBody',
-    createHost: () => new CamoufoxHost({ dataRoot: root, dataDir: paths.directory, channel, headless: true, enableRdp: true,
+    createHost: () => new CamoufoxHost({ dataRoot: root, dataDir: paths.directory, channel, enableRdp: true,
       executablePath: cfx.executablePath, camoufoxVersion: cfx.version, onRevokeConnection() {} }),
     control: (host, tabId, _url, action) => host.triggerControlBarAction(action, tabId),
   });

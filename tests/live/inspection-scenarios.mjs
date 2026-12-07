@@ -3,6 +3,7 @@ import { inspectionFixture, verifyInspection, verifySocketInspection, socketCana
 import { headerInspectionFixture, verifyHeaderInspection } from '../fixtures/inspection-headers.mjs';
 import { entityInspectionFixture, verifyEntityInspection } from '../fixtures/inspection-entities.mjs';
 import { protobufInspectionFixture, verifyProtobufInspection } from '../fixtures/inspection-protobuf.mjs';
+import { handoffHttpFixture } from '../fixtures/handoff-http.mjs';
 import { waitForAnalysis } from '../fixtures/analysis.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 
@@ -11,6 +12,7 @@ export async function runInspectionScenarios({ engine, root, createHost, control
   const headerFixture = await headerInspectionFixture();
   const entityFixture = await entityInspectionFixture();
   const protobufFixture = await protobufInspectionFixture(root);
+  const handoffFixture = await handoffHttpFixture();
   const host = createHost();
   const caller = { sessionId: 'inspection', callId: 'inspection', signal: new AbortController().signal, assertLive() {} };
   const browse = args => host.execute(args, caller);
@@ -30,6 +32,19 @@ export async function runInspectionScenarios({ engine, root, createHost, control
     const protobufTab = await browse({ action: 'open', url: protobufFixture.url + '/' });
     await verifyProtobufInspection(args => browse({ action: 'network', tabId: protobufTab.tabId, ...args }));
     await browse({ action: 'close_tab', tabId: protobufTab.tabId });
+    const { tabId: privateTab } = await browse({ action: 'open', url: handoffFixture.url });
+    await waitForAnalysis(() => handoffFixture.gates.size === 2, 'handoff fixture gates');
+    await browse({ action: 'handoff', tabId: privateTab });
+    handoffFixture.gates.get('/gate-first')();
+    await waitForAnalysis(() => handoffFixture.seen.has('/end-observed'), 'browser observed the final handoff response');
+    await control(host, privateTab, handoffFixture.url, 'resume');
+    const privateHistory = await waitForAnalysis(() => browse({ action: 'network', tabId: privateTab }).catch(() => false),
+      'read handoff metadata after return');
+    const metadata = privateHistory.handoffHttp;
+    assert.deepEqual(metadata?.redirectChains?.map(indices => indices.map(index => metadata.rows[index])),
+      [[{ method: 'POST', status: 303 }, { method: 'GET', status: 418 }]], JSON.stringify(privateHistory));
+    assert.doesNotMatch(JSON.stringify(privateHistory), /PRIVATE-/);
+    await browse({ action: 'close_tab', tabId: privateTab });
     const heldUrl = entityFixture.url + '/hold.html';
     const heldTab = await browse({ action: 'open', url: heldUrl });
     const heldNetwork = args => browse({ action: 'network', tabId: heldTab.tabId, ...args });
@@ -111,5 +126,6 @@ export async function runInspectionScenarios({ engine, root, createHost, control
     await headerFixture.close();
     await entityFixture.close();
     await protobufFixture.close();
+    await handoffFixture.close();
   }
 }

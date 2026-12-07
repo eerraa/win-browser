@@ -141,10 +141,12 @@ export class DevToolsRecorder {
   }
 
   attach(sessionId, type, replays = false, openInspectionStream) {
+    if (sessionId === undefined) this.#handoffHttp?.retire();
     return this.#cdp.attach(sessionId, type, replays, openInspectionStream);
   }
 
   detach(sessionId) {
+    if (sessionId === undefined) this.#handoffHttp?.retire();
     this.#cdp.detach(sessionId);
   }
 

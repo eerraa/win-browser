@@ -49,6 +49,7 @@ table. R11, R15, R16 and R20 have no steps here.
 ## R3 Handoff, Stop, resume, fail-closed
 
 - For opt-in HTTP metadata, update `handoffHttpPolicy`, both toolbar status paths and `HandoffHttp.boundary` together. Keep recording permissions out of MCP arguments.
+- Link redirect outcomes using the engine's previous request indicator in `HandoffHttp.record`. Retire pending associations on control changes and main CDP attachment changes. Export only indices into the retained metadata rows.
 
 - Electron control entry points are `E/control.mjs` `pause`, `handoff` and `resume`. The mode
   transitions and input tracking live in `E/presentation.mjs` (`beginDrain`, `enterNative`,
