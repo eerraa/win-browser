@@ -1622,7 +1622,8 @@ test('Camoufox #nav-bar uses Disconnect/연결 종료 with × window-close guida
     spawned[0].closed = true;
     spawned[0].exited = true;
     spawned[0].emit('close');
-    await new Promise(r => setTimeout(r, 30));
+    const untilReleased = Date.now() + 3000;
+    while (existsSync(lockPath) && Date.now() < untilReleased) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(existsSync(lockPath), false, 'default profile lock releases when last Firefox window exits');
 
     const second = await host.execute({ action: 'open', url: 'https://ac18.test/2' }, caller);

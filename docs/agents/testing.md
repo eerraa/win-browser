@@ -27,6 +27,7 @@ procedure changes.
 - The `inspection-masks` unit sets exact-name registration masks before importing the recorder projection modules.
 - The shared RPC tests use the production endpoint. On Unix they also check directory ownership, mode, address length and removal of the socket on close.
 - Linux candidate layout uses `WB_PACKAGE_DIR=<absolute package> node --test tests/package/layout.test.mjs`.
+- AC18 checks the default profile lock disappears after a confirmed process exit and is reacquired on reopen. The filesystem release is asynchronous.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the
   high-bit scan fixture; it never raises a prompt or injects a key.
