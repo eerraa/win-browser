@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { fixtureSource, sendFixture } from '../../src/browser/camoufox/fixture-replay.mjs';
 import { FixtureTraffic } from '../../src/browser/camoufox/fixture-traffic.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -2011,4 +2012,52 @@ test('ending a fixture caller retires an unresolved breakpoint even after its ar
   assert.equal(mark.outcome, 'cancelled');
   assert.deepEqual(sent, ['Network.setRequestInterception']);
   assert.equal(fences.length, 2);
+});
+
+test('fixture read attribution requires the dispatched method and marker; only an original GET can be a source', () => {
+  const endpoint = new URL('http://127.0.0.1:8080/sample');
+  const page = { profile: { temporary: true }, presentation: { mode: 'automation' }, fixtureEpoch: 3,
+    driver: { rootFrameId: 'root', rootFrame: () => ({ origin: endpoint.origin }) } };
+  const params = { method: 'HEAD', url: endpoint.href, frameId: 'root', cause: 'TYPE_FETCH' };
+  assert.equal(fixtureSource(page, params, endpoint), undefined);
+  assert.deepEqual(fixtureSource(page, { ...params, method: 'GET' }, endpoint), { fixtureEpoch: 3 });
+  const headers = [{ name: 'X-WB-Fixture-Read', value: 'test-read' }];
+  page.fixtureSend = { token: 'test-read', method: 'HEAD', from: 'n2', seen: false };
+  assert.equal(fixtureSource(page, { ...params, method: 'GET', headers }, endpoint), undefined);
+  assert.equal(fixtureSource(page, { ...params, headers: [{ ...headers[0], value: 'different' }] }, endpoint), undefined);
+  assert.deepEqual(fixtureSource(page, { ...params, headers }, endpoint), { replayOf: 'n2' });
+  assert.equal(fixtureSource(page, { ...params, headers }, endpoint), undefined);
+});
+
+test('an interrupted fixture metadata read spends its source only once dispatch starts', async () => {
+  const endpoint = new URL('http://127.0.0.1:8080/sample');
+  const caller = { signal: new AbortController().signal };
+  const args = { tabId: 't1', from: 'n1', method: 'HEAD', accept: 'text/plain' };
+  const frame = { origin: endpoint.origin, frameId: 'root' };
+  let stopBeforeDispatch = true, dispatched = 0;
+  const page = { id: 't1', profile: { temporary: true }, presentation: { mode: 'automation' },
+    devtools: { assertFixtureSource() {} }, driver: {
+      rootFrame: () => frame, evaluationContext: async () => ({ frame, contextId: 'fixture' }),
+      async evaluateUser(_frame, _context, _expression, _world, onDispatch) {
+        if (stopBeforeDispatch) page.paused = 'explicit-stop';
+        onDispatch();
+        dispatched++;
+        page.paused = 'explicit-stop';
+        return 200;
+      },
+    } };
+  const registry = { pages: new Map([[page.id, page]]),
+    owned() { if (page.paused) throw Object.assign(new Error('Stopped'), { code: 'AUTOMATION_PAUSED' }); },
+    connection: { queue: { run: (_key, run, signal) => run(signal) }, observation: { assertNoSensitive() {} } } };
+  const send = () => sendFixture(page, args, caller, caller.signal, registry, endpoint);
+  await assert.rejects(send(), { code: 'AUTOMATION_PAUSED' });
+  assert.equal(page.fixtureReads.size, 0);
+  assert.equal(dispatched, 0);
+  page.paused = null;
+  stopBeforeDispatch = false;
+  await assert.rejects(send(), { code: 'TRAFFIC_UNCERTAIN', replaySafe: false });
+  assert.equal(page.fixtureReads.size, 1);
+  page.paused = null;
+  await assert.rejects(send(), { code: 'TRAFFIC_SPENT' });
+  assert.equal(dispatched, 1);
 });

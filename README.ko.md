@@ -168,7 +168,7 @@ Camoufox 등록에 `WB_TRAFFIC_FIXTURE`를 지정합니다. 값은 `http://127.0
 
 다운로드 한 건을 제한하려면 `effect:"throttle"`과 `bytesPerSecond`(16384~16777216)를 지정합니다. 같은 탭의 다른 요청은 원래 속도를 유지합니다.
 
-공개 테스트 응답에 서버가 `X-WB-Fixture-Data: replayable`을 보낸 경우 `traffic`에 `{"action":"send","tabId":"t1","from":"n2","accept":"application/json"}`을 보내면 인증 정보 없이 GET 한 건을 전송합니다. 새 기록의 `replayOf`가 출처를 가리킵니다.
+공개 테스트 응답에 서버가 `X-WB-Fixture-Data: replayable`을 보낸 경우 `traffic`에 `{"action":"send","tabId":"t1","from":"n2","accept":"application/json"}`을 보내면 인증 정보 없이 GET 한 건을 전송합니다. 응답 본문 없이 상태를 확인하려면 `"method":"HEAD"`를 추가합니다. 이때 원래 응답의 `Allow` 헤더에 `HEAD`가 있어야 합니다. GET과 HEAD 중 하나를 보내면 해당 기록의 사용 기회가 소진됩니다. 새 기록의 `replayOf`가 출처를 가리킵니다.
 
 ## DevTools 분석 켜기
 

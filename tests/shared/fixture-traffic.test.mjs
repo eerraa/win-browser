@@ -12,6 +12,15 @@ test('only an operator-selected loopback data endpoint admits bounded fixture op
   }
   const arm = { action: 'arm', tabId: 't1', body: 'data' };
   assert.equal(validateTraffic(arm).effect, 'fulfill');
+  const send = { action: 'send', tabId: 't1', from: 'n1' };
+  assert.equal(validateTraffic(send).method, 'GET');
+  assert.equal(validateTraffic({ ...send, method: 'HEAD' }).method, 'HEAD');
+  for (const method of ['POST', 'PUT', 'head', '', null]) {
+    assert.throws(() => validateTraffic({ ...send, method }), { code: 'INVALID_ARGUMENT' });
+  }
+  assert.throws(() => validateTraffic({ ...arm, method: 'HEAD' }), { code: 'INVALID_ARGUMENT' });
+  assert.throws(() => validateTraffic({ action: 'resolve', tabId: 't1', ruleId: 'rule1', effect: 'continue', method: 'HEAD' }),
+    { code: 'INVALID_ARGUMENT' });
   for (const args of [{ ...arm, endpoint }, { ...arm, headers: {} }, { ...arm, status: 302 },
     { ...arm, body: '한'.repeat(3000) }, { ...arm, mime: 'text/html' }, { ...arm, mime: 'application/json' },
     { ...arm, effect: 'break' }, { action: 'resolve', tabId: 't1', ruleId: 'rule1', effect: 'delay' },

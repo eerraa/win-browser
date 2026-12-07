@@ -96,6 +96,7 @@ async function plainClient(t, context) {
 
 test('packaged fixture traffic stays opt-in and confined to one temporary tab', { timeout: 60000 }, async t => {
   const site = await trafficFixture();
+  site.enableHead();
   t.after(() => site.close());
   const context = await connectionEnvironment(t);
   context.env.WB_TRAFFIC_FIXTURE = site.endpoint.href;
@@ -132,7 +133,15 @@ test('packaged fixture traffic stays opt-in and confined to one temporary tab', 
   const otherId = tabOf(other);
   const original = dataOf(await connection.call({ action: 'network', tabId: otherId })).rows.find(row => row.u.endsWith('/sample'));
   const send = { action: 'send', tabId: otherId, from: original.id, accept: 'application/json' };
-  assert.equal(dataOf(await traffic(send)).replayOf, original.id);
+  const metadata = dataOf(await traffic({ ...send, method: 'HEAD' }));
+  assert.equal(metadata.replayOf, original.id);
+  assert.equal(metadata.status, 200);
+  assert.deepEqual(site.lastRead, { method: 'HEAD', accept: 'application/json', hasCookie: false });
+  const recorded = dataOf(await connection.call({ action: 'network', tabId: otherId })).rows.find(row => row.replayOf === original.id);
+  assert.equal(recorded?.m, 'HEAD');
+  const unchanged = await connection.call({ action: 'observe', tabId: otherId, mode: 'full' });
+  assert.equal(unchanged.isError, false, textOf(unchanged));
+  assert.match(textOf(unchanged), /original sample/);
   assert.match(textOf(await traffic(send)), /TRAFFIC_SPENT/);
   assert.equal(site.received, 2);
   const throttle = dataOf(await traffic({ action: 'arm', effect: 'throttle', bytesPerSecond: 32768 }));

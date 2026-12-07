@@ -273,6 +273,7 @@ export class CamoufoxRecorder {
         statusText: clip(params.statusText, 100),
         mt: mt || entry.mt,
         fixtureReplayable: entry.fixtureEpoch !== undefined && header(headers, 'x-wb-fixture-data') === 'replayable',
+        fixtureAllowsHead: entry.fixtureEpoch !== undefined && (header(headers, 'allow') ?? '').split(',').some(method => method.trim() === 'HEAD'),
         resHeaders: redactHeaders(headers),
         correlation: mergeCorrelation(entry.correlation, 'response', headers),
         c: params.fromServiceWorker ? 'sw' : params.fromCache ? 'cache' : entry.c,

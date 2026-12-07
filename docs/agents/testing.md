@@ -12,12 +12,13 @@ procedure changes.
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
 | `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 44 | `node_modules` | no |
-| `npm run test:browser` | the 15 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 265 | `node_modules` | no |
+| `npm run test:browser` | the 15 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 267 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp`) | 3 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (15 files) | 21 (12 Electron, 9 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 30 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
 - The live fixture traffic test drops the cancellation acknowledgement at the RDP client and checks the failed and successful toolbar returns. The packaged fixture traffic test hands off a sibling tab while a request is held and checks the page result and fixture request count.
+- For fixture HEAD reads, compare the server’s method and receipt count with the browser record and the two linked snapshot records. Verify a GET without HEAD permission remains available for GET after a refused HEAD.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the
   high-bit scan fixture; it never raises a prompt or injects a key.

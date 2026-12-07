@@ -219,6 +219,9 @@ test('fixture traffic through the host marks only the synthetic response and exp
   assert.equal((await rows(b))[0].modifiedBy, undefined);
   const original = (await rows(b))[0];
   const send = () => host.traffic({ action: 'send', tabId: b.tabId, from: original.id, accept: 'application/json' }, caller);
+  const head = from => host.traffic({ action: 'send', tabId: b.tabId, from, method: 'HEAD' }, caller);
+  await assert.rejects(head(original.id), { code: 'TRAFFIC_SOURCE' });
+  assert.equal(site.received, 1);
   assert.equal((await send()).status, 200);
   assert.deepEqual(site.lastRead, { method: 'GET', accept: 'application/json', hasCookie: false });
   assert.equal((await rows(b)).at(-1).replayOf, original.id);
@@ -273,8 +276,25 @@ test('fixture traffic through the host marks only the synthetic response and exp
   await assert.rejects(traffic({ ...resolution, ruleId: stopped.ruleId }), { code: 'TRAFFIC_NOT_HELD' });
   const last = (await rows(a)).find(row => row.modifiedBy?.ruleId === stopped.ruleId);
   assert.equal(last?.modifiedBy.outcome, 'cancelled');
+  site.enableHead();
+  await read(b, 'original sample');
+  const publicGet = (await rows(b)).at(-1);
+  assert.equal(site.lastRead.method, 'GET');
+  assert.equal((await head(publicGet.id)).status, 200);
+  assert.deepEqual(site.lastRead, { method: 'HEAD', accept: 'text/plain', hasCookie: false });
+  const headerRead = (await rows(b)).at(-1);
+  assert.equal(headerRead.m, 'HEAD');
+  assert.equal(headerRead.replayOf, publicGet.id);
+  await assert.rejects(head(headerRead.id), { code: 'TRAFFIC_SOURCE' });
+  await assert.rejects(host.traffic({ action: 'send', tabId: b.tabId, from: publicGet.id }, caller), { code: 'TRAFFIC_SPENT' });
+  const snapshot = await snapshotRows(b);
+  const headerEvidence = snapshot.find(row => row.method === 'HEAD');
+  assert.equal(headerEvidence?.state, 'done');
+  assert.equal(snapshot.find(row => row.id === headerEvidence.replayOf)?.method, 'GET');
+  const unchanged = await browse({ action: 'observe', tabId: b.tabId, mode: 'full' });
+  assert.match(unchanged.text, /original sample/);
   await browse({ action: 'handoff', tabId: a.tabId });
-  assert.equal(site.received, 5);
+  assert.equal(site.received, 7);
 });
 
 test('registered fixture bandwidth limits only the selected data request', { timeout: 45000 }, async t => {

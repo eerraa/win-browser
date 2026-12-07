@@ -15,11 +15,12 @@ export function fixtureEndpoint(env = process.env) {
 const effects = ['fulfill', 'close', 'delay', 'break', 'throttle'];
 export const trafficTool = {
   name: 'traffic',
-  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A breakpoint signals its ruleId; resolve once to continue, close or fulfill. Stop and handoff discard rules and cancel held requests. Read modifiedBy in browse network. Send one credential-free GET from an eligible network record using from and optional accept; the fixture response must have opted in with X-WB-Fixture-Data: replayable.',
+  description: 'Control one GET fetch/XHR of the registered loopback fixture in a temporary Camoufox tab. Arm one effect for 30 seconds. A breakpoint signals its ruleId; resolve once to continue, close or fulfill. Stop and handoff discard rules and cancel held requests. Read modifiedBy in browse network. Send one credential-free read from an original GET marked X-WB-Fixture-Data: replayable. GET is the default. HEAD reads metadata when the original response also listed HEAD in Allow. Both methods spend the same source.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'tabId'],
     properties: { action: { type: 'string', enum: ['arm', 'resolve', 'disarm', 'send'] }, tabId: { type: 'string' },
       effect: { type: 'string', enum: [...effects, 'continue'] }, ruleId: { type: 'string' },
       from: { type: 'string' }, accept: { type: 'string', enum: ['text/plain', 'application/json'] },
+      method: { type: 'string', enum: ['GET', 'HEAD'] },
       bytesPerSecond: { type: 'integer', minimum: 16384, maximum: 16777216 },
       delayMs: { type: 'integer', minimum: 1, maximum: 3000 },
       body: { type: 'string', maxLength: 8192 }, mime: { type: 'string', enum: ['text/plain', 'application/json'] },
@@ -33,11 +34,13 @@ export function validateTraffic(args) {
   const allowed = new Set(['action', 'tabId']);
   const result = { action, tabId };
   if (action === 'send') {
-    const { from, accept = 'text/plain' } = args;
+    const { from, accept = 'text/plain', method = 'GET' } = args;
+    if (!['GET', 'HEAD'].includes(method)) invalid();
     if (typeof from !== 'string' || !/^n[1-9]\d*$/.test(from) || !['text/plain', 'application/json'].includes(accept)) invalid();
     allowed.add('from');
     allowed.add('accept');
-    Object.assign(result, { from, accept });
+    allowed.add('method');
+    Object.assign(result, { from, accept, method });
   } else if (action !== 'disarm') {
     const effect = args.effect ?? (action === 'arm' ? 'fulfill' : undefined);
     if (action === 'resolve') {

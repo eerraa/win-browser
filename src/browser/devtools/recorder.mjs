@@ -332,13 +332,14 @@ export class DevToolsRecorder {
     }
   }
 
-  assertFixtureSource(id, epoch) {
+  assertFixtureSource(id, epoch, method) {
     const entry = this.#entry(id);
     if (!entry.fixtureReplayable || entry.fixtureEpoch !== epoch || entry.replayOf || entry.modifiedBy || entry.st !== 'done'
       || entry.c || entry.redirectTo || entry.redirectFrom || this.#frozen.has(entry.key)
       || this.#requests.get(entry.key) !== entry || this.#windows.holds(entry.wall)) {
       fail('TRAFFIC_SOURCE', 'Expected an original completed, public, replay-enabled fixture read from this document');
     }
+    if (method === 'HEAD' && !entry.fixtureAllowsHead) fail('TRAFFIC_SOURCE', 'The original fixture response must list HEAD in Allow');
   }
 
   detail(id) {
