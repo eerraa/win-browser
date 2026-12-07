@@ -16,6 +16,7 @@ host registration or notice section changes.
 | Camoufox (default engine) | 158.0.1-beta.41 (Firefox 158, MPL-2.0); Windows ZIP size and SHA-256 in `asset`, Linux x86_64 in `platformAssets.linux-x64` | `third_party/camoufox/provenance.json`; asserted in `tests/package/layout.test.mjs` |
 | Electron (Node runtime and WebHID/WebUSB engine) | 44.9.1 | `package.json` `devDependencies`, `allowScripts` |
 | esbuild | 0.28.2 | `package.json` `devDependencies`, `allowScripts` |
+| SAZ ZIP reader | `@zip.js/zip.js` 2.25.1, native streams in process | `package.json`, `licenses/npm-packages.json` |
 | MCP SDK (bundled, patched) | 1.32.1 | `package.json` `dependencies`; `scripts/sdk-adapter.mjs`; asserted in `tests/package/layout.test.mjs` |
 | Mixdog fork point (not tracked) | 1.3.4 at `968ee08965e75c3fa1999ab8d18d20e45229fc89` | `third_party/mixdog/provenance.json` `forkPoint` |
 | Native compiler | MinGW-w64 `g++` on PATH; not pinned, so rebuilds are not byte-identical | package `licenses/native/provenance.json` |

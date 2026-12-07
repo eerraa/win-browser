@@ -28,7 +28,7 @@ const catalog = Object.freeze({
   compare: 'Compare two HTTP records. With caseId the records may come from different tabs and sessions, and scope:"snapshots" compares two whole snapshots.',
   source: 'Read the frozen mapping status and positions for a stackFrame from console detail. contextLines adds a masked excerpt when the map has one.',
   case: 'op:"open" starts an incident case, op:"view" lists its evidence and gaps. With text, view searches the masked snapshots, attachments, operator lines and results. Use mark with id and optional text to annotate HTTP evidence, or unmark to remove it. op:"close" releases the case.',
-  attach: 'Add evidence to a case: snapshotId, view (text of the last observed page), report (what the user said), har (analysis-inbox/<slug>.har), operatorLog (analysis-inbox/<slug>.jsonl) or scenario (analysis-scenarios/<slug>.json).',
+  attach: 'Add evidence to a case: snapshotId, view (text of the last observed page), report (what the user said), har or saz (analysis-inbox/<slug>.har or .saz), operatorLog (analysis-inbox/<slug>.jsonl) or scenario (analysis-scenarios/<slug>.json).',
   correlate: 'Link a case anchor to browser records and operator log lines by request ID and time, and state per layer what was found and what is missing.',
   reproduce: 'Judge the reproduction attempts of the case scenario: baseline, fault and fixed.',
 });
@@ -104,6 +104,7 @@ const branches = [
   branch('attach', { caseId, view }, ['caseId', 'view']),
   branch('attach', { caseId, report: userReport }, ['caseId', 'report']),
   branch('attach', { caseId, har: slug }, ['caseId', 'har']),
+  branch('attach', { caseId, saz: slug }, ['caseId', 'saz']),
   branch('attach', { caseId, operatorLog: slug }, ['caseId', 'operatorLog']),
   branch('attach', { caseId, scenario: slug }, ['caseId', 'scenario']),
   branch('correlate', { caseId, anchor: id, clockSkewMs: int(0, 600000) }, ['caseId']),

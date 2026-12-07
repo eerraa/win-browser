@@ -7,6 +7,7 @@ import { summarize } from '../../shared/analysis/case-report.mjs';
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { COMPARE_ALGORITHM, compareSnapshots, snapshotIndex } from '../../shared/analysis/compare.mjs';
 import { comparableRecord, consoleDetail, containsEvidence, matchesFilter, shape } from './investigation.mjs';
+import { importSaz } from './saz-import.mjs';
 import { importHar } from './har-import.mjs';
 import { readOperatorFile } from './operator-files.mjs';
 import { redactClip, redactInvestigationText, redactText } from '../common/redact.mjs';
@@ -342,7 +343,7 @@ export class Cases {
     }
     if (args.view) return this.#attachView(c, owned, args.view);
     if (args.report) return this.#attachReport(c, args.report);
-    if (args.har) return await this.#attachHar(c, args.har);
+    if (args.har || args.saz) return await this.#attachArchive(c, args.har ? 'har' : 'saz', args.har ?? args.saz);
     if (args.operatorLog) return await this.#attachLog(c, args.operatorLog);
     return await this.#attachScenario(c, args.scenario);
   }
@@ -390,27 +391,28 @@ export class Cases {
     return { caseId: c.id, id, fields };
   }
 
-  async #operatorFile(directory, name, maxBytes) {
+  async #operatorFile(directory, name, maxBytes, binary = false) {
     if (!this.dataRoot) fail('OPERATOR_FILE_UNAVAILABLE', 'No data root is configured', { requestedInputDispatched: false });
     const file = await readOperatorFile(path.resolve(this.dataRoot, directory), name, maxBytes);
     if (file.status === 'over-limit') fail('ANALYSIS_LIMIT', 'The operator file exceeds its size limit');
     if (!file.input) fail('OPERATOR_FILE_UNAVAILABLE', `Place a regular file at ${directory}/${name} under the data root`);
+    if (binary) return file;
     try { return { input: file.input, text: decode(file.input) }; }
     catch { fail('OPERATOR_FILE_INVALID', 'The operator file is not UTF-8'); }
   }
 
-  async #attachHar(c, slug) {
-    const { input, text } = await this.#operatorFile('analysis-inbox', slug + '.har', C.operatorBytes);
-    if (this.#cases.get(c.id) !== c) fail('CASE_UNAVAILABLE', 'The case closed during HAR import');
+  async #attachArchive(c, format, slug) {
+    const { input, text } = await this.#operatorFile('analysis-inbox', slug + '.' + format, C.operatorBytes, format === 'saz');
+    const rows = format === 'saz' ? await importSaz(input) : importHar(text);
+    if (this.#cases.get(c.id) !== c) fail('CASE_UNAVAILABLE', 'The case closed during archive import');
     const fileDigest = sha256(input);
-    const existing = [...c.records.values()].filter(record => record.kind === 'har-entry');
+    const existing = [...c.records.values()].filter(record => ['har-entry', 'saz-entry'].includes(record.kind));
     const prior = existing.filter(record => record.fileDigest === fileDigest);
     if (prior.length) return { caseId: c.id, fileDigest, ids: prior.map(record => record.id) };
-    const rows = importHar(text);
-    if (rows.length + existing.length > C.harEntries) fail('ANALYSIS_LIMIT', 'The HAR entries exceed the case limit');
+    if (rows.length + existing.length > C.harEntries) fail('ANALYSIS_LIMIT', 'The archived HTTP entries exceed the case limit');
     const ids = rows.map(({ index, fields }) => {
       const id = this.#id(c, 'h');
-      c.records.set(id, { id, kind: 'har-entry', source: 'operator-supplied', layer: 'operator', slug, fileDigest, index, fields });
+      c.records.set(id, { id, kind: format + '-entry', source: 'operator-supplied', layer: 'operator', slug, fileDigest, index, fields });
       return id;
     });
     return { caseId: c.id, fileDigest, ids };

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { sessionArchive } from '../fixtures/session-archive.mjs';
 import { AnalysisExporter } from '../../src/browser/analysis/export.mjs';
 import { Cases } from '../../src/browser/analysis/cases.mjs';
 import { DevToolsRecorder } from '../../src/browser/devtools/recorder.mjs';
@@ -328,5 +329,34 @@ test('HAR import keeps archive attribution, statuses and known sizes and never f
   assert.equal(publication.report.evidence[0].fileDigest, imported.fileDigest);
   assert.deepEqual(publication.harRows, []);
   await save(Array(101).fill(entry));
+  await assert.rejects(attach(), { code: 'ANALYSIS_LIMIT' });
+});
+
+test('SAZ sessions preserve file identity and partial pairs, reject ambiguous archives and never expose payloads', async t => {
+  const root = await dataRoot(t);
+  const h = harness(root);
+  const { caseId } = h.call({ action: 'case', op: 'open', title: 'External sessions' });
+  const file = path.join(root, 'analysis-inbox', 'sample.saz');
+  const attach = () => h.call({ action: 'attach', caseId, saz: 'sample' });
+  const req = 'POST https://example.invalid/cart?token=CANARY HTTP/1.1\r\nAuthorization: CANARY\r\n\r\nCANARY';
+  const sessions = { 'raw/07_s.txt': 'HTTP/1.1 409 Conflict\r\nSet-Cookie: CANARY\r\n\r\nCANARY',
+    'raw/07_c.txt': req, 'raw/8_c.txt': 'GET /relative?key=CANARY HTTP/1.1\r\nHost: CANARY\r\n\r\n' };
+  await writeFile(file, await sessionArchive({ ...sessions, 'raw/7_c.txt': req }));
+  await assert.rejects(attach(), { code: 'OPERATOR_FILE_INVALID' });
+  await writeFile(file, await sessionArchive(sessions, { password: 'synthetic' }));
+  await assert.rejects(attach(), { code: 'OPERATOR_FILE_INVALID' });
+  assert.equal(h.call({ action: 'case', op: 'view', caseId }).records.length, 0);
+  await writeFile(file, await sessionArchive(sessions));
+  const imported = await attach();
+  assert.deepEqual(await attach(), imported);
+  const rows = imported.ids.map(id => h.call({ action: 'get', caseId, id }));
+  assert.deepEqual(rows.map(row => [row.index, row.fields]), [
+    [7, { method: 'POST', url: 'https://example.invalid/cart', status: 409 }],
+    [8, { method: 'GET', url: null, path: '/relative', status: null }],
+  ]);
+  assert.equal(rows[0].source, 'operator-supplied');
+  assert.equal(rows[0].fileDigest, imported.fileDigest);
+  assert.doesNotMatch(JSON.stringify(rows), /CANARY/);
+  await writeFile(file, await sessionArchive({ 'raw/1_c.txt': req + ' '.repeat(8 * 1024 * 1024) }));
   await assert.rejects(attach(), { code: 'ANALYSIS_LIMIT' });
 });

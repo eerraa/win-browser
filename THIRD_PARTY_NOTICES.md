@@ -78,6 +78,10 @@ The SDK's `sourceMappingURL` comments are removed while bundling to avoid
 chaining incomplete published TypeScript maps. The distribution map embeds the
 actual JavaScript inputs, including the adapted protocol implementation.
 
+## Session archives
+
+`@zip.js/zip.js` 2.25.1 by Gildas Lormeau is distributed under BSD-3-Clause. Its license is included under `licenses/npm/@zip.js__zip.js/`. The bundled module source map includes the original module notices.
+
 ## Native helpers
 
 The independent native sources (`bridge.cpp`, `consent.cpp`) are included under

@@ -13,6 +13,7 @@ import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
+import { sessionArchive } from '../fixtures/session-archive.mjs';
 import { inspectionFixture, verifyInspection } from '../fixtures/inspection.mjs';
 import { analysisFixture, readBundle, waitForAnalysis } from '../fixtures/analysis.mjs';
 import { trafficFixture } from '../fixtures/traffic.mjs';
@@ -641,6 +642,15 @@ test('packaged incident cases publish a verified report that another connection 
   assert.equal(dataOf(refused).code, 'FINDING_INVALID');
   await writeFile(path.join(context.directory, 'analysis-inbox', 'archived.har'), JSON.stringify({ log: { version: '1.2',
     entries: [{ request: { method: 'GET', url: 'https://archive.invalid/orders?token=PRIVATE-HAR' }, response: { status: 503 } }] } }));
+  await writeFile(path.join(context.directory, 'analysis-inbox', 'external.saz'), await sessionArchive({
+    'raw/2_c.txt': 'GET https://archive.invalid/sample?q=PRIVATE-SAZ HTTP/1.1\r\n\r\n',
+    'raw/2_s.txt': 'HTTP/1.1 404 Not Found\r\n\r\nPRIVATE-SAZ',
+  }));
+  const session = await analyze(connection, { action: 'attach', caseId, saz: 'external' });
+  const archived = await analyze(connection, { action: 'get', caseId, id: session.ids[0] });
+  assert.deepEqual(archived.fields, { method: 'GET', url: 'https://archive.invalid/sample', status: 404 });
+  assert.equal(archived.index, 2);
+  assert.doesNotMatch(JSON.stringify(archived), /PRIVATE-SAZ/);
   const archive = await analyze(connection, { action: 'attach', caseId, har: 'archived' });
   const imported = await analyze(connection, { action: 'get', caseId, id: archive.ids[0] });
   assert.equal(imported.source, 'operator-supplied');
