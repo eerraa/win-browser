@@ -37,11 +37,9 @@ export class FixtureTraffic {
           if (effect === 'edit') fail('TRAFFIC_UNCERTAIN', 'Fixture edit or release is unconfirmed', { replaySafe: false });
           throw error;
         }
-        if (effect === 'edit' && ['released', 'declined', 'withdrawn'].includes(rule.mark.outcome)) {
-          fail('TRAFFIC_EDIT_DECLINED', 'The fixture did not accept the requested edits');
-        }
         if (rule.mark.outcome === 'uncertain') fail('TRAFFIC_UNCERTAIN', 'Original response disposition is unconfirmed', { replaySafe: false });
-        return { tabId: page.id, ruleId: rule.id, outcome: rule.mark.outcome };
+        return { tabId: page.id, ruleId: rule.id, outcome: rule.mark.outcome,
+          ...(effect === 'edit' ? { disposition: 'executed', replaySafe: false } : {}) };
       }
       if (args.effect === 'edit') fail('INVALID_ARGUMENT', 'An edit requires a held original response');
       await this.#resolve(page, rule, args);
@@ -114,6 +112,7 @@ export class FixtureTraffic {
         rule.pendingEdit = null;
         if (apply && !page.closed) {
           rule.mark.edits = Object.keys(apply).join(',');
+          if (apply.sampleCookie) rule.mark.requestedSampleCookie = apply.sampleCookie;
           if (apply.status !== undefined) rule.mark.requestedStatus = apply.status;
           if (apply.body !== undefined) rule.mark.bodyBytes = Buffer.byteLength(apply.body);
           rule.mark.outcome = 'dispatched';

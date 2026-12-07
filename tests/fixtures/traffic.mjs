@@ -3,7 +3,7 @@ import { once } from 'node:events';
 
 export async function trafficFixture() {
   let received = 0, deliveries = 0, lastRead;
-  let lastLanguage;
+  let lastLanguage, sendUnrelatedCookie = false;
   let allowHead = false;
   let responseBreakStatus, editable = false, fixedLength = false;
   const server = http.createServer((req, res) => {
@@ -31,7 +31,8 @@ export async function trafficFixture() {
         res.setHeader('X-WB-Fixture-Edit', 'data-v1');
         res.setHeader('X-WB-Fixture-Label', 'original');
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Set-Cookie', 'wb_fixture_sample=baseline; Path=/sample; SameSite=Strict; HttpOnly');
+        res.setHeader('Set-Cookie', sendUnrelatedCookie ? 'wb_other=canary; Path=/sample; HttpOnly'
+          : 'wb_fixture_sample=baseline; Path=/sample; SameSite=Strict; HttpOnly');
         if (fixedLength) res.setHeader('Content-Length', String(Buffer.byteLength('original sample')));
         else res.setHeader('Transfer-Encoding', 'chunked');
       }
@@ -64,6 +65,7 @@ export async function trafficFixture() {
   return { origin, endpoint: new URL('/sample', origin), get received() { return received; }, get deliveries() { return deliveries; },
     get lastLanguage() { return lastLanguage; },
     get lastRead() { return lastRead; },
+    useUnrelatedCookie(enabled) { sendUnrelatedCookie = enabled; },
     enableHead() { allowHead = true; },
     enableEdit(fixed = false) { editable = true; fixedLength = fixed; },
     enableResponseBreak(status = 200) { responseBreakStatus = status; },

@@ -269,13 +269,25 @@ test('packaged response breakpoint holds the original headers and releases once 
   assert.equal(dataOf(await traffic(edit)).outcome, 'edited');
   await observe('202 / alternate / 수정된 sample / alternate');
   assert.match(textOf(await traffic(edit)), /TRAFFIC_NOT_HELD/);
-  const frozen = await analyze({ action: 'snapshot', tabId });
+  const frozen = await analyze({ action: 'snapshot', tabId, bodies: true });
   const evidence = await analyze({ action: 'list', snapshotId: frozen.snapshotId, kind: 'network', filter: { path: '/sample' } });
   const record = evidence.rows.find(row => row.modifiedBy?.ruleId === editing);
   assert.equal(record?.status, 503);
   assert.deepEqual(record.modifiedBy, { effect: 'break', phase: 'response', ruleId: editing, outcome: 'edited',
-    edits: 'status,body,label,sampleCookie', requestedStatus: 202, bodyBytes: Buffer.byteLength(edit.body) });
+    edits: 'status,body,label,sampleCookie', requestedStatus: 202, bodyBytes: Buffer.byteLength(edit.body),
+    requestedSampleCookie: 'alternate' });
+  const detail = await analyze({ action: 'get', snapshotId: frozen.snapshotId, id: record.id, view: 'detail' });
+  assert.equal(detail.id, record.id);
+  assert.equal(detail.errorSignals?.excerpt, undefined);
   assert.equal(site.received, 4);
+  site.enableEdit(true);
+  const fixed = await hold(5);
+  const declined = dataOf(await traffic({ ...edit, ruleId: fixed }));
+  assert.equal(declined.outcome, 'declined');
+  assert.equal(declined.disposition, 'executed');
+  assert.equal(declined.replaySafe, false);
+  await observe('503 / original / original sample / baseline');
+  assert.equal(site.received, 5);
 });
 
 for (const engine of ['camoufox', 'electron']) {

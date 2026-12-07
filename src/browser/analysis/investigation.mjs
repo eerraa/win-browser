@@ -49,6 +49,10 @@ async function recordedBody(page, row, signal, check, read) {
 async function freezeBodies(page, rows, signal, check) {
   for (const row of rows) {
     if (row.method === 'HEAD' || [101, 204, 205, 304].includes(row.status)) continue;
+    if (row.modifiedBy?.edits?.split(',').includes('body') && !['declined', 'released'].includes(row.modifiedBy.outcome)) {
+      if (jsonType(row.type)) row.responseJson = { omitted: 'fixture-body-edit' };
+      continue;
+    }
     const failed = Number.isInteger(row.status) && row.status >= 400;
     if (jsonType(row.type)) {
       const { codes, ...json } = await recordedBody(page, row, signal, check,

@@ -354,8 +354,9 @@ test('fixture traffic through the host marks only the synthetic response and exp
   const evidence = (await snapshotRows(a)).find(row => row.modifiedBy?.ruleId === ruleId);
   assert.deepEqual(evidence?.modifiedBy, { ruleId, effect: 'break', phase: 'response', outcome: 'released' });
   const declined = await holdResponse();
-  await assert.rejects(traffic({ action: 'resolve', ruleId: declined, effect: 'edit', label: 'alternate' }),
-    { code: 'TRAFFIC_EDIT_DECLINED' });
+  const refusal = await traffic({ action: 'resolve', ruleId: declined, effect: 'edit', label: 'alternate' });
+  assert.equal(refusal.outcome, 'declined');
+  assert.equal(refusal.replaySafe, false);
   assert.match((await originalResult()).text, /original sample/);
   site.enableEdit();
   const stoppedResponse = await holdResponse();
@@ -386,6 +387,9 @@ test('fixture traffic through the host marks only the synthetic response and exp
   await assert.rejects(traffic({ action: 'resolve', ruleId: lost, effect: 'edit', label: 'lost-ack' }),
     { code: 'TRAFFIC_UNCERTAIN', replaySafe: false });
   await assert.rejects(traffic({ action: 'resolve', ruleId: lost, effect: 'edit', label: 'again' }), { code: 'TRAFFIC_NOT_HELD' });
+  const uncertain = (await snapshotRows(a)).find(row => row.modifiedBy?.ruleId === lost);
+  assert.equal(uncertain?.modifiedBy.outcome, 'uncertain');
+  assert.equal(uncertain.modifiedBy.edits, 'label');
   loseCancellationAck = false;
   await traffic({ action: 'disarm' });
   assert.equal((await snapshotRows(a)).find(row => row.modifiedBy?.ruleId === lost).modifiedBy.outcome, 'edited');
@@ -393,16 +397,22 @@ test('fixture traffic through the host marks only the synthetic response and exp
   assert.match(recovered.text, /200 \/ lost-ack \/ original sample \/ baseline/);
   site.enableEdit(true);
   const fixed = await holdResponse();
-  await assert.rejects(traffic({ action: 'resolve', ruleId: fixed, effect: 'edit', body: 'too short', label: 'unused' }),
-    { code: 'TRAFFIC_EDIT_DECLINED' });
+  assert.equal((await traffic({ action: 'resolve', ruleId: fixed, effect: 'edit', body: 'too short', label: 'unused' })).outcome, 'declined');
   assert.match((await originalResult()).text, /200 \/ original \/ original sample \/ baseline/);
   assert.equal((await rows(a)).find(row => row.modifiedBy?.ruleId === fixed)?.modifiedBy.outcome, 'declined');
   const equalLength = await holdResponse();
   assert.equal((await traffic({ action: 'resolve', ruleId: equalLength, effect: 'edit', body: 'modified sample' })).outcome, 'edited');
   const fixedResult = await browse({ action: 'observe', tabId: a.tabId, mode: 'full', wait: { text: 'modified sample' } });
   assert.match(fixedResult.text, /200 \/ original \/ modified sample \/ baseline/);
+  for (const setUnrelatedCookie of [true, false]) {
+    site.useUnrelatedCookie(setUnrelatedCookie);
+    const protectedRule = await holdResponse();
+    const result = await traffic({ action: 'resolve', ruleId: protectedRule, effect: 'edit', label: 'unused', sampleCookie: 'alternate' });
+    assert.equal(result.outcome, 'declined');
+    assert.match((await originalResult()).text, /200 \/ original \/ original sample/);
+  }
   await browse({ action: 'handoff', tabId: a.tabId });
-  assert.equal(site.received, 15);
+  assert.equal(site.received, 17);
 });
 
 test('registered fixture bandwidth limits only the selected data request', { timeout: 45000 }, async t => {

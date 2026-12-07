@@ -76,7 +76,7 @@ export async function cancelPageInterception(rdp, targetId, responseId = null, e
       try {
         response.disposition = response.edit(edit) ? 'edited' : 'declined';
       } catch {
-        try { response.held.cancel(Cr.NS_BINDING_ABORTED); } catch { responseClean = false; }
+        response.cancelBeforeRelease = true;
       }
     }
     try { response?.release(); } catch { responseClean = false; }
@@ -131,6 +131,7 @@ export async function watchFixtureResponse(rdp, targetId, requestId, endpoint, e
         const held = state.held;
         try {
           if (held && held.isPending()) {
+            if (state.cancelBeforeRelease) held.cancel(Cr.NS_BINDING_ABORTED);
             held.resume();
             network[receipt] = id;
             network[Symbol.for('win-browser.fixture-response-disposition')] = state.disposition;
