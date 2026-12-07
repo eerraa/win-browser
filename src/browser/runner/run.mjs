@@ -1,4 +1,5 @@
 import vm from 'node:vm';
+import { bounded } from '../../shared/async.mjs';
 import { RUN_BOUNDS } from '../../shared/contract.mjs';
 import { RUNNER_API_SOURCE } from './api.mjs';
 import { pauseStatus, RunnerBridge } from './bridge.mjs';
@@ -83,7 +84,7 @@ function interruption(tab) {
 }
 
 export async function runScript({ script, tabId, timeoutMs = RUN_LIMITS.defaultMs, execute, caller, createSandbox,
-  finalView = null, tabState = null, now = Date.now, watchMs = RUN_LIMITS.watchMs }) {
+  finalView = null, tabState = null, now = () => performance.now(), watchMs = RUN_LIMITS.watchMs }) {
   if (typeof script !== 'string' || !script.trim() || script.length > RUN_LIMITS.scriptChars) invalid(`script must be 1..${RUN_LIMITS.scriptChars} characters`);
   if (!Number.isInteger(timeoutMs) || timeoutMs < RUN_LIMITS.minMs || timeoutMs > RUN_LIMITS.maxMs) invalid(`timeoutMs must be ${RUN_LIMITS.minMs}..${RUN_LIMITS.maxMs}`);
   caller.assertLive();
@@ -205,12 +206,16 @@ export async function runScript({ script, tabId, timeoutMs = RUN_LIMITS.defaultM
   const views = [];
   if (finalView && !caller.signal.aborted) {
     const budget = Math.max(0, Math.min(RUN_LIMITS.finalMs, RUN_LIMITS.callMs - (now() - started)));
-    const viewSignal = AbortSignal.any([caller.signal, AbortSignal.timeout(budget)]);
+    const viewDeadline = performance.now() + budget;
+    const viewController = new AbortController();
+    const viewSignal = AbortSignal.any([caller.signal, viewController.signal]);
     let left = RUN_LIMITS.viewTotalChars, index = 0;
     for (const touched of bridge.touched) {
-      if (index++ >= RUN_LIMITS.views || left <= 0 || viewSignal.aborted) { views.push(`-- ${touched} not shown: observe ${touched}`); continue; }
+      const remaining = Math.ceil(viewDeadline - performance.now());
+      if (index++ >= RUN_LIMITS.views || left <= 0 || viewSignal.aborted || remaining <= 0) { views.push(`-- ${touched} not shown: observe ${touched}`); continue; }
       try {
-        const text = clipLines(String(await finalView(touched, viewSignal) ?? ''), Math.min(RUN_LIMITS.viewChars, left), `observe ${touched}`);
+        const value = await bounded(finalView(touched, viewSignal), remaining, 'Final observation', viewSignal, () => viewController.abort());
+        const text = clipLines(String(value ?? ''), Math.min(RUN_LIMITS.viewChars, left), `observe ${touched}`);
         left -= text.length;
         views.push(`-- ${touched}`, text);
       } catch (error) {

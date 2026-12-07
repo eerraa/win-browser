@@ -34,6 +34,7 @@ procedure changes.
 - The shared RPC tests use the production endpoint. On Unix they also check directory ownership, mode, address length and removal of the socket on close.
 - Linux candidate layout uses `WB_PACKAGE_DIR=<absolute package> node --test tests/package/layout.test.mjs`.
 - On both platforms the Electron fixture counts inactive shows. Only Windows invokes the native placement helper. Upload fixtures select a real local file and exercise the platform's path normalization rules.
+- The runner deadline fixture leaves a final observation pending after abort. Check the signal, the omitted views for both tabs and their shared elapsed-time budget using a monotonic clock.
 - AC18 checks the default profile lock disappears after a confirmed process exit and is reacquired on reopen. The filesystem release is asynchronous.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the

@@ -177,11 +177,11 @@ test('the deadline, Stop seen by the watch, and caller cancellation end a run an
   const quiet = async args => (args.action === 'list_tabs' ? { tabs: [{ tabId: 't1', mode: 'automation', paused: null }] }
     : { action: args.action, disposition: 'executed', tabId: 't1' });
   let log = [];
-  let started = Date.now();
+  let started = performance.now();
   const deadline = await runScript({ script: 'await new Promise(() => {});', tabId: 't1', timeoutMs: RUN_LIMITS.minMs,
     execute: quiet, caller: caller(), createSandbox: fakeSandbox(log) });
   assert.deepEqual([deadline.status, deadline.code, deadline.disposition, log], ['deadline', 'RUN_DEADLINE', 'not-executed', ['destroyed']]);
-  assert.ok(Date.now() - started >= 950 && Date.now() - started < 2500);
+  assert.ok(performance.now() - started >= 950 && performance.now() - started < 2500);
 
   let polls = 0;
   const stopping = async args => {
@@ -198,11 +198,11 @@ test('the deadline, Stop seen by the watch, and caller cancellation end a run an
   assert.equal(handoff.status, 'handoff');
 
   const owner = caller();
-  started = Date.now();
+  started = performance.now();
   setTimeout(() => owner.controller.abort(new Error('caller ended')), 100);
   const cancelled = await runScript({ script: 'for (;;) await sleep(20);', tabId: 't1', execute: quiet, caller: owner, createSandbox: fakeSandbox() });
   assert.deepEqual([cancelled.status, cancelled.code], ['cancelled', 'CANCELLED']);
-  assert.ok(Date.now() - started < 1000);
+  assert.ok(performance.now() - started < 1000);
 });
 
 test('script errors, a syntax error, invalid run arguments and clipped output are reported without retries', async () => {
@@ -379,11 +379,13 @@ test('a step still in flight at the deadline is unknown; the final views share o
   assert.deepEqual([hung.status, hung.disposition, hung.replaySafe], ['deadline', 'uncertain', false]);
   assert.match(hung.text, /\n1 unknown click t1 "Hang" \d+ms/);
   let calls = 0;
-  const started = Date.now();
+  const started = performance.now();
+  let finalSignal;
   const late = await runScript({ script: "await open('http://127.0.0.1/2');", tabId: 't1', caller: caller(), createSandbox: fakeSandbox(),
-    now: () => Date.now() + (calls++ > 0 ? 113000 : 0),
+    now: () => performance.now() + (calls++ > 0 ? 113000 : 0),
     execute: async args => (args.action === 'list_tabs' ? { tabs: [] } : { action: 'open', disposition: 'executed', tabId: 't2' }),
-    finalView: (_tabId, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })) });
+    finalView: (_tabId, signal) => { finalSignal = signal; return new Promise(() => {}); } });
+  assert.equal(finalSignal.aborted, true);
   assert.deepEqual(late.text.split('\n').filter(line => line.startsWith('-- ')), ['-- t1 not shown: observe t1', '-- t2 not shown: observe t2']);
-  assert.ok(Date.now() - started >= 1800 && Date.now() - started < 4000);
+  assert.ok(performance.now() - started >= 1800 && performance.now() - started < 4000);
 });
