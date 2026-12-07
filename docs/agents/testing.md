@@ -12,7 +12,7 @@ procedure changes.
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
 | `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/termination.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter), `tests/setup/camoufox.test.mjs` | 48 | `node_modules` | no |
-| `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 283 | `node_modules` | no |
+| `npm run test:browser` | the 19 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 284 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 33 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |

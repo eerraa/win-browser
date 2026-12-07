@@ -219,6 +219,7 @@ The inspection sources have different fidelity:
 | `analysis/contract.mjs` | `analyze` validation, help catalog, capabilities and limits | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS`, `INVESTIGATION_LIMITS`, `CASE_LIMITS` |
 | `analysis/compare.mjs` | record and snapshot comparison, redirect chains; shared by browser and verifier | `compareRecords`, `recordCompareInput`, `compareSnapshots`, `snapshotIndex`, `redirectPath` |
 | `analysis/case-logic.mjs` | correlation ledger and reproduction judgment | `correlate`, `reproduce`, `identifiersOf`, `recordIdentifiers` |
+| `src/browser/analysis/har-import.mjs` | Projects an operator-supplied HTTP archive into case evidence with its original entry indexes | `importHar` |
 | `analysis/case-report.mjs` | marked HTTP evidence, per-snapshot response-class counts, duration summaries and request waterfalls from selected network evidence, report sealing, verification, reading from the connection or `analysis-library`, summaries | `sealReport`, `verifyReport`, `readReport`, `openReport`, `reportRecord`, `canonical` |
 
 ### `native/`

@@ -248,6 +248,7 @@ Electron supports the tab-based HTTP report and reports investigation as
    To correlate application-specific request IDs, add e.g. `"correlationHeaders":["X-Order-ID"]` to `browser-policy.json`. Matching uses recorded identifier values and respects field masks.
    Use `case {op:"view",caseId,text:"ORDERS_SCOPE"}` to locate a term across attached snapshots, operator logs and other case records. The result includes evidence IDs or log file and line references.
    Camoufox network evidence includes observed Set-Cookie attributes such as HttpOnly and SameSite. Cookie names, values and paths stay private.
+   Place a HAR 1.2 file in `analysis-inbox/<slug>.har` and call `attach {caseId,har:"<slug>"}` to import HTTP metadata. Each returned record points to its source file digest and entry index.
    Use `case {op:"mark",caseId,id,text}` to mark an HTTP record and add an optional comment. `unmark` removes the mark. Publishing includes the marked record and labels the note as agent-authored.
    In `report.md`, the request waterfall groups cited requests by snapshot and shows start offsets and durations in milliseconds. Each group counts response status classes and gives the minimum, average and maximum measured duration. Missing measurements are counted separately and shown as a question mark in the timeline.
    To share a report with later connections, copy its folder to

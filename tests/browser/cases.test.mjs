@@ -297,3 +297,36 @@ test('error signals keep codes, OAuth errors and HTML error text while OTP-shape
   assert.deepEqual(callback.errorSignals.oauth, { error: 'access_denied', error_description: 'User denied' });
   assert.doesNotMatch(JSON.stringify(rows.map(row => detail(row.id))), /123456|STATE-SECRET|token/);
 });
+
+test('HAR import keeps archive attribution, statuses and known sizes and never fetches entry URLs', async t => {
+  const root = await dataRoot(t);
+  const h = harness(root);
+  const { caseId } = h.call({ action: 'case', op: 'open', title: 'External session' });
+  t.mock.method(globalThis, 'fetch', () => assert.fail('HAR import attempted a network request'));
+  const file = path.join(root, 'analysis-inbox', 'sample.har');
+  const entry = { request: { method: 'GET', url: 'https://u:CANARY@fixture.invalid/work?q=CANARY#CANARY',
+    headers: [{ name: 'Authorization', value: 'CANARY' }], bodySize: 0 }, response: { status: 200, bodySize: -1,
+    content: { size: 4, text: 'CANARY' }, cookies: [{ name: 's', value: 'CANARY' }] }, time: 0 };
+  const save = entries => writeFile(file, JSON.stringify({ log: { version: '1.2', entries } }));
+  const attach = () => h.call({ action: 'attach', caseId, har: 'sample' });
+  await save([entry, { request: { method: 'GET', url: 'file:///CANARY' }, response: { status: 200 } }]);
+  await assert.rejects(attach(), { code: 'OPERATOR_FILE_INVALID' });
+  assert.equal(h.call({ action: 'case', op: 'view', caseId }).records.length, 0);
+  await save([entry]);
+  const imported = await attach();
+  assert.deepEqual(await attach(), imported);
+  const record = h.call({ action: 'get', caseId, id: imported.ids[0] });
+  assert.equal(record.source, 'operator-supplied');
+  assert.equal(record.index, 0);
+  assert.match(record.fileDigest, /^[a-f0-9]{64}$/);
+  assert.deepEqual(record.fields, { method: 'GET', url: 'https://fixture.invalid/work', status: 200,
+    harTimeMs: 0, requestBodyBytes: 0, responseBodyBytes: null, contentBytes: 4 });
+  assert.equal(h.call({ action: 'case', op: 'view', caseId, text: 'CANARY' }).total, 0);
+  assert.equal(h.call({ action: 'case', op: 'view', caseId, text: 'fixture.invalid/work' }).total, 1);
+  const publication = h.cases.publication({ caseId, findings: [{ kind: 'observation', claim: 'Archive reported 200',
+    evidence: imported.ids }] }, h.owned, OWNER);
+  assert.equal(publication.report.evidence[0].fileDigest, imported.fileDigest);
+  assert.deepEqual(publication.harRows, []);
+  await save(Array(101).fill(entry));
+  await assert.rejects(attach(), { code: 'ANALYSIS_LIMIT' });
+});

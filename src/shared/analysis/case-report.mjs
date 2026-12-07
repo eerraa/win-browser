@@ -32,6 +32,7 @@ export function summarize(record) {
     case 'console': return `${record.level}: ${record.message}`;
     case 'user-report': return Object.entries(record.fields).map(([key, value]) => `${key}=${value}`).join(' ');
     case 'page-view': return record.lines[0] ?? '';
+    case 'har-entry': return `HAR entry ${record.index}: ${record.fields.method} ${record.fields.url} -> ${record.fields.status ?? 'unknown'}`;
     case 'operator-log': return [record.fields.timeText, record.fields.method, record.fields.path, record.fields.status,
       record.fields.errorCode, record.fields.message].filter(value => value !== undefined).join(' ');
     case 'scenario': return `${record.scenario.id}: ${record.scenario.title ?? ''}`.trim();

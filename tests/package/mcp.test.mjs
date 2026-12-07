@@ -539,6 +539,12 @@ test('packaged incident cases publish a verified report that another connection 
   const refused = await call(connection, { action: 'report', op: 'publish', caseId,
     findings: [{ kind: 'inference', claim: 'Scope is missing', evidence: [ledger.id] }] });
   assert.equal(dataOf(refused).code, 'FINDING_INVALID');
+  await writeFile(path.join(context.directory, 'analysis-inbox', 'archived.har'), JSON.stringify({ log: { version: '1.2',
+    entries: [{ request: { method: 'GET', url: 'https://archive.invalid/orders?token=PRIVATE-HAR' }, response: { status: 503 } }] } }));
+  const archive = await analyze(connection, { action: 'attach', caseId, har: 'archived' });
+  const imported = await analyze(connection, { action: 'get', caseId, id: archive.ids[0] });
+  assert.equal(imported.source, 'operator-supplied');
+  assert.equal(imported.fields.url, 'https://archive.invalid/orders');
   assert.equal((await analyze(connection, { action: 'case', op: 'mark', caseId, id: bad.id, text: 'review failed order' })).marked, true);
   const published = await analyze(connection, { action: 'report', op: 'publish', caseId, findings: [
     { kind: 'observation', claim: 'The orders API returned 500 ORDERS_SCOPE for the work account',
