@@ -64,6 +64,7 @@ async function run() {
     throw new Error('Capture destination already exists');
   }
   const options = configured ? await readReverseOptions(args[0]) : await localOptions(args, secure);
+  if (options.entities && extension !== '.zip') throw new Error('Entity capture requires encrypted ZIP output');
   if (isSelfRoute(options, portOf(options.listener.origin))) throw new Error('Capture targets its own listener');
   const password = extension === '.zip' ? await capturePassword(process.stdin) : undefined;
   try {
@@ -73,7 +74,7 @@ async function run() {
 
 async function capture(options, output, password) {
   const { listener, upstream } = options;
-  const archive = output ? new CaptureHar(upstream.origin.origin) : null;
+  const archive = output ? new CaptureHar(upstream.origin.origin, Boolean(options.entities)) : null;
   let closing = false;
   const sockets = new Set();
   const server = reverseHttpServer(options, (row, meta) => {
@@ -111,8 +112,10 @@ async function capture(options, output, password) {
   await closed;
   if (archive) {
     const har = Buffer.from(archive.serialize());
-    const bytes = password ? await sealSessionBytes(har, '.har', password) : har;
-    await publishNewFile(output, bytes);
+    try {
+      const bytes = password ? await sealSessionBytes(har, '.har', password) : har;
+      await publishNewFile(output, bytes);
+    } finally { har.fill(0); }
   }
 }
 
@@ -120,6 +123,6 @@ run().catch(() => {
   process.stderr.write('Capture failed. Use --reverse-http <listen-port or 0> <local-upstream-port> [new.har|new.zip]\n'
     + 'or --reverse-https <listen-port or 0> <local-upstream-port> <listener-cert.pem> <listener-key.pem> <upstream-ca.pem> [new.har|new.zip].\n'
     + 'For an explicitly configured application use --reverse-app <absolute-config.json> [new.har|new.zip].\n'
-    + 'ZIP output requires one password line on piped stdin before capture.\n');
+    + 'Entity capture requires ZIP output. ZIP output requires one password line on piped stdin before capture.\n');
   process.exitCode = 1;
 });

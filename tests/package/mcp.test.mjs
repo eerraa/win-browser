@@ -378,6 +378,17 @@ test('packaged application capture preserves one upstream identity for terminal 
   assert.equal(received.filter(row => row.url === '/application' && row.host === upstreamHost && row.sni === 'fixture.invalid').length, 2);
 });
 
+function launchCapture(t, args) {
+  const child = spawn(executable, args, { stdio: 'pipe', windowsHide: true });
+  const done = new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject); });
+  t.after(() => {
+    child.stdin.end();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  });
+  child.stderr.resume();
+  return { child, done };
+}
+
 test('packaged reverse capture seals projected live results and reopens with the piped password', { timeout: 15000 }, async t => {
   const context = await connectionEnvironment(t);
   const file = name => path.join(context.directory, name);
@@ -386,25 +397,14 @@ test('packaged reverse capture seals projected live results and reopens with the
   await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
   t.after(() => { app.closeAllConnections(); app.close(); });
 
-  function launch(args) {
-    const child = spawn(executable, args, { stdio: 'pipe', windowsHide: true });
-    const done = new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject); });
-    t.after(() => {
-      child.stdin.end();
-      if (child.exitCode === null) child.kill();
-    });
-    child.stderr.resume();
-    return { child, done };
-  }
-
   const args = ['--reverse-http', '0', String(app.address().port)];
-  const invalid = launch([...args, file('invalid.zip')]);
+  const invalid = launchCapture(t, [...args, file('invalid.zip')]);
   invalid.child.stdout.resume();
   invalid.child.stdin.end('\n');
   assert.notEqual(await invalid.done, 0);
   await assert.rejects(stat(file('invalid.zip')), { code: 'ENOENT' });
 
-  const capture = launch([...args, file('sealed.zip')]);
+  const capture = launchCapture(t, [...args, file('sealed.zip')]);
   const lines = createInterface({ input: capture.child.stdout })[Symbol.asyncIterator]();
   capture.child.stdin.write(password.slice(0, 5));
   capture.child.stdin.write(password.slice(5) + '\r\n');
@@ -421,7 +421,7 @@ test('packaged reverse capture seals projected live results and reopens with the
   assert.doesNotMatch(await readFile(file('sealed.zip'), 'utf8'), /fixture-password|PRIVATE|sample\?token|https?:\/\/127/);
 
   async function open(pass) {
-    const attempt = launch(['--archive', 'open', file('sealed.zip'), file('restored.har')]);
+    const attempt = launchCapture(t, ['--archive', 'open', file('sealed.zip'), file('restored.har')]);
     attempt.child.stdout.resume();
     attempt.child.stdin.end(pass + '\n');
     return attempt.done;
@@ -435,6 +435,105 @@ test('packaged reverse capture seals projected live results and reopens with the
   assert.equal(log.entries.length, 1);
   assert.ok(log.entries[0].request.url.endsWith('/sample'));
   assert.equal(log.entries[0].response.status, 201);
+});
+
+test('packaged application capture restores approved live entities and imports only HAR metadata over MCP', { timeout: 60000 }, async t => {
+  const context = await connectionEnvironment(t);
+  const file = name => path.join(context.directory, name);
+  const pem = name => fileURLToPath(new URL('../fixtures/capture-test-' + name + '.pem', import.meta.url));
+  const [key, cert] = await Promise.all(['key', 'wrong-name'].map(name => readFile(pem(name))));
+  const approval = 'x-wb-capture-entities';
+  const upload = Buffer.concat([Buffer.from([0, 255]), Buffer.from('PRIVATE-FIXTURE-REQUEST')]);
+  const download = Buffer.concat([Buffer.from([254, 0]), Buffer.from('PRIVATE-FIXTURE-RESPONSE')]);
+  const password = 'synthetic capture password';
+  const stopped = Promise.withResolvers();
+  const requests = [];
+  const app = https.createServer({ key, cert }, async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push({ body: Buffer.concat(chunks), approval: req.headers[approval] });
+    if (req.url === '/trace?stop') {
+      res.writeHead(200, { [approval]: 'v1', 'content-length': 1000 });
+      res.write('PRIVATE-STOP', stopped.resolve);
+      return;
+    }
+    res.writeHead(201, { [approval]: 'v1' }).end(download);
+  });
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => { app.closeAllConnections(); app.close(); });
+  const origin = 'https://fixture.invalid:' + app.address().port;
+  await writeFile(file('capture.json'), JSON.stringify({ version: 1,
+    listener: { address: '127.0.0.1', origin: 'http://127.0.0.1:0' },
+    upstream: { address: '127.0.0.1', origin, ca: pem('wrong-name') },
+    archiveEntities: [{ method: 'POST', path: '/trace' }] }));
+  const args = ['--reverse-app', file('capture.json')];
+  for (const output of [[], [file('rejected.har')]]) {
+    const rejected = launchCapture(t, [...args, ...output]);
+    rejected.child.stdin.end();
+    assert.equal(await rejected.done, 1);
+  }
+  await assert.rejects(stat(file('rejected.har')), { code: 'ENOENT' });
+
+  const capture = launchCapture(t, [...args, file('entities.zip')]);
+  capture.child.stdin.write(password + '\n');
+  const lines = createInterface({ input: capture.child.stdout })[Symbol.asyncIterator]();
+  const { listening } = JSON.parse((await lines.next()).value);
+  const send = suffix => fetch(listening + '/trace' + suffix, { method: 'POST', body: upload,
+    headers: { [approval]: 'v1' } });
+  const response = await send('?token=PRIVATE-FIXTURE-QUERY');
+  assert.equal(response.headers.get(approval), null);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), download);
+  assert.equal(response.status, 201);
+  const message = (await lines.next()).value;
+  assert.deepEqual(Object.keys(JSON.parse(message)).sort(),
+    ['complete', 'elapsedMs', 'method', 'requestBodyBytes', 'responseBodyBytes', 'status']);
+  await assert.rejects(stat(file('entities.zip')), { code: 'ENOENT' });
+  const pending = assert.rejects(send('?stop').then(reply => reply.arrayBuffer()));
+  await stopped.promise;
+  capture.child.stdin.end();
+  await pending;
+  assert.equal(await capture.done, 0);
+  assert.deepEqual(requests, [{ body: upload, approval: undefined }, { body: upload, approval: undefined }]);
+  assert.deepEqual((await readdir(context.directory)).filter(name => /\.(har|zip)$/i.test(name)), ['entities.zip']);
+  const archiveBytes = await readFile(file('entities.zip'));
+  assert.equal(archiveBytes.includes(upload), false);
+  assert.equal(archiveBytes.includes(download), false);
+
+  async function open(secret) {
+    const attempt = launchCapture(t, ['--archive', 'open', file('entities.zip'), file('restored.har')]);
+    attempt.child.stdout.resume();
+    attempt.child.stdin.end(secret + '\n');
+    return attempt.done;
+  }
+  assert.equal(await open('wrong password'), 1);
+  await assert.rejects(stat(file('restored.har')), { code: 'ENOENT' });
+  assert.equal(await open(password), 0);
+  const har = await readFile(file('restored.har'), 'utf8');
+  const { log } = JSON.parse(har);
+  assert.equal(log.entries.length, 1);
+  assert.equal(log._coverage.bodies, 'selected-consented-entities');
+  assert.equal(log.entries[0].request.url, origin + '/trace');
+  assert.deepEqual(log.entries[0]._captureEntities, { status: 'saved',
+    request: { bytes: upload.length, base64: upload.toString('base64') },
+    response: { bytes: download.length, base64: download.toString('base64') } });
+  assert.doesNotMatch(har, /PRIVATE-STOP|PRIVATE-FIXTURE-QUERY|x-wb-capture-entities/);
+
+  context.env.WB_ENGINE = 'camoufox';
+  context.env.WB_ANALYSIS = '1';
+  const connection = await plainClient(t, context);
+  async function analyze(args) {
+    const result = await connection.client.callTool({ name: 'analyze', arguments: args });
+    assert.equal(result.isError, false, textOf(result));
+    assert.doesNotMatch(textOf(result), /PRIVATE-FIXTURE|captureEntities|base64/);
+    return dataOf(result);
+  }
+  const { caseId } = await analyze({ action: 'case', op: 'open', title: 'Archived fixture exchange' });
+  await cp(file('restored.har'), file('analysis-inbox/entities.har'));
+  const { ids } = await analyze({ action: 'attach', caseId, har: 'entities' });
+  assert.equal(ids.length, 1);
+  const evidence = await analyze({ action: 'get', caseId, id: ids[0] });
+  assert.deepEqual(evidence.fields, { method: 'POST', url: origin + '/trace', status: 201,
+    harTimeMs: log.entries[0].time, requestBodyBytes: upload.length, responseBodyBytes: download.length, contentBytes: null });
 });
 
 test('packaged human-control capture displays the indicator and groups observed redirect outcomes', { timeout: 60000 }, async t => {

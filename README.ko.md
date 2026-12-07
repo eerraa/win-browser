@@ -264,6 +264,8 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 새 `.zip` 파일을 출력으로 지정하면 종료할 때 수집한 메타데이터 HAR를 암호화합니다. 실행을 제어하는 프로세스가 파이프로 암호 한 줄을 보낸 뒤 클라이언트가 요청하는 동안 파이프를 열어 두고, 저장할 때 닫습니다. 다시 열려면 같은 암호를 `bin\bridge.exe --archive open capture.zip restored.har`의 표준 입력으로 보냅니다.
 
+선택한 요청·응답의 본문을 보관하려면 버전 1 `--reverse-app` 설정에 `"archiveEntities":[{"method":"POST","path":"/trace"}]`를 추가하고 HTTPS 업스트림과 새 `.zip` 출력 파일을 지정합니다. 요청 메서드와 쿼리 앞까지의 경로가 설정과 정확히 일치해야 합니다. 앱은 보관을 허용하는 각 요청의 최종 응답에 `X-WB-Capture-Entities: v1` 헤더를 보냅니다. 전송이 완료된 본문을 방향별 64 KiB, 아카이브 전체 2 MiB까지 보관합니다. 복원한 HAR의 `_captureEntities`에는 압축 등 콘텐츠 인코딩을 유지한 본문 바이트가 base64로 들어 있습니다. 사건에 가져올 때는 HTTP 메타데이터를 읽습니다.
+
 검증된 사건 보고서를 로컬에서 공유하려면 보고서 폴더를 `WB_DATA_DIR/analysis-library`에 복사하고 절대 경로 `WB_DATA_DIR`를 설정해 `bin\bridge.exe --serve-reports 8766`을 실행합니다. `analysis-library/access.json`의 형식은 `{"users":[{"name":"reviewer","tokenSha256":"<해시>","reports":{"<보고서 ID>":"evidence"}}]}`입니다. 무작위 32바이트를 소문자 16진수 64자로 인코딩하고, 이 문자열의 SHA-256을 파일에 적습니다. 클라이언트는 원래 문자열을 Bearer 토큰으로 보냅니다. `GET /reports`에서 권한을, `GET /reports/<id>`에서 조사 결과를 확인합니다. `evidence` 권한은 `GET /reports/<id>/evidence`로 증거를 열 수 있습니다. 조사 결과만 공유할 때는 `summary`를 지정합니다. 권한 파일의 변경은 다음 조회부터 반영됩니다.
 
 운영자가 관리하는 서버에서 공유하려면 `bin/bridge --serve-reports-https <바인드-IP> https://reports.example.com:8766 <인증서.pem> <키.pem> --standalone`을 실행합니다. Windows 실행 파일은 `bin\bridge.exe`입니다. 호스트에 할당된 IP, 클라이언트가 연결할 HTTPS 주소, 인증서 체인과 키의 절대 경로를 지정합니다. 클라이언트는 설정한 호스트 이름에 대해 인증서를 검증하고 같은 Bearer 토큰을 사용합니다. 보고서 라이브러리와 PEM 파일을 읽을 수 있는 계정으로 실행합니다. 표준 입력을 닫는 서비스 관리자에서는 `--standalone`을 사용합니다.

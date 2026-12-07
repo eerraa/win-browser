@@ -7,10 +7,14 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { CaptureHar } from '../../src/capture/capture-har.mjs';
+import { CaptureEntities } from '../../src/capture/entity-archive.mjs';
 import { importHar } from '../../src/browser/analysis/har-import.mjs';
 import { reverseHttpServer } from '../../src/capture/reverse-http.mjs';
 import { isSelfRoute, loopbackReverseOptions, readReverseOptions } from '../../src/capture/reverse-options.mjs';
+
+const approval = 'x-wb-capture-entities';
 
 test('local reverse capture marks a truncated upstream reply incomplete and respects logging backpressure', { timeout: 5000 }, async t => {
   let received = 0;
@@ -135,6 +139,17 @@ test('application capture validates transport material, explicit IPs and origin-
   assert.equal(listener.origin.origin, 'https://fixture.invalid:8766');
   assert.ok(listener.tls.cert.length && listener.tls.key.length);
   assert.equal(upstream.origin.origin, 'http://application.invalid:8080');
+  const selected = makeConfig();
+  selected.upstream.origin = 'https://application.invalid:8080';
+  const route = { method: 'POST', path: '/sample' };
+  selected.archiveEntities = [route];
+  const options = await read(selected);
+  assert.deepEqual([...options.entities], ['POST /sample']);
+  for (const routes of [[], {}, [route, route], [{ ...route, method: 'post' }], [{ ...route, path: '/sample?query' }],
+    [{ ...route, path: '//sample' }], [{ ...route, path: '/sample\\other' }], [{ ...route, extra: true }],
+    Array.from({ length: 33 }, (_, index) => ({ ...route, path: '/' + index }))]) {
+    await assert.rejects(read({ ...selected, archiveEntities: routes }));
+  }
   for (const alter of [
     cfg => { cfg.version = 2; },
     cfg => { cfg.upstream.address = 'application.invalid'; },
@@ -147,6 +162,7 @@ test('application capture validates transport material, explicit IPs and origin-
     cfg => { cfg.listener = { address: '0.0.0.0', origin: 'http://fixture.invalid' }; },
     cfg => { delete cfg.listener.key; },
     cfg => { cfg.listener.key = 'relative.pem'; },
+    cfg => { cfg.archiveEntities = [route]; },
     cfg => { cfg.random = true; },
   ]) {
     const config = makeConfig();
@@ -236,4 +252,131 @@ test('reverse capture regenerates request framing for GET and DELETE entities', 
     { method: 'DELETE', body: 'sample', length: '6', encoding: undefined },
   ];
   assert.deepEqual(received, [...expected, ...expected]);
+});
+
+test('application archive saves exact selected and approved entities only after both streams finish', { timeout: 10000 }, async t => {
+  const pem = name => readFile(new URL('../fixtures/capture-test-' + name + '.pem', import.meta.url));
+  const [key, cert] = await Promise.all(['key', 'wrong-name'].map(pem));
+  const limit = 64 * 1024;
+  const atLimit = Buffer.alloc(limit, 0xbd);
+  const compressed = gzipSync('response canary');
+  const oversized = Buffer.alloc(limit + 1, 0xed);
+  const received = [];
+  async function listen(server) {
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    return server.address().port;
+  }
+  const port = await listen(https.createServer({ key, cert }, async (req, res) => {
+    const mode = req.url.split('?')[1];
+    const headers = { [approval]: 'v1' };
+    if (mode === 'early') {
+      res.writeHead(413, { ...headers, connection: 'close' }).end('early');
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received.push({ mode, approval: req.headers[approval], body: Buffer.concat(chunks) });
+    if (mode === 'interim') {
+      res.writeEarlyHints({ link: '</fixture.css>; rel=preload', [approval]: 'v1' });
+      delete headers[approval];
+    }
+    if (mode === 'none') delete headers[approval];
+    if (mode === 'duplicate') headers[approval] = ['v1', 'v1'];
+    if (mode === 'hop') headers.connection = approval;
+    if (mode === 'wrong') headers[approval] = 'v2';
+    if (mode === 'late-duplicate' || mode === 'late-hop') {
+      const last = mode === 'late-duplicate' ? [approval, 'v1'] : ['connection', approval];
+      res.writeHead(200, [approval, 'v1', ...Array.from({ length: 2048 }, () => ['x', 'y']).flat(), ...last]).end();
+      return;
+    }
+    if (mode === 'truncated') {
+      res.writeHead(200, { ...headers, 'content-length': 30 });
+      res.write('short', () => setTimeout(() => res.destroy(), 20));
+      return;
+    }
+    if (mode === 'compressed') headers['content-encoding'] = 'gzip';
+    const body = mode === 'large' ? oversized : mode === 'edge' ? atLimit : mode === 'compressed' ? compressed : undefined;
+    res.writeHead(200, headers).end(body);
+  }));
+  const origin = new URL('https://fixture.invalid:' + port);
+  const archive = new CaptureHar(origin.origin, true);
+  let recorded;
+  const proxyPort = await listen(reverseHttpServer({
+    listener: { address: '127.0.0.1', origin: new URL('http://127.0.0.1:0') },
+    upstream: { address: '127.0.0.1', origin, ca: cert }, entities: new Set(['POST /trace']),
+  }, (row, meta) => { archive.record(row, meta); recorded.resolve(); }));
+
+  async function send(target, body, { method = 'POST', partial = false } = {}) {
+    recorded = Promise.withResolvers();
+    const reply = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: proxyPort, method, path: target, agent: false,
+        headers: { [approval]: 'v1', 'content-length': body.length + Number(partial) } }, async res => {
+        try {
+          const chunks = [];
+          for await (const chunk of res) chunks.push(chunk);
+          resolve({ body: Buffer.concat(chunks), headers: res.headers });
+        } catch (error) { reject(error); }
+        finally { if (partial) req.destroy(); }
+      });
+      req.on('error', reject);
+      if (partial) req.write(body);
+      else req.end(body);
+    }).finally(() => recorded.promise);
+    assert.equal(reply.headers[approval], undefined);
+    return reply.body;
+  }
+  const requestBytes = Buffer.from([0, 255, 42, 128]);
+  assert.deepEqual(await send('/trace?compressed', requestBytes), compressed);
+  assert.deepEqual(await send('/trace?edge', atLimit), atLimit);
+  await send('/trace?empty', Buffer.alloc(0));
+  for (const mode of ['none', 'duplicate', 'hop', 'wrong', 'late-duplicate', 'late-hop', 'interim']) {
+    await send('/trace?' + mode, requestBytes);
+  }
+  await send('/TRACE?unselected', requestBytes);
+  await send('/trace?method', Buffer.alloc(0), { method: 'GET' });
+  await send('/trace?upload', oversized);
+  assert.deepEqual(await send('/trace?large', requestBytes), oversized);
+  await assert.rejects(send('/trace?truncated', requestBytes));
+  await send('/trace?early', requestBytes, { partial: true });
+  assert.ok(received.every(row => row.approval === undefined));
+  assert.deepEqual(received[0].body, requestBytes);
+
+  const har = archive.serialize();
+  const { entries } = JSON.parse(har).log;
+  const entities = entries.map(entry => entry._captureEntities);
+  const data = bytes => ({ bytes: bytes.length, base64: bytes.toString('base64') });
+  assert.deepEqual(entities.slice(0, 3), [
+    { status: 'saved', request: data(requestBytes), response: data(compressed) },
+    { status: 'saved', request: data(atLimit), response: data(atLimit) },
+    { status: 'saved', request: data(Buffer.alloc(0)), response: data(Buffer.alloc(0)) },
+  ]);
+  assert.deepEqual(entities.slice(3), [
+    ...Array.from({ length: 7 }, () => ({ status: 'not-consented' })), undefined, undefined,
+    { status: 'over-limit' }, { status: 'over-limit' }, { status: 'incomplete' }, { status: 'incomplete' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(importHar(har)), /captureEntities|base64|\?compressed/);
+});
+
+test('entity archive budget preserves metadata and remains within the case input limit', () => {
+  const archive = new CaptureHar('https://fixture.invalid', true);
+  const bytes = Buffer.alloc(64 * 1024, 0x9a);
+  for (let index = 0; index < 100; index++) {
+    const capture = new CaptureEntities();
+    capture.request(bytes);
+    capture.accept(['v1']);
+    capture.response(bytes);
+    archive.record({ method: 'POST', status: 200, complete: true, requestBodyBytes: bytes.length,
+      responseBodyBytes: bytes.length, elapsedMs: 1 }, { target: '/' + 'a'.repeat(1990), wall: 0,
+      requestVersion: '1.1', responseVersion: '1.1', capture, entitiesComplete: true });
+    capture.clear();
+  }
+  const har = archive.serialize();
+  assert.ok(Buffer.byteLength(har) < 4 * 1024 * 1024);
+  const { entries } = JSON.parse(har).log;
+  assert.equal(entries.length, 100);
+  assert.ok(entries.slice(0, 16).every(entry => entry._captureEntities.status === 'saved'));
+  assert.ok(entries.slice(16).every(entry => entry._captureEntities.status === 'archive-limit'));
+  assert.equal(importHar(har).length, 100);
 });

@@ -11,6 +11,8 @@ const wildcard = new BlockList();
 wildcard.addAddress('0.0.0.0');
 wildcard.addAddress('::', 'ipv6');
 
+export const REVERSE_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+
 const family = address => isIP(address) === 6 ? 'ipv6' : 'ipv4';
 const fields = (value, ...names) => value && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).every(name => names.includes(name));
@@ -31,6 +33,20 @@ function originOf(value) {
   return url;
 }
 
+function archiveRoutes(input) {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input) || !input.length || input.length > 32) throw new Error('Invalid entity archive routes');
+  const routes = new Set();
+  for (const route of input) {
+    if (!fields(route, 'method', 'path') || !REVERSE_METHODS.has(route.method) || typeof route.path !== 'string'
+      || !route.path.startsWith('/') || route.path.startsWith('//') || route.path.length > 1024
+      || /[?#\\\x00-\x20\x7f-\uffff]/.test(route.path)) throw new Error('Invalid entity archive route');
+    routes.add(route.method + ' ' + route.path);
+  }
+  if (routes.size !== input.length) throw new Error('Duplicate entity archive routes');
+  return routes;
+}
+
 export function loopbackReverseOptions(listenPort, upstreamPort, tls) {
   const scheme = tls ? 'https' : 'http';
   return {
@@ -46,7 +62,7 @@ export async function readReverseOptions(filename) {
   const { input } = await readOperatorFile(path.dirname(filename), path.basename(filename), 16384);
   if (!input?.length) throw new Error('Capture config unavailable');
   const config = JSON.parse(input);
-  if (!fields(config, 'version', 'listener', 'upstream') || config.version !== 1
+  if (!fields(config, 'version', 'listener', 'upstream', 'archiveEntities') || config.version !== 1
     || !fields(config.listener, 'address', 'origin', 'cert', 'key')
     || !fields(config.upstream, 'address', 'origin', 'ca')) throw new Error('Invalid capture config');
   const { listener, upstream } = config;
@@ -54,11 +70,13 @@ export async function readReverseOptions(filename) {
   const upstreamOrigin = originOf(upstream.origin);
   const secureListener = listenerOrigin.protocol === 'https:';
   const secureUpstream = upstreamOrigin.protocol === 'https:';
+  const entities = archiveRoutes(config.archiveEntities);
   if (!isIP(listener.address) || !isIP(upstream.address) || wildcard.check(upstream.address, family(upstream.address))
     || portOf(upstreamOrigin) === 0 || (!secureListener && !loopback.check(listener.address, family(listener.address)))
     || (secureListener ? typeof listener.cert !== 'string' || typeof listener.key !== 'string'
       : listener.cert !== undefined || listener.key !== undefined)
-    || (upstream.ca !== undefined && (!secureUpstream || typeof upstream.ca !== 'string'))) {
+    || (upstream.ca !== undefined && (!secureUpstream || typeof upstream.ca !== 'string'))
+    || (entities && !secureUpstream)) {
     throw new Error('Invalid capture endpoints');
   }
   let tls;
@@ -68,7 +86,7 @@ export async function readReverseOptions(filename) {
   }
   const ca = upstream.ca === undefined ? undefined : await readTlsFile(upstream.ca);
   return { listener: { address: listener.address, origin: listenerOrigin, tls },
-    upstream: { address: upstream.address, origin: upstreamOrigin, ca } };
+    upstream: { address: upstream.address, origin: upstreamOrigin, ca }, entities };
 }
 
 export function isSelfRoute({ listener, upstream }, port) {

@@ -2,12 +2,11 @@ import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
 import { checkServerIdentity } from 'node:tls';
-import { boundOrigin, portOf } from './reverse-options.mjs';
+import { boundOrigin, portOf, REVERSE_METHODS } from './reverse-options.mjs';
+import { CaptureEntities, ENTITY_CONSENT_HEADER } from './entity-archive.mjs';
 
 const hopHeaders = ['connection', 'content-length', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
-const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
-
 function endToEnd(headers) {
   const omit = new Set(hopHeaders);
   for (const name of (headers.connection ?? []).join(',').split(',')) omit.add(name.trim().toLowerCase());
@@ -47,7 +46,7 @@ function requestTarget(request, listening, port, explicitDestination) {
   return {};
 }
 
-export function reverseHttpServer({ listener, upstream, local }, record, canRecord = () => true) {
+export function reverseHttpServer({ listener, upstream, local, entities }, record, canRecord = () => true) {
   const { origin } = upstream;
   const upstreamPort = portOf(origin);
   const secureUpstream = origin.protocol === 'https:';
@@ -63,7 +62,7 @@ export function reverseHttpServer({ listener, upstream, local }, record, canReco
   function forward(request, response) {
     const { target, origin: acceptedOrigin } = requestTarget(request, listening, server.address()?.port, explicitDestination);
     const origins = request.headersDistinct.origin ?? [];
-    if (!methods.has(request.method) || !target?.startsWith('/') || target.startsWith('//') || target.includes('#')
+    if (!REVERSE_METHODS.has(request.method) || !target?.startsWith('/') || target.startsWith('//') || target.includes('#')
       || (!local && target.includes('\\')) || request.headersDistinct['sec-fetch-site']?.includes('cross-site')
       || origins.length > 1 || (origins.length === 1 && !matchesOrigin(origins[0], acceptedOrigin))) {
       response.writeHead(403, { connection: 'close' }).end();
@@ -87,7 +86,9 @@ export function reverseHttpServer({ listener, upstream, local }, record, canReco
         if (name === 'forwarded' || name === 'x-real-ip' || name.startsWith('x-forwarded-')) delete headers[name];
       }
     }
-    let exchange;
+    if (entities) delete headers[ENTITY_CONSENT_HEADER];
+    let capture = entities?.has(request.method + ' ' + target.split('?', 1)[0]) ? new CaptureEntities() : undefined;
+    let exchange, upstreamReply;
     function failed() {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) response.destroy();
@@ -95,9 +96,18 @@ export function reverseHttpServer({ listener, upstream, local }, record, canReco
     }
     request.on('error', () => exchange?.destroy());
     response.on('close', () => {
-      exchange?.destroy();
-      record({ method: request.method, status, complete: request.complete && response.writableFinished && status !== null,
-        requestBodyBytes: sent, responseBodyBytes: received, elapsedMs: Math.round(performance.now() - start) }, { target, wall, requestVersion: request.httpVersion, responseVersion });
+      const complete = request.complete && response.writableFinished && status !== null;
+      const row = { method: request.method, status, complete, requestBodyBytes: sent, responseBodyBytes: received,
+        elapsedMs: Math.round(performance.now() - start) };
+      try {
+        record(row, { target, wall, requestVersion: request.httpVersion, responseVersion,
+          ...(capture ? { capture, entitiesComplete: complete && request.readableEnded && exchange?.writableFinished
+            && upstreamReply?.complete && upstreamReply.readableEnded } : {}) });
+      } finally {
+        capture?.clear();
+        capture = undefined;
+        exchange?.destroy();
+      }
     });
     try {
       exchange = transport.request({ hostname: upstream.address, port: upstreamPort, method: request.method,
@@ -106,14 +116,18 @@ export function reverseHttpServer({ listener, upstream, local }, record, canReco
       failed();
       return;
     }
+    if (entities) exchange.maxHeadersCount = 0;
     exchange.on('error', failed);
     exchange.setTimeout(30000, () => exchange.destroy(new Error('Upstream idle')));
     if (!local) {
       active++;
+      let openEnds = 2;
+      const retired = () => { if (--openEnds === 0) active--; };
       const deadline = setTimeout(() => exchange.destroy(new Error('Upstream connection timed out')), 10000).unref();
       const connected = () => clearTimeout(deadline);
       exchange.once('socket', socket => socket.once(secureUpstream ? 'secureConnect' : 'connect', connected));
-      exchange.once('close', () => { active--; connected(); });
+      exchange.once('close', () => { connected(); retired(); });
+      response.once('close', retired);
     }
     exchange.on('response', reply => {
       reply.on('error', failed);
@@ -125,13 +139,16 @@ export function reverseHttpServer({ listener, upstream, local }, record, canReco
       }
       status = reply.statusCode;
       responseVersion = reply.httpVersion;
+      upstreamReply = reply;
       const responseHeaders = endToEnd(reply.headersDistinct);
+      capture?.accept(responseHeaders[ENTITY_CONSENT_HEADER]);
+      if (entities) delete responseHeaders[ENTITY_CONSENT_HEADER];
       if (frame['content-length'] !== undefined) responseHeaders['content-length'] = frame['content-length'];
       response.writeHead(status, responseHeaders);
-      reply.on('data', bytes => { received += bytes.length; });
+      reply.on('data', bytes => { received += bytes.length; capture?.response(bytes); });
       reply.pipe(response);
     });
-    request.on('data', bytes => { sent += bytes.length; });
+    request.on('data', bytes => { sent += bytes.length; capture?.request(bytes); });
     request.pipe(exchange);
   }
   const server = listener.tls ? https.createServer({ ...listener.tls, minVersion: 'TLSv1.2', handshakeTimeout: 10000 }, forward)
