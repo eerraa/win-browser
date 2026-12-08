@@ -1,0 +1,31 @@
+{
+  "name": "Camoufox",
+  "repository": "https://github.com/daijro/camoufox",
+  "version": "158.0.1",
+  "build": "beta.41",
+  "upstreamBrowser": "Mozilla Firefox 158.0.1",
+  "license": "MPL-2.0",
+  "asset": {
+    "platform": "windows-x64",
+    "name": "camoufox-158.0.1-beta.41-win.x86_64.zip",
+    "url": "https://github.com/daijro/camoufox/releases/download/v158.0.1-beta.41/camoufox-158.0.1-beta.41-win.x86_64.zip",
+    "size": 1320075455,
+    "sha256": "2644bd14f1cc345c768f6a70b576bcc87eb3d0bf0df54856d6fe0bbc3027515f"
+  },
+  "distribution": "shared-runtime",
+  "platformAssets": {
+    "linux-x64": {
+      "platform": "linux-x64",
+      "name": "camoufox-158.0.1-beta.41-lin.x86_64.zip",
+      "url": "https://github.com/daijro/camoufox/releases/download/v158.0.1-beta.41/camoufox-158.0.1-beta.41-lin.x86_64.zip",
+      "size": 1303577033,
+      "sha256": "3f2eb1d0451fa58e45e43e55f5e6181565069791ae60c0574f0ceb1f01341c33"
+    }
+  },
+  "runtimePaths": [
+    "<home>/engines/camoufox/158.0.1-beta.41/camoufox.exe",
+    "%LOCALAPPDATA%/independent-windows-browser/engines/camoufox/158.0.1-beta.41/camoufox.exe",
+    "camoufox/camoufox.exe",
+    "$XDG_DATA_HOME/independent-windows-browser/engines/camoufox/158.0.1-beta.41/camoufox"
+  ]
+}

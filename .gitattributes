@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+# Preserve exact upstream Mixdog Apache-2.0 notice bytes (verified by git blob SHA-1 in tests/package/layout.test.mjs)
+third_party/mixdog/LICENSE -text
+third_party/mixdog/NOTICE.md -text

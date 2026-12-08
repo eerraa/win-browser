@@ -1,0 +1,126 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const linux = process.platform === 'linux';
+const flags = process.argv.slice(2);
+const licenses = linux ? null : flags.shift();
+if ((!linux && (!licenses || !path.isAbsolute(licenses))) || flags.some(flag => flag !== '--release')) {
+  throw new Error('Usage: node scripts/clean-package.mjs <absolute MinGW licenses dir> [--release]');
+}
+const release = flags.includes('--release');
+const SOURCES = ['src', 'scripts', 'native', 'third_party', 'browser-policy.json',
+  'README.md', 'README.ko.md', 'THIRD_PARTY_NOTICES.md', 'package.json', 'LICENSE'];
+const tar = linux ? '/usr/bin/tar' : path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+
+function run(command, args, cwd) {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`${path.basename(command)} ${args.join(' ')} exited ${result.status}\n${result.stdout}\n${result.stderr}`);
+  }
+  return result.stdout;
+}
+
+async function sha256(file) {
+  return createHash('sha256').update(await readFile(file)).digest('hex');
+}
+
+async function files(directory, prefix = '') {
+  const entries = await readdir(path.join(directory, prefix), { withFileTypes: true });
+  const found = [];
+  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) found.push(...await files(directory, relative));
+    else if (entry.isFile()) found.push(relative);
+    else throw new Error(`Unexpected non-file entry in the package: ${relative}`);
+  }
+  return found;
+}
+
+async function exists(file) {
+  try { await stat(file); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+
+let commit = null;
+if (release) {
+  if (run('git', ['status', '--porcelain', '--untracked-files=no'], root).trim()) {
+    throw new Error('Commit or stash tracked changes first; a release is built from HEAD');
+  }
+  commit = run('git', ['rev-parse', 'HEAD'], root).trim();
+}
+
+const temp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'win-browser-build-')));
+const electron = path.join(temp, 'node_modules', 'electron');
+let result;
+try {
+  if (release) {
+    const archive = path.join(temp, 'source.tar');
+    run('git', ['-c', 'core.autocrlf=false', 'archive', '--format=tar', '-o', archive, commit, '--', ...SOURCES], root);
+    run(tar, ['-x', '-f', archive, '-C', temp], temp);
+    await rm(archive);
+    for (const entry of run('git', ['ls-tree', '-r', '-z', commit, '--', ...SOURCES], root).split('\0').filter(Boolean)) {
+      const [meta, file] = entry.split('\t');
+      const [, type, blob] = meta.split(' ');
+      if (type !== 'blob') throw new Error(`Unexpected ${type} in the release sources: ${file}`);
+      const bytes = await readFile(path.join(temp, file));
+      if (createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== blob) {
+        throw new Error(`Exported ${file} differs from its blob in ${commit}`);
+      }
+    }
+  } else {
+    for (const name of SOURCES) await cp(path.join(root, name), path.join(temp, name), { recursive: true });
+  }
+  const version = JSON.parse(await readFile(path.join(temp, 'package.json'), 'utf8')).version;
+  const server = await readFile(path.join(temp, 'src', 'mcp', 'main.mjs'), 'utf8');
+  if (!server.includes(`const VERSION = '${version}';`)) {
+    throw new Error(`Version ${version} differs between package.json and src/mcp/main.mjs`);
+  }
+  const out = path.join(root, 'dist', 'releases', ...(linux ? ['linux-x64'] : []), `v${version}`);
+  if (release && await exists(out)) throw new Error(`${out} already exists; releases are never replaced`);
+  await mkdir(path.join(temp, 'node_modules'));
+  for (const entry of await readdir(path.join(root, 'node_modules'))) {
+    if (entry === 'electron') await symlink(path.join(root, 'node_modules', 'electron'), electron, 'junction');
+    else await cp(path.join(root, 'node_modules', entry), path.join(temp, 'node_modules', entry), { recursive: true });
+  }
+  run(process.execPath, ['scripts/build-native.mjs', ...(linux ? [] : [licenses])], temp);
+  run(process.execPath, ['scripts/build.mjs'], temp);
+  const packaged = JSON.parse(run(process.execPath, ['scripts/package.mjs'], temp).trim().split(/\r?\n/).at(-1));
+
+  if (!release) {
+    await mkdir(path.join(root, 'dist'), { recursive: true });
+    const allocation = await mkdtemp(path.join(root, 'dist', 'win-browser-'));
+    const directory = path.join(allocation, 'win-browser');
+    await cp(packaged.directory, directory, { recursive: true });
+    result = { directory, version, runtime: packaged.runtime, source: 'working tree' };
+  } else {
+    await mkdir(path.dirname(out), { recursive: true });
+    await mkdir(out);
+    const directory = path.join(out, 'win-browser');
+    await cp(packaged.directory, directory, { recursive: true });
+    const zip = linux ? `win-browser-v${version}-linux-x64.tar.gz` : `win-browser-v${version}-windows-x64.zip`;
+    run(tar, [linux ? '-z' : '-a', '-c', '-f', zip, 'win-browser'], out);
+    const zipSha256 = await sha256(path.join(out, zip));
+    await writeFile(path.join(out, `${zip}.sha256`), `${zipSha256}  ${zip}\n`);
+    const listing = [];
+    for (const relative of await files(directory)) listing.push(`${await sha256(path.join(directory, relative))}  win-browser/${relative}`);
+    const sums = `win-browser-v${version}-files.sha256`;
+    await writeFile(path.join(out, sums), `${listing.join('\n')}\n`);
+    await writeFile(path.join(out, 'release.json'), `${JSON.stringify({
+      version, commit, source: 'git archive of the commit', runtime: packaged.runtime,
+      package: 'win-browser', ...(linux ? { archive: zip, archiveSha256: zipSha256, platform: 'linux-x64' } : { zip, zipSha256 }), files: listing.length, fileSums: sums,
+    }, null, 2)}\n`);
+    result = { directory, version, commit, runtime: packaged.runtime, ...(linux ? { archive: path.join(out, zip), archiveSha256: zipSha256 } : { zip: path.join(out, zip), zipSha256 }), files: listing.length };
+  }
+} finally {
+  try {
+    if ((await lstat(electron)).isSymbolicLink()) await unlink(electron).catch(() => rmdir(electron));
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (await exists(electron)) throw new Error(`Junction still present, temp copy kept: ${electron}`);
+  await rm(temp, { recursive: true, force: true });
+}
+console.log(JSON.stringify(result));
