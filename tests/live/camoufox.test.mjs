@@ -601,6 +601,7 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
 
   const heightBefore = await rdp.chromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); return w.outerHeight - w.innerHeight; })()');
   let chromeEvalCount = 0;
+  let bootstrapScript;
   let dropMountReply = false;
   let confirmedMount = false;
   const origChromeEval = rdp.chromeEval.bind(rdp);
@@ -610,6 +611,7 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
     ensureConnected: (...a) => rdp.ensureConnected(...a),
     async chromeEval(script, timeout) {
       if (!script.includes('function mountWindow')) return origChromeEval(script, timeout);
+      bootstrapScript = script;
       chromeEvalCount++;
       const result = await origChromeEval(script, timeout);
       if (result > 0 && dropMountReply) {
@@ -762,6 +764,9 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   await until(() => received.length === 2, 'authenticated action from the surviving window');
   assert.deepEqual(received[1], { action: 'resume', tabId: 't2' });
   assert.equal(chromeEvalCount, 2, 'window recovery keeps the confirmed mount');
+  assert.ok(await origChromeEval(bootstrapScript) > 0);
+  assert.equal(await origChromeEval(`Services.wm.getMostRecentWindow('navigator:browser')
+    .document.getElementById('wb-agent-nav-bar')._wbTabId`), 't2', 'retry in the surviving window keeps current state');
 
   toolbar.close();
   const removed = await until(async () => {

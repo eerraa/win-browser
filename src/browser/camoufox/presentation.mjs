@@ -81,28 +81,18 @@ export function toolbarLabels(locale) {
 
 function buildChromeToolbarBootstrap({ port, token, locale, initialState, expectedNonce = '' }) {
   const labels = toolbarLabels(locale);
-  return `(() => {
-    const EXPECTED_NONCE = ${JSON.stringify(expectedNonce || '')};
-    try {
-      if (EXPECTED_NONCE && Services.env?.get('WB_LAUNCH_NONCE') !== EXPECTED_NONCE) return -1;
-    } catch { if (EXPECTED_NONCE) return -1; }
-    const PORT = ${Number(port)};
-    const TOKEN = ${JSON.stringify(token)};
-    const L = ${JSON.stringify(labels)};
-    const INITIAL_STATE = ${JSON.stringify(initialState ?? { elevated: false, canElevate: false, profileLabel: '', profilePersistent: false, activeId: '', visible: false, tabs: [] })};
+  const script = `(() => {
+    const { PORT, TOKEN, L } = JSON.parse(toolbarConfig);
     const HTML_NS = 'http://www.w3.org/1999/xhtml';
     const BAR_ID = 'wb-agent-nav-bar';
     const STYLE_ID = 'wb-agent-nav-style';
 
-    const existing = globalThis.__wbNavToolbar;
-    if (existing?.isOwnedBy?.(TOKEN)) return existing.start(INITIAL_STATE);
-    try { existing?.destroy(); } catch {}
-
     const browserIdToTabId = new Map();
     const mountedWins = new Set();
-    let lastState = INITIAL_STATE;
+    let lastState = null;
     let destroyed = false;
-    let stream = null;
+    let controller = null;
+    let reconnectTimer = null;
 
     function postAction(win, action, tabId, mode, onFail) {
       try {
@@ -359,7 +349,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
 
       const revokeBtn = makeBtn(doc, L.revoke, L.revokeTitle, () => {
         try {
-          const PS = Services.prompt;
+          const PS = promptService;
           const flags = (PS.BUTTON_POS_0 * PS.BUTTON_TITLE_IS_STRING)
             + (PS.BUTTON_POS_1 * PS.BUTTON_TITLE_IS_STRING)
             + PS.BUTTON_POS_1_DEFAULT;
@@ -388,6 +378,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       bar._wbOnTabSelect = onTabSelect;
       try { win.gBrowser?.tabContainer?.addEventListener('TabSelect', onTabSelect); } catch {}
       win.addEventListener('unload', onWindowUnload, { once: true });
+      win.__wbNavToolbar = api;
       mountedWins.add(win);
       renderWindow(win);
       return true;
@@ -395,7 +386,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
 
     function mountAll(options) {
       let count = 0;
-      const en = Services.wm.getEnumerator('navigator:browser');
+      const en = windowMediator.getEnumerator('navigator:browser');
       while (en.hasMoreElements()) {
         if (mountWindow(en.getNext(), options)) count++;
       }
@@ -416,12 +407,12 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       },
       onCloseWindow() {},
     };
-    Services.wm.addListener(wmListener);
+    windowMediator.addListener(wmListener);
 
     const api = {
       isOwnedBy(token) { return token === TOKEN; },
-      start(state) {
-        const count = api.sync(stream ? lastState : state);
+      start(stateJson) {
+        const count = api.sync(controller || reconnectTimer !== null ? lastState : JSON.parse(stateJson));
         ensureStream();
         return count;
       },
@@ -451,11 +442,13 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       destroy() {
         if (destroyed) return;
         destroyed = true;
-        stopStream();
-        try { Services.wm.removeListener(wmListener); } catch {}
+        controller?.abort();
+        if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+        try { windowMediator.removeListener(wmListener); } catch {}
         for (const win of [...mountedWins]) {
           try {
             win.removeEventListener('unload', onWindowUnload);
+            if (win.__wbNavToolbar === api) delete win.__wbNavToolbar;
             const bar = win.document?.getElementById(BAR_ID);
             if (bar?._wbOnTabSelect) win.gBrowser?.tabContainer?.removeEventListener('TabSelect', bar._wbOnTabSelect);
             bar?.remove();
@@ -463,72 +456,44 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
           } catch {}
         }
         mountedWins.clear();
-        if (globalThis.__wbNavToolbar === api) delete globalThis.__wbNavToolbar;
       },
     };
-
-    function stopStream() {
-      const binding = stream;
-      stream = null;
-      if (!binding) return;
-      try { binding.controller?.abort(); } catch {}
-      if (binding.retry !== null) {
-        try { binding.win.clearTimeout(binding.retry); } catch {}
-      }
-    }
-
-    function resetStream() {
-      stopStream();
-      lastState = null;
-      for (const win of mountedWins) renderWindow(win);
-    }
 
     function onWindowUnload(event) {
       const win = event.currentTarget;
       mountedWins.delete(win);
-      if (stream?.win !== win) return;
-      resetStream();
-      ensureStream();
+      if (win.__wbNavToolbar === api) delete win.__wbNavToolbar;
     }
 
     function ensureStream() {
-      if (destroyed) return;
-      if (stream?.win.closed) resetStream();
-      if (stream) return;
-      const win = [...mountedWins].find(candidate => !candidate.closed);
-      if (!win) return;
-      stream = { win, controller: null, retry: null };
-      connectStream(stream);
+      if (!destroyed && !controller && reconnectTimer === null && mountedWins.size) connectStream();
     }
 
-    async function connectStream(binding) {
-      if (stream !== binding) return;
-      const { win } = binding;
+    async function connectStream() {
+      controller = new AbortController();
       try {
-        const controller = new win.AbortController();
-        binding.controller = controller;
-        const res = await win.fetch('http://127.0.0.1:' + PORT + '/events', {
+        const res = await fetch('http://127.0.0.1:' + PORT + '/events', {
           method: 'GET',
           headers: { 'X-WB-Token': TOKEN },
           signal: controller.signal,
         });
-        if (stream !== binding) return;
-        if (res.ok && res.body) await readStream(binding, res.body.getReader(), new win.TextDecoder());
+        if (!destroyed && res.ok && res.body) await readStream(res.body.getReader());
       } catch {}
-      if (stream !== binding) return;
-      if (win.closed) { ensureStream(); return; }
-      binding.controller = null;
-      binding.retry = win.setTimeout(() => {
-        binding.retry = null;
-        connectStream(binding);
-      }, 500);
+      controller = null;
+      if (!destroyed) {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          ensureStream();
+        }, 500);
+      }
     }
 
-    async function readStream(binding, reader, decoder) {
+    async function readStream(reader) {
+      const decoder = new TextDecoder();
       let buf = '';
-      while (stream === binding) {
+      while (!destroyed) {
         const { value, done } = await reader.read();
-        if (done || stream !== binding) return;
+        if (done || destroyed) return;
         buf += decoder.decode(value, { stream: true });
         let sep;
         while ((sep = buf.indexOf('\\n\\n')) !== -1) {
@@ -547,8 +512,44 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       }
     }
 
+    return api;
+  })()`;
+  return `(() => {
+    const EXPECTED_NONCE = ${JSON.stringify(expectedNonce || '')};
+    try {
+      if (EXPECTED_NONCE && Services.env?.get('WB_LAUNCH_NONCE') !== EXPECTED_NONCE) return -1;
+    } catch { if (EXPECTED_NONCE) return -1; }
+    const PORT = ${Number(port)};
+    const TOKEN = ${JSON.stringify(token)};
+    const L = ${JSON.stringify(labels)};
+    const INITIAL_STATE = ${JSON.stringify(initialState ?? { elevated: false, canElevate: false, profileLabel: '', profilePersistent: false, activeId: '', visible: false, tabs: [] })};
+    const stateJson = JSON.stringify(INITIAL_STATE);
+    const existing = globalThis.__wbNavToolbar;
+    if (existing?.isOwnedBy?.(TOKEN)) return existing.start(stateJson);
+    const windows = Services.wm.getEnumerator('navigator:browser');
+    while (windows.hasMoreElements()) {
+      const mounted = windows.getNext().__wbNavToolbar;
+      if (mounted?.isOwnedBy?.(TOKEN)) {
+        globalThis.__wbNavToolbar = mounted;
+        return mounted.start(stateJson);
+      }
+    }
+    try { existing?.destroy(); } catch {}
+    const utils = Components.utils;
+    const scope = utils.Sandbox(Services.scriptSecurityManager.getSystemPrincipal(), {
+      sandboxName: 'win-browser Agent Control',
+      wantXrays: false,
+      wantGlobalProperties: ['fetch', 'AbortController', 'TextDecoder'],
+    });
+    const timers = ChromeUtils.importESModule('resource://gre/modules/Timer.sys.mjs');
+    scope.setTimeout = timers.setTimeout;
+    scope.clearTimeout = timers.clearTimeout;
+    scope.windowMediator = Services.wm;
+    scope.promptService = Services.prompt;
+    scope.toolbarConfig = JSON.stringify({ PORT, TOKEN, L });
+    const api = utils.evalInSandbox(${JSON.stringify(script)}, scope);
     globalThis.__wbNavToolbar = api;
-    return api.start(INITIAL_STATE);
+    return api.start(stateJson);
   })()`;
 }
 
