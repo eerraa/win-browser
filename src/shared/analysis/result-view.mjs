@@ -27,7 +27,7 @@ function pageSection(sections, { section, cursor, limit = 30 }) {
     fail('INVALID_ARGUMENT', 'Invalid cursor for this evidence section', { requestedInputDispatched: false });
   }
   const selected = takeRows(rows, offset, limit, PAGE_BYTES);
-  if (!selected.length && offset < rows.length) fail('ANALYSIS_LIMIT', 'Record exceeds the page budget. Read the local artifact for complete detail.');
+  if (!selected.length && offset < rows.length) fail('ANALYSIS_LIMIT', 'Record exceeds the page budget');
   const end = offset + selected.length;
   return { section, rows: selected, total: rows.length, next: end < rows.length ? String(end) : null };
 }
@@ -37,7 +37,8 @@ export function projectLists(base, lists, args) {
   const omitted = {};
   const preview = {};
   for (const [section, rows] of Object.entries(lists)) {
-    const shown = takeRows(rows, 0, INDEX_ROWS, INDEX_BYTES);
+    const shown = section === 'findings' ? takeRows(rows, 0, rows.length, PAGE_BYTES)
+      : takeRows(rows, 0, INDEX_ROWS, INDEX_BYTES);
     preview[section] = shown;
     if (shown.length < rows.length) omitted[section] = rows.length - shown.length;
   }
@@ -77,7 +78,16 @@ function resultSections(record) {
   const sections = { references: record.references ?? [] };
   if (record.kind === 'snapshot-comparison') {
     for (const type of ['requests', 'console']) {
-      for (const [key, rows] of Object.entries(record.result[type])) sections[type + '.' + key] = rows;
+      for (const [key, rows] of Object.entries(record.result[type])) {
+        const name = type + '.' + key;
+        sections[name] = rows.map((row, index) => {
+          if (Buffer.byteLength(JSON.stringify(row)) + 1 <= PAGE_BYTES) return row;
+          const { ids, ...group } = row;
+          const idsSection = name + '.' + index + '.ids';
+          sections[idsSection] = ids;
+          return { ...group, idsSection, evidenceCount: ids.length };
+        });
+      }
       for (const side of ['before', 'after']) sections[side + '.' + type] = record.inputs[side][type];
     }
   } else {

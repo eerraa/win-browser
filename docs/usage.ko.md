@@ -212,7 +212,8 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 특정 요청을 이미 찾았다면 같은 탭의 `browse network` 행 ID로
 `analyze {action:"snapshot",tabId:"t1",networkId:"n17",bodies:true}`를 호출합니다.
 응답의 `snapshotId`와 `evidenceId`로 상세를 읽거나 레코드를 비교할 수 있습니다.
-캡처할 때 `caseId`도 지정할 수 있습니다. 임시 세션의 증거에는
+같은 탭에서 여러 요청을 저장할 때는 `networkIds`에 최대 여덟 개를 넣습니다.
+응답의 `evidenceIds`는 입력 순서와 같습니다. 캡처할 때 `caseId`도 지정할 수 있습니다. 임시 세션의 증거에는
 `publishable:false`가 표시됩니다. 소스 맵 조회, 스냅샷 전체 비교, 재현 시도에는
 전체 스냅샷을 사용합니다.
 
@@ -231,7 +232,7 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
    스냅샷 비교와 상관관계 분석은 요약을 반환합니다. 파생 레코드 ID로 `get`을 호출해
    섹션을 확인하고, `section:"requests.onlyAfter"`처럼 필요한 섹션만 읽을 수 있습니다.
    케이스 조회와 보고서 열기에도 `section`을 지정할 수 있습니다. 다음 페이지에는
-   응답의 `next`를 `cursor`로 넣습니다.
+   응답의 `next`를 `cursor`로 넣습니다. 비교 항목에 `idsSection`이 있으면 그 섹션에서 증거 ID를 읽습니다.
 4. `report {op:"publish",caseId,findings}`가 봉인된 보고서를 씁니다. 결론은
    `observation`, `inference`(`confidence` 필요), `gap`이며 근거 ID를 인용합니다.
    서비스 전용 요청 ID로 증거를 연결하려면 `browser-policy.json`에 `"correlationHeaders":["X-Order-ID"]`처럼 헤더 이름을 추가합니다. 마스킹 규칙이 적용된 값은 식별자로 쓰지 않습니다.

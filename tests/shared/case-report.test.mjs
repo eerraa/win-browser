@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { correlate, identifiersOf, recordIdentifiers, reproduce } from '../../src/shared/analysis/case-logic.mjs';
+import { CORRELATE_ALGORITHM, CORRELATE_ALGORITHM_V1, correlate, identifiersOf, recordIdentifiers, reproduce } from '../../src/shared/analysis/case-logic.mjs';
 import { canonical, digestOf, sealReport, verifyReport } from '../../src/shared/analysis/case-report.mjs';
 import { compareRecords, compareSnapshots, normalizePath, recordCompareInput } from '../../src/shared/analysis/compare.mjs';
 
@@ -110,6 +110,23 @@ test('sealed case reports verify and reveal tampering of files, records and deri
   const labels = verifyReport(sealReport({ report: userOnly, har: {} }), 'connection').labels;
   assert.deepEqual(labels.problems, [{ id: 'f1', problem: 'observation-without-observed-evidence' }]);
   assert.equal(canonical({ b: 1, a: undefined, c: [undefined] }), '{"b":1,"c":[null]}');
+  const coverageReport = sampleReport();
+  const inputs = { anchor: { id: 'u1', identifiers: [], time: { from: 1000, to: 2000 } },
+    skewMs: 0,
+    coverage: [{ recordedSince: 900, capturedAt: new Date(2100).toISOString(), selection: 'selected-http' }] };
+  const old = correlate({ ...inputs, coverage: [] }, CORRELATE_ALGORITHM_V1);
+  const current = correlate(inputs);
+  assert.equal(old.ledger.browserNetwork.code, 'browser:no-match');
+  assert.equal(current.ledger.browserNetwork.code, 'browser:selection-limited');
+  const full = { recordedSince: 900, capturedAt: new Date(2100).toISOString() };
+  assert.equal(correlate({ ...inputs, coverage: [...inputs.coverage, full] }).ledger.browserNetwork.code, 'browser:no-match');
+  assert.equal(correlate({ ...inputs, coverage: [...inputs.coverage, { ...full, recordedSince: 1100 }] })
+    .ledger.browserNetwork.code, 'browser:selection-limited');
+  const derived = { kind: 'correlation', source: 'tool-derived', layer: 'tool', references: ['u1'] };
+  coverageReport.derived.push({ ...derived, id: 'x1', algorithm: CORRELATE_ALGORITHM_V1, inputs: { ...inputs, coverage: [] }, result: old },
+    { ...derived, id: 'x2', algorithm: CORRELATE_ALGORITHM, inputs, result: current });
+  assert.deepEqual(verifyReport(sealReport({ report: coverageReport, har: {} }), 'library').recompute.items,
+    { k1: 'match', x1: 'match', x2: 'match' });
 });
 
 test('report waterfall orders measured requests per snapshot and distinguishes missing and zero timings', () => {

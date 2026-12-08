@@ -205,11 +205,13 @@ export async function runInvestigationWorkflow({ browse, analyze, url, root }) {
   const live = (await browse({ action: 'network', tabId, filter: '/submit method:POST status:422' })).rows
     .find(row => row.s === 422 && !row.st);
   assert.ok(live);
-  const one = await analyze({ action: 'snapshot', tabId, networkId: live.id, bodies: true });
-  assert.deepEqual(one.counts, { network: 1, console: 0 });
-  assert.equal(one.coverage.selection, 'single-http');
-  assert.ok(one.publishable);
-  const selectedBody = await analyze({ action: 'get', snapshotId: one.snapshotId, id: one.evidenceId, view: 'responseBody' });
+  const completed = (await browse({ action: 'network', tabId, filter: '/done status:200' })).rows.find(row => !row.st);
+  assert.ok(completed);
+  const selected = await analyze({ action: 'snapshot', tabId, networkIds: [live.id, completed.id], bodies: true });
+  assert.deepEqual(selected.counts, { network: 2, console: 0 });
+  assert.equal(selected.coverage.selection, 'selected-http');
+  assert.ok(selected.publishable);
+  const selectedBody = await analyze({ action: 'get', snapshotId: selected.snapshotId, id: selected.evidenceIds[0], view: 'responseBody' });
   assert.deepEqual(selectedBody.body, body.body);
   return { tabId, snapshotId: after.snapshotId, network, console, source, sourceArgs, get, click, capture, list };
 }

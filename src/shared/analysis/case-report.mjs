@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { CASE_LIMITS } from './contract.mjs';
-import { correlate, reproduce } from './case-logic.mjs';
+import { CORRELATE_ALGORITHM, CORRELATE_ALGORITHM_V1, correlate, reproduce } from './case-logic.mjs';
 import { fail } from '../contract.mjs';
 import { compareRecords, compareSnapshots, recordCompareInput } from './compare.mjs';
 import { connectionPaths } from '../paths.mjs';
@@ -161,7 +161,10 @@ function recomputes(record, evidence, snapshots) {
         && same(snapshots.get(record.after.snapshotId)?.index, record.inputs.after)
         && same(compareSnapshots(record.inputs.before, record.inputs.after), record.result);
     }
-    if (record.kind === 'correlation') return same(correlate(record.inputs), record.result);
+    if (record.kind === 'correlation') {
+      return [CORRELATE_ALGORITHM_V1, CORRELATE_ALGORITHM].includes(record.algorithm)
+        && same(correlate(record.inputs, record.algorithm), record.result);
+    }
     if (record.kind === 'reproduction') return same(reproduce(record.inputs), record.result);
   } catch {
     return false;

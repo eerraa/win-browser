@@ -300,13 +300,15 @@ export class Cases {
       scenario: c.scenario, publishable: snapshots.every(snapshot => !snapshot.temporary) }, {
       snapshots,
       ...(c.marks.size ? { marks: [...c.marks].map(([id, annotation]) => ({ id, ...annotation })) } : {}),
-      records: [...c.records.values()].map(record => ({ id: record.id, kind: record.kind, source: record.source, summary: summarize(record) })),
+      records: [...c.records.values()].reverse().map(record => ({ id: record.id, kind: record.kind, source: record.source, summary: summarize(record) })),
       operatorLogs: [...c.logs].map(([slug, log]) => ({ slug, fileDigest: log.digest, lines: log.lines.length })),
     }, args);
   }
 
   #join(c, snapshotId, { label, run }, owned, owner) {
     const { snapshot } = this.investigation.access(snapshotId, owned, owner);
+    if (run && snapshot.coverage.selection) fail('INVALID_ARGUMENT', 'Reproduction attempts require a full snapshot');
+    this.investigation.retain(snapshotId, owned, owner, c.id);
     const meta = { label: label ? mask(label, 64) : undefined,
       info: { tabId: snapshot.tabId, sessionId: snapshot.sessionId, capturedAt: snapshot.capturedAt, temporary: snapshot.temporary,
         selection: snapshot.coverage.selection } };
@@ -330,8 +332,13 @@ export class Cases {
       this.investigation.release(result.snapshotId, c.id);
       fail('CASE_UNAVAILABLE', 'The case closed during the snapshot');
     }
-    const runId = this.#join(c, result.snapshotId, args, owned, caller.sessionId);
-    return { ...result, caseId: c.id, label: c.snapshots.get(result.snapshotId).label, runId };
+    try {
+      const runId = this.#join(c, result.snapshotId, args, owned, caller.sessionId);
+      return { ...result, caseId: c.id, label: c.snapshots.get(result.snapshotId).label, runId };
+    } catch (error) {
+      this.investigation.release(result.snapshotId, c.id);
+      throw error;
+    }
   }
 
   async attach(args, owned, owner) {
@@ -339,7 +346,6 @@ export class Cases {
     if (args.snapshotId) {
       if (c.snapshots.has(args.snapshotId)) fail('INVALID_ARGUMENT', 'The snapshot is already in this case');
       if (c.snapshots.size >= C.snapshotsPerCase) fail('CASE_LIMIT', 'The case holds the maximum number of snapshots');
-      this.investigation.retain(args.snapshotId, owned, owner, c.id);
       return { caseId: c.id, snapshotId: args.snapshotId, runId: this.#join(c, args.snapshotId, args, owned, owner) };
     }
     if (args.view) return this.#attachView(c, owned, args.view);
@@ -493,7 +499,7 @@ export class Cases {
       anchor, skewMs: args.clockSkewMs ?? 2000,
       windows: sources.flatMap(({ snapshot }) => snapshot.coverage.humanControlWindows.map(({ id, start, end }) => ({ id, start, end }))),
       coverage: sources.map(({ snapshot }) => ({ snapshotId: snapshot.id, recordedSince: snapshot.coverage.recordedSince,
-        selection: snapshot.coverage.selection })),
+        capturedAt: snapshot.capturedAt, selection: snapshot.coverage.selection })),
       logsSupplied: c.logs.size > 0,
       views: [...c.records.values()].filter(record => record.kind === 'page-view').map(record => record.id),
     };
@@ -525,7 +531,7 @@ export class Cases {
       const a = this.investigation.access(args.before.snapshotId, owned, owner);
       const b = this.investigation.access(args.after.snapshotId, owned, owner);
       if (a.snapshot.coverage.selection || b.snapshot.coverage.selection) {
-        fail('INVALID_ARGUMENT', 'Compare whole snapshots without networkId, or compare two evidence ids');
+        fail('INVALID_ARGUMENT', 'Compare full snapshots, or compare two evidence ids');
       }
       const inputs = { before: snapshotIndex(a.snapshot.network, a.snapshot.console), after: snapshotIndex(b.snapshot.network, b.snapshot.console) };
       const result = compareSnapshots(inputs.before, inputs.after);

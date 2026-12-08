@@ -1,4 +1,5 @@
-export const CORRELATE_ALGORITHM = 'wb-correlate/1';
+export const CORRELATE_ALGORITHM_V1 = 'wb-correlate/1';
+export const CORRELATE_ALGORITHM = 'wb-correlate/2';
 export const REPRODUCE_ALGORITHM = 'wb-reproduce/1';
 export const PRECISION_MS = Object.freeze({ second: 1000, minute: 60000, hour: 3600000 });
 
@@ -35,7 +36,8 @@ export function recordIdentifiers(correlation) {
 
 const listStatus = list => list.length === 1 ? 'candidate' : 'ambiguous';
 
-export function correlate({ anchor, skewMs = 2000, windows = [], coverage = [], browser = [], logs = [], logsSupplied = false, views = [] }) {
+export function correlate({ anchor, skewMs = 2000, windows = [], coverage = [], browser = [], logs = [], logsSupplied = false, views = [] },
+  algorithm = CORRELATE_ALGORITHM) {
   const wanted = new Set(anchor.identifiers ?? []);
   const hit = item => item.identifiers.some(value => wanted.has(value));
   const browserMatches = browser.filter(hit);
@@ -58,6 +60,9 @@ export function correlate({ anchor, skewMs = 2000, windows = [], coverage = [], 
   }
   const since = coverage.map(item => item.recordedSince).filter(Number.isFinite);
   const recordedSince = since.length ? Math.min(...since) : null;
+  const selectionLimited = algorithm === CORRELATE_ALGORITHM && coverage.some(item => item.selection === 'selected-http')
+    && !coverage.some(item => !item.selection && (!range || (Number.isFinite(item.recordedSince)
+      && item.recordedSince <= range.from && Date.parse(item.capturedAt) >= range.to)));
   const idsOf = list => list.map(item => item.id);
   let browserNetwork;
   if (browserMatches.length) browserNetwork = { status: 'matched', basis: 'request-id', evidence: idsOf(browserMatches) };
@@ -67,8 +72,7 @@ export function correlate({ anchor, skewMs = 2000, windows = [], coverage = [], 
   } else if (browserCandidates.length) {
     browserNetwork = { status: listStatus(browserCandidates), basis: 'method-path-time', evidence: idsOf(browserCandidates) };
   } else if (placement === 'ambiguous') browserNetwork = { status: 'missing', code: 'withheld:human-control-possible', evidence: [window] };
-  else browserNetwork = { status: 'missing',
-    code: coverage.some(item => item.selection === 'single-http') ? 'browser:selection-limited' : 'browser:no-match', evidence: [] };
+  else browserNetwork = { status: 'missing', code: selectionLimited ? 'browser:selection-limited' : 'browser:no-match', evidence: [] };
   const bodies = browserMatches.map(item => item.body);
   const responseBody = browserMatches.length
     ? bodies.includes('available') ? { status: 'found', evidence: idsOf(browserMatches.filter(item => item.body === 'available')) }

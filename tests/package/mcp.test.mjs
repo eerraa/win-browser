@@ -859,6 +859,7 @@ for (const engine of ['camoufox', 'electron']) {
     assert.deepEqual(textOf(help).split('\n').map(line => line.split(' ')[0]), actions);
     assert.deepEqual(descriptors[1].inputSchema.properties.action.enum, actions);
     assert.equal(Object.hasOwn(descriptors[1].inputSchema.properties, 'networkId'), engine === 'camoufox');
+    assert.equal(Object.hasOwn(descriptors[1].inputSchema.properties, 'networkIds'), engine === 'camoufox');
     const { clock, ...meta } = dataOf(await analyze(enabled, { action: 'status' }));
     assert.ok(clock.timeZone && Date.parse(clock.now));
     assert.deepEqual(meta, { engine, companionState: 'not-started', capabilities: { http: 'supported', jsonBodies: 'best-effort',

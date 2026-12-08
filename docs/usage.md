@@ -210,8 +210,10 @@ Electron supports the tab-based HTTP report and reports investigation as
 
 For one known request, pass its live `browse network` row ID as
 `analyze {action:"snapshot",tabId:"t1",networkId:"n17",bodies:true}`. Use its
-`snapshotId` and `evidenceId` directly with `get` or a record comparison. You can
-also pass `caseId` when capturing. The response marks temporary-session evidence
+`snapshotId` and `evidenceId` directly with `get` or a record comparison. For
+several requests on the same tab, pass up to eight `networkIds` and use the
+returned `evidenceIds` in that order. You can also pass `caseId` when capturing.
+The response marks temporary-session evidence
 as `publishable:false`. Use a full snapshot for source maps, whole-snapshot
 comparisons and reproduction attempts.
 
@@ -232,6 +234,7 @@ comparisons and reproduction attempts.
    derived record ID to find sections. To read only the relevant rows, pass the
    section name, for example `section:"requests.onlyAfter"`. Case views and report
    opens also accept a section. Use the returned `next` as `cursor` for the next page.
+   If a group gives an `idsSection`, read that section to page its evidence IDs.
 4. `report {op:"publish",caseId,findings}` writes a sealed report. Findings are
    `observation`, `inference` (with `confidence`) or `gap` and cite evidence IDs.
    To correlate application-specific request IDs, add e.g. `"correlationHeaders":["X-Order-ID"]` to `browser-policy.json`. Matching uses recorded identifier values and respects field masks.

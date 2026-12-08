@@ -12,6 +12,7 @@ import { Investigation } from '../../src/browser/analysis/investigation.mjs';
 import { validateAnalysisArgs } from '../../src/shared/analysis/contract.mjs';
 import { recordIdentifiers } from '../../src/shared/analysis/case-logic.mjs';
 import { readReport, verifyReport } from '../../src/shared/analysis/case-report.mjs';
+import { projectAnalysisRecord, projectLists } from '../../src/shared/analysis/result-view.mjs';
 import { fail } from '../../src/shared/contract.mjs';
 import { connectionPaths } from '../../src/shared/paths.mjs';
 import { isProtectedInternalPath } from '../../src/shared/preferences.mjs';
@@ -268,6 +269,7 @@ test('large snapshot comparisons and correlations page their detail while sealed
 
   await h.call({ action: 'attach', caseId, report: { requestId: 'incident-shared-id' } });
   const linked = h.call({ action: 'correlate', caseId });
+  assert.equal(h.call({ action: 'case', op: 'view', caseId }).records[0].id, linked.id);
   assert.equal(linked.ledger.browserNetwork.evidenceCount, 50);
   assert.equal(linked.ledger.browserNetwork.evidence.length, 5);
   const hits = h.call({ action: 'get', caseId, id: linked.id, section: 'browserNetwork', limit: 10, cursor: '45' });
@@ -287,6 +289,22 @@ test('large snapshot comparisons and correlations page their detail while sealed
   assert.equal(records.find(record => record.id === linked.id).inputs.browser.length, 50);
 });
 
+test('oversized comparison groups keep their signature and page the evidence IDs separately', () => {
+  const ids = Array.from({ length: 200 }, (_, index) => 'd1f67aaf-fa8e-457a-afd1-2a06eba988f1.n' + (index + 1));
+  const signature = 'POST /' + '0123456789'.repeat(465) + ' xhr';
+  const record = { id: 'k1', kind: 'snapshot-comparison', result: { requests: { onlyAfter: [{ signature, ids }] }, console: {} },
+    inputs: { before: { requests: [], console: [] }, after: { requests: [], console: [] } } };
+  const page = projectAnalysisRecord(record, { section: 'requests.onlyAfter' });
+  assert.ok(Buffer.byteLength(JSON.stringify(page)) < 12 * 1024);
+  assert.deepEqual(page.rows, [{ signature, idsSection: 'requests.onlyAfter.0.ids', evidenceCount: 200 }]);
+  const { rows, next } = projectAnalysisRecord(record, { section: page.rows[0].idsSection, limit: 100 });
+  const rest = projectAnalysisRecord(record, { section: page.rows[0].idsSection, cursor: next, limit: 100 });
+  assert.deepEqual([...rows, ...rest.rows], ids);
+  assert.equal(rest.next, null);
+  const findings = Array.from({ length: 10 }, (_, index) => ({ id: 'f' + index, claim: 'x'.repeat(400) }));
+  assert.deepEqual(projectLists({}, { findings }, {}).findings, findings);
+});
+
 test('targeted case captures identify their coverage and require record-level comparisons', async t => {
   const h = harness(await dataRoot(t));
   const t1 = tab('t1');
@@ -302,8 +320,14 @@ test('targeted case captures identify their coverage and require record-level co
   assert.doesNotMatch(JSON.stringify(row), /other-tab-canary/);
   assert.throws(() => h.call({ action: 'compare', caseId, scope: 'snapshots',
     before: { snapshotId: selected.snapshotId }, after: { snapshotId: selected.snapshotId } }), { code: 'INVALID_ARGUMENT' });
+  const pending = await h.call({ action: 'snapshot', tabId: 't2', networkId: 'n1' });
+  await assert.rejects(h.call({ action: 'attach', caseId, snapshotId: pending.snapshotId, run: { variant: 'fault', attempt: 1 } }),
+    { code: 'INVALID_ARGUMENT' });
+  assert.equal(h.call({ action: 'case', op: 'view', caseId }).snapshots.length, 1);
   await h.call({ action: 'attach', caseId, report: { requestId: 'unknown-request' } });
   assert.equal(h.call({ action: 'correlate', caseId }).ledger.browserNetwork.code, 'browser:selection-limited');
+  await h.call({ action: 'snapshot', tabId: 't1', caseId });
+  assert.equal(h.call({ action: 'correlate', caseId }).ledger.browserNetwork.code, 'browser:no-match');
 });
 
 test('a scenario reproduces the same fault three times and the fixed build recovers', async t => {

@@ -22,7 +22,7 @@ const catalog = Object.freeze({
   help: 'List the analysis actions.',
   status: 'Report the engine, companion state, capabilities and the local clock.',
   report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. Verify and open by reportId, including reports in analysis-library. Open previews findings, evidence, derived records and snapshots; pass one of those names as section to page it.',
-  snapshot: 'Freeze owned Camoufox HTTP, WebSocket and console evidence. Pass networkId from browse network on the same tab to freeze one HTTP request and return its evidenceId. bodies:true reads masked bodies, sources:true resolves local source maps in a full snapshot. caseId retains evidence; run records a full reproduction attempt.',
+  snapshot: 'Freeze owned Camoufox HTTP, WebSocket and console evidence. Pass networkId or up to eight networkIds from browse network on the same tab to freeze those HTTP requests and return their evidence IDs. bodies:true reads masked bodies, sources:true resolves local source maps in a full snapshot. caseId retains evidence; run records a full reproduction attempt.',
   list: 'Page through network, websocket or console evidence in a snapshot. Search masked fields and captured JSON with filter.text. Network filters also include path, method, status, type, correlation, errorCode. Console also accepts level.',
   get: 'Read evidence by id from a snapshot, a case or a report. Snapshot HTTP views include detail, shape and body. Large derived records return sections; pass section and optional cursor and limit to read a page.',
   compare: 'Compare two HTTP records. With caseId the records may come from different tabs and sessions, and scope:"snapshots" compares two whole snapshots.',
@@ -47,6 +47,7 @@ export function analysisHelp(engine = 'camoufox') {
 
 const string = (maxLength, extra) => ({ type: 'string', minLength: 1, maxLength, ...extra });
 const id = string(128);
+const networkId = { type: 'string', maxLength: 32, pattern: '^n[1-9][0-9]*$' };
 const caseId = string(64, { pattern: '^case_[0-9a-f-]{36}$' });
 const reportId = string(64, { pattern: '^rpt_[0-9a-f-]{36}$' });
 const slug = string(64, { pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' });
@@ -91,7 +92,7 @@ const branches = [
     evidenceIds: array(id, 1, INVESTIGATION_LIMITS.rows * 2) }, ['op', 'snapshotId', 'evidenceIds']),
   branch('report', { op: { const: 'publish' }, caseId, findings: array(finding, 1, CASE_LIMITS.findings),
     bodies: optionalBoolean }, ['op', 'caseId', 'findings']),
-  branch('snapshot', { tabId: id, networkId: string(32, { pattern: '^n[1-9][0-9]*$' }), bodies: optionalBoolean,
+  branch('snapshot', { tabId: id, networkId, networkIds: array(networkId, 1, 8), bodies: optionalBoolean,
     sources: optionalBoolean, caseId, label: string(64), run }, ['tabId']),
   ...Object.entries(filters).map(([kind, filter]) =>
     branch('list', { ...list, kind: { const: kind }, filter }, ['snapshotId', 'kind'])),
@@ -178,7 +179,7 @@ function accepts(schema, value) {
     case 'boolean':
       return typeof value === 'boolean';
     case 'string':
-      return typeof value === 'string' && value.length >= schema.minLength && value.length <= schema.maxLength
+      return typeof value === 'string' && value.length >= (schema.minLength ?? 0) && value.length <= schema.maxLength
         && (!schema.pattern || new RegExp(schema.pattern).test(value));
     default:
       return false;
@@ -195,7 +196,10 @@ export function validateAnalysisArgs(args) {
   if (args.action === 'report') return args.op === 'export' || args.op === 'publish' ? { ...args, bodies: args.bodies ?? false } : args;
   if (args.action === 'snapshot') {
     if ((args.run || args.label) && !args.caseId) invalid('label and run need caseId');
-    if (args.networkId && (args.run || args.sources)) invalid('Source maps and reproduction attempts require a full snapshot');
+    if (args.networkIds && args.networkId) {
+      invalid('Use either networkId or a list of distinct networkIds');
+    }
+    if ((args.networkId || args.networkIds) && (args.run || args.sources)) invalid('Source maps and reproduction attempts require a full snapshot');
     return { ...args, bodies: args.bodies ?? false, sources: args.sources ?? false };
   }
   if (args.action === 'attach' && args.report && !Object.keys(args.report).length) invalid('report needs at least one field');

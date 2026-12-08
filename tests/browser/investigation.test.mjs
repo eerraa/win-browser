@@ -169,7 +169,7 @@ test('a live network id freezes one masked request beyond the full snapshot row 
   assert.equal(rows.find(row => row.u.endsWith('/row-0')).id, 'n1');
   const captured = await f.capture({ networkId: 'n1', bodies: true });
   assert.deepEqual(captured.counts, { network: 1, console: 0 });
-  assert.equal(captured.coverage.selection, 'single-http');
+  assert.equal(captured.coverage.selection, 'selected-http');
   assert.equal(captured.publishable, true);
   assert.deepEqual(reads, ['row-0']);
   const { snapshotId, evidenceId: id } = captured;
@@ -185,6 +185,12 @@ test('a live network id freezes one masked request beyond the full snapshot row 
   f.recorder.boundary();
   await assert.rejects(f.capture({ networkId: 'n206' }), { code: 'UNKNOWN_ENTRY' });
   await assert.rejects(f.capture({ networkId: 'n999999' }), { code: 'UNKNOWN_ENTRY' });
+  await assert.rejects(f.capture({ networkIds: ['n1', 'n206'], bodies: true }), { code: 'UNKNOWN_ENTRY' });
+  assert.deepEqual(reads, ['row-0']);
+  const batch = await f.capture({ networkIds: ['n205', 'n1'], bodies: true });
+  const get = id => f.read({ action: 'get', snapshotId: batch.snapshotId, id });
+  assert.deepEqual(batch.evidenceIds.map(id => get(id).url), ['https://fixture.test/row-204', 'https://fixture.test/row-0']);
+  assert.deepEqual(reads, ['row-0', 'row-204', 'row-0']);
   f.page.profile.temporary = true;
   assert.equal((await f.capture({ networkId: 'n1' })).publishable, false);
 });
