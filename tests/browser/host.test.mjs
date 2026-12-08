@@ -304,11 +304,17 @@ test('temporary session creation and opening cannot bypass Stop or handoff; clos
     }
     assert.equal((await call({ action: 'list_tabs' })).tabs.find(t => t.tabId === tabId).paused, 'explicit-stop');
     await tab.frame.menu.items.find(item => item.label === 'Resume automation').click();
-    await call({ action: 'handoff', tabId: opened.tabId });
+    const handoff = await call({ action: 'handoff', tabId: opened.tabId });
+    assert.match(handoff.text, /Only the person can return control.*\n.*list_tabs.*mode:"automation" and paused:null.*observe for fresh refs/);
+    const state = async () => (await call({ action: 'list_tabs' })).tabs.find(t => t.tabId === opened.tabId);
+    assert.equal((await state()).mode, 'native-handoff');
     await assert.rejects(call({ action: 'create_session' }), { code: 'AUTOMATION_PAUSED' });
     await assert.rejects(call({ action: 'close_session', sessionId: session.sessionId }), { code: 'AUTOMATION_PAUSED' });
     await assert.rejects(call({ action: 'observe', tabId: opened.tabId }), { code: 'PRIVATE_HANDOFF' });
     await temporary.frame.menu.items.find(item => item.label === 'Resume automation').click();
+    const returned = await state();
+    assert.equal(returned.mode, 'automation');
+    assert.equal(returned.paused, null);
     assert.equal((await call({ action: 'observe', tabId: opened.tabId })).sessionId, session.sessionId);
     assert.equal((await call({ action: 'close_session', sessionId: session.sessionId })).cleanupComplete, true);
   } finally { await host.close(); }
@@ -609,7 +615,7 @@ test('file picker capabilities distinguish HTML uploads from unsupported File Sy
     assert.deepEqual(new Set(capabilities.filePickers.unsupported),
       new Set(['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker']));
     const result = await call({ action: 'requests', tabId });
-    assert.deepEqual(result.capabilities.filePickers, capabilities.filePickers);
+    assert.equal(Object.hasOwn(result, 'capabilities'), false);
     assert.deepEqual(result.pending, []);
   } finally { await host.close(); }
 });
@@ -624,7 +630,7 @@ test('absent delegation reports capabilities and never creates a grant or routin
     assert.equal(selected, undefined);
     const result = await call({ action: 'requests', tabId });
     assert.equal(result.pending.length, 0);
-    assert.equal(result.capabilities.delegation.mode, 'disabled');
+    assert.equal((await call({ action: 'status' })).capabilities.delegation.mode, 'disabled');
     assert.match((await call({ action: 'permissions', tabId })).events.at(-1).reason, /Delegated device selection blocked/);
     assert.equal((await call({ action: 'list_tabs' })).tabs[0].mode, 'automation');
   } finally { await host.close(); }

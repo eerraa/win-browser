@@ -133,7 +133,7 @@ export class BrowserHost {
     }
     if (args.action === 'permissions') return this.permissions.status(p);
     if (args.action === 'requests') return {
-      tabId: p.id, pending: this.nativeRequests.list(p, caller?.requestOwner?.caller ?? caller), capabilities: this.status().capabilities,
+      tabId: p.id, pending: this.nativeRequests.list(p, caller?.requestOwner?.caller ?? caller),
     };
     if (args.action === 'respond') return this.#connection.registry.respond(p, args, caller, signal);
     if (args.action === 'downloads') return { items: structuredClone(p.downloads) };

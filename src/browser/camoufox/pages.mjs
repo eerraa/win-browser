@@ -481,7 +481,6 @@ export class PageRegistry {
     return {
       tabId: p.id,
       pending: this.host.nativeRequests.list(p, caller?.requestOwner?.caller ?? caller),
-      capabilities: this.host.status().capabilities,
     };
   }
 

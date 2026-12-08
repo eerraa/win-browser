@@ -5,7 +5,7 @@ import { confirmDisconnectDialog } from './consent.mjs';
 import { DEVTOOLS_LIMITS } from '../devtools/limits.mjs';
 import { BrowserHostError } from '../../shared/contract.mjs';
 import { saveUserPreferences } from '../../shared/preferences.mjs';
-import { MAX_TEMPORARY_SESSIONS, RETURN_TIMEOUT_MS } from '../common/host-common.mjs';
+import { HANDOFF_RETURN_GUIDANCE, MAX_TEMPORARY_SESSIONS, RETURN_TIMEOUT_MS } from '../common/host-common.mjs';
 import { AutomationMode } from '../common/automation-mode.mjs';
 
 export class AutomationControl extends AutomationMode {
@@ -315,9 +315,11 @@ export class AutomationControl extends AutomationMode {
 
   async requestHandoff(p, args) {
     await this.handoff(p, 'human-handoff', { source: 'agent' });
-    return this.connection.observation.plain(p, args.action, p.presentation.mode === 'native-handoff'
-      ? `mode ${p.presentation.mode}; the window flashes for the person. Only the person can return control in the browser window; no tool can resume`
-      : `mode ${p.presentation.mode}; handoff did not finish entering native control; the person can use Take control or Resume in the browser window`);
+    const mode = p.presentation.mode;
+    const status = mode === 'native-handoff'
+      ? `mode ${mode}; the window flashes for the person. Only the person can return control in the browser window.`
+      : `mode ${mode}; handoff did not finish entering native control; the person can use Take control or Resume in the browser window.`;
+    return this.connection.observation.plain(p, args.action, status + '\n' + HANDOFF_RETURN_GUIDANCE);
   }
 
   async setVisibility(p, args, signal) {

@@ -17,6 +17,7 @@ export const MIN_POINT_OPACITY = 0.1;
 export const MAX_SESSION_TABS = 32;
 export const MAX_TEMPORARY_SESSIONS = 16;
 export const RETURN_TIMEOUT_MS = 25000;
+export const HANDOFF_RETURN_GUIDANCE = 'After the person returns control, use list_tabs. When this tab shows mode:"automation" and paused:null, observe for fresh refs.';
 
 export const OWNER_STABLE = `function(){return new Promise(resolve=>{
   const box=()=>{const r=this.getBoundingClientRect();return [r.left,r.top,r.width,r.height]};

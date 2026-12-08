@@ -2,7 +2,7 @@ import { invalidateInspection } from '../devtools/inspection.mjs';
 import { MAX_PERSISTENT_PROFILES } from './profiles.mjs';
 import { camoufoxCapabilities } from '../../shared/policy.mjs';
 import { saveUserPreferences } from '../../shared/preferences.mjs';
-import { MAX_TEMPORARY_SESSIONS, RETURN_TIMEOUT_MS } from '../common/host-common.mjs';
+import { HANDOFF_RETURN_GUIDANCE, MAX_TEMPORARY_SESSIONS, RETURN_TIMEOUT_MS } from '../common/host-common.mjs';
 import { AutomationMode } from '../common/automation-mode.mjs';
 import { restoreBackgroundWindow } from './window-placement.mjs';
 
@@ -300,9 +300,10 @@ export class AutomationControl extends AutomationMode {
     return {
       disposition: res.mode === 'native-handoff' ? 'executed' : 'uncertain',
       action: 'handoff', tabId: p.id,
-      text: res.mode === 'native-handoff'
-        ? `mode ${res.mode}; the #nav-bar flashes for the person. Only the person can return control; no tool can resume`
-        : `mode ${res.mode}; handoff did not finish entering native control; the person can use Take control or Resume in the #nav-bar`,
+      text: (res.mode === 'native-handoff'
+        ? `mode ${res.mode}; the #nav-bar flashes for the person. Only the person can return control.`
+        : `mode ${res.mode}; handoff did not finish entering native control; the person can use Take control or Resume in the #nav-bar.`)
+        + '\n' + HANDOFF_RETURN_GUIDANCE,
     };
   }
 

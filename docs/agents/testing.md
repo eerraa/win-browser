@@ -18,7 +18,7 @@ procedure changes.
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 41 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
 - Preferences tests exercise a refused save followed by a successful save to the same root. A refused write rejects its caller once and releases the queue.
-- The packaged dense-page fixture checks that both engines show on-screen refs and off-screen counts by default. Explicit full views include the last button. The test reports UTF-8 bytes and estimated tokens.
+- The packaged dense-page fixture checks that both engines show on-screen refs and off-screen counts by default. Explicit full views include the last button. The test reports UTF-8 bytes and estimated tokens. Native request tests on both engines check an empty list fits within 100 bytes and can still resolve pending offers.
 - The packaged incident workflow serves the published library report to two fixture users. Verify missing tokens, per-user summary and evidence reads, another report ID, live revocation and EOF on loopback HTTP. Its HTTPS checks cover certificate trust, the configured HTTP authority, standalone lifetime with closed stdin, revocation and refusal of modified report files.
 - SAZ cases cover compressed request/response start lines, origin-form targets, a missing response, ambiguous numeric IDs, encrypted input, expansion limits, whole-file provenance and an idempotent retry. The packaged incident test reads an external session by evidence ID.
 - For the reverse proxy run the packaged launcher against a local server. Compare binary request and response bytes and repeated response headers. Check the completion event, upstream refusal, EOF teardown and absence of private fields in the event.

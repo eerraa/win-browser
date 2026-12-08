@@ -546,8 +546,10 @@ test('packaged human-control capture displays the indicator and groups observed 
   const connection = await plainClient(t, context);
   const tabId = tabOf(await connection.call({ action: 'open', url: fixture.url }));
   await until(() => gates.size === 2, 'both fixture gates');
-  assert.match(textOf(await connection.call({ action: 'handoff', tabId })), /mode native-handoff/);
+  const handoff = await connection.call({ action: 'handoff', tabId });
+  assert.match(textOf(handoff), /mode native-handoff.*\n.*list_tabs.*mode:"automation" and paused:null.*observe for fresh refs/);
   const state = async () => dataOf(await connection.call({ action: 'list_tabs' })).tabs.find(tab => tab.tabId === tabId);
+  assert.equal((await state()).mode, 'native-handoff');
   await withFixtureToolbar(context, tabId, async (clickToolbar, toolbarStatus) => {
     await until(async () => /HTTP/.test(await toolbarStatus()), 'capture indicator in selected tab');
     gates.get('/gate-first')();
@@ -560,6 +562,8 @@ test('packaged human-control capture displays the indicator and groups observed 
     await until(() => clickToolbar('resume'), 'toolbar return');
     await until(async () => { const tab = await state(); return tab.mode === 'automation' && !tab.paused; }, 'trusted return');
   });
+  const observed = await connection.call({ action: 'observe', tabId });
+  assert.equal(observed.isError, false, textOf(observed));
   const result = await connection.call({ action: 'network', tabId });
   assert.doesNotMatch(textOf(result), /PRIVATE-/);
   const { rows, redirectChains } = dataOf(result).handoffHttp;
@@ -1391,6 +1395,10 @@ test('packaged agent tool (default Camoufox): resolves real file, alert, confirm
   const opened = await connection.call({ action: 'open', url: page.url + 'autonomous' });
   assert.equal(opened.isError, false, textOf(opened));
   const tabId = tabOf(opened);
+  const emptyRequests = await connection.call({ action: 'requests', tabId });
+  assert.deepEqual(dataOf(emptyRequests).pending, []);
+  assert.ok(Buffer.byteLength(textOf(emptyRequests)) <= 100, textOf(emptyRequests));
+  t.diagnostic(`Camoufox empty requests: ${Buffer.byteLength(textOf(emptyRequests))} B`);
   const fixturePath = path.join(context.directory, 'packaged-attachment.txt');
   const worker = await connection.call({
     action: 'evaluate', tabId, expression: WORKER_PROBE_EXPRESSION,
@@ -1455,6 +1463,10 @@ test('packaged WB_ENGINE=electron fallback: preserves Electron 44.9.1 runtime, n
   const opened = await connection.call({ action: 'open', url: page.url + 'autonomous' });
   assert.equal(opened.isError, false, textOf(opened));
   const tabId = tabOf(opened);
+  const emptyRequests = await connection.call({ action: 'requests', tabId });
+  assert.deepEqual(dataOf(emptyRequests).pending, []);
+  assert.ok(Buffer.byteLength(textOf(emptyRequests)) <= 100, textOf(emptyRequests));
+  t.diagnostic(`Electron empty requests: ${Buffer.byteLength(textOf(emptyRequests))} B`);
   const fixturePath = path.join(context.directory, 'electron-attachment.txt');
   await writeFile(fixturePath, 'explicit electron test input');
   for (const scenario of [

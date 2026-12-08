@@ -575,6 +575,7 @@ test('CamoufoxHost with mock Juggler+RDP enforces standard vs elevated mode, one
     const tabSession = proc.sent.find(s => s.method === 'Page.navigate').sessionId;
     proc.emit('message', 'Page.dialogOpened', { dialogId: 'dlg-1', type: 'prompt', message: 'Enter code', defaultValue: '000' }, tabSession);
     const reqs = await host.execute({ action: 'requests', tabId: opened.tabId }, caller);
+    assert.equal(Object.hasOwn(reqs, 'capabilities'), false);
     assert.equal(reqs.pending.length, 1);
     assert.equal(reqs.pending[0].context.type, 'prompt');
     await host.execute({ action: 'handle_dialog', tabId: opened.tabId, accept: true, promptText: '9876' }, caller);
