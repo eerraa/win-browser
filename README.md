@@ -24,7 +24,7 @@ Download the archive and matching `.sha256` file from [GitHub Releases](https://
 In PowerShell, run this from the download directory. It verifies the ZIP and installs under your user profile.
 
 ```powershell
-$zip = 'win-browser-v0.11.0-windows-x64.zip'
+$zip = 'win-browser-v0.12.0-windows-x64.zip'
 $expected = ((Get-Content -Raw -LiteralPath "$zip.sha256").Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -41,7 +41,7 @@ $bridge = Join-Path $installRoot 'win-browser\bin\bridge.exe'
 Desktop tests ran on Ubuntu WSL2 with X11. Physical Linux desktop behavior remains unverified.
 
 ```sh
-archive=win-browser-v0.11.0-linux-x64.tar.gz
+archive=win-browser-v0.12.0-linux-x64.tar.gz
 sha256sum -c "$archive.sha256" &&
   mkdir -p "$HOME/.local/opt" &&
   tar -xzf "$archive" -C "$HOME/.local/opt" &&

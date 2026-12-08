@@ -24,7 +24,7 @@ AI 에이전트가 MCP(Model Context Protocol)로 조작할 수 있는 로컬 �
 다운로드 폴더에서 아래 PowerShell 명령을 실행하면 ZIP의 해시를 확인하고 사용자 프로필 아래에 설치합니다.
 
 ```powershell
-$zip = 'win-browser-v0.11.0-windows-x64.zip'
+$zip = 'win-browser-v0.12.0-windows-x64.zip'
 $expected = ((Get-Content -Raw -LiteralPath "$zip.sha256").Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -41,7 +41,7 @@ $bridge = Join-Path $installRoot 'win-browser\bin\bridge.exe'
 데스크톱 시험은 Ubuntu WSL2의 X11 환경에서 실행했습니다. 물리 Linux 데스크톱 동작은 미검증입니다.
 
 ```sh
-archive=win-browser-v0.11.0-linux-x64.tar.gz
+archive=win-browser-v0.12.0-linux-x64.tar.gz
 sha256sum -c "$archive.sha256" &&
   mkdir -p "$HOME/.local/opt" &&
   tar -xzf "$archive" -C "$HOME/.local/opt" &&
