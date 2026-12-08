@@ -228,6 +228,7 @@ export function renderDiff(model, base, { from, to, refFor = () => null, isGone 
   const view = { known: new Set(model.items.map(item => item.key)), lines: new Map(base.lines), refs: new Map(base.refs) };
   const added = [], changed = [], removed = [], hidden = [];
   let offscreen = 0;
+  let overBudget = 0;
   const context = item => {
     for (let parent = item.parentKey && model.byKey.get(item.parentKey); parent; parent = parent.parentKey && model.byKey.get(parent.parentKey)) {
       if (REFERABLE.has(parent.kind)) {
@@ -241,7 +242,10 @@ export function renderDiff(model, base, { from, to, refFor = () => null, isGone 
     const inBase = base.lines.has(item.key);
     const row = selected.get(item.key);
     if (!inBase && !row) {
-      if (item.kind === 'i' && !printed.has(item.key) && !base.known.has(item.key)) offscreen++;
+      if (!base.known.has(item.key)) {
+        if (printed.has(item.key)) overBudget++;
+        else if (item.kind === 'i') offscreen++;
+      }
       continue;
     }
     const content = row?.canonicalSame ? row.content : canonical(item, model);
@@ -258,7 +262,7 @@ export function renderDiff(model, base, { from, to, refFor = () => null, isGone 
     else (isGone(key, ref) ? removed : hidden).push({ key, ref });
   }
   const counts = { added: added.length, changed: changed.length, removed: removed.length + hidden.length };
-  if (!added.length && !changed.length && !removed.length && !hidden.length && !offscreen) {
+  if (!added.length && !changed.length && !removed.length && !hidden.length && !offscreen && !overBudget) {
     return { text: `no change since ${from}`, view, counts, large: false };
   }
   const shown = [];
@@ -290,6 +294,7 @@ export function renderDiff(model, base, { from, to, refFor = () => null, isGone 
   if (offscreen && shown.length < DIFF_LINES) shown.push(`+${offscreen} new offscreen`);
   const lineCount = changed.length + added.length + Number(removed.length > 0) + Number(hidden.length > 0) + Number(offscreen > 0);
   if (lineCount > shown.length) shown.push(`+${lineCount - shown.length} more changes (observe for the full view)`);
+  if (overBudget) shown.push(`+${overBudget} new lines over budget (use find or scope)`);
   const text = `diff ${from}→${to} +${counts.added} ~${counts.changed} -${counts.removed}\n${shown.join('\n')}`;
   return {
     text, view, counts, large: lineCount > 0.6 * Math.max(1, selected.size) || estimateTokens(text) > BUDGETS.default,

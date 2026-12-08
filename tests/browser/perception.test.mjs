@@ -160,10 +160,14 @@ test('the budget removes whole low-priority lines and says so', () => {
 
 test('unchanged dense views keep the first snapshot budget across actions', () => {
   const labels = 'for onboarding and billing on the selected workspace and account';
-  const dense = pressed => composeModel([{ frameId: 'R', parentId: null, snapshot: snap('dense',
-    Array.from({ length: 720 }, (_, i) => node(i + 1, 'i', 'button', `Open case ${i} ${labels}`,
-      [(i % 25) * 39, Math.floor(i / 25) * 23, 36, 20], { s: i === 0 && pressed ? ['pressed'] : [] }))),
-  }]);
+  const dense = (pressed, dialog = false) => {
+    const items = Array.from({ length: 720 }, (_, i) => node(i + 1, 'i', 'button', `Open case ${i} ${labels}`,
+      [(i % 25) * 39, Math.floor(i / 25) * 23, 36, 20], { s: i === 0 && pressed ? ['pressed'] : [] }));
+    if (dialog) items.push(node(721, 'c', 'dialog', 'Warning', [10, 10, 100, 100]),
+      node(722, 'i', 'button', 'Review new alert', [12, 12, 70, 24], { p: 721 }),
+      node(723, 'l', 'alert', 'Server replied', [12, 54, 80, 18], { p: 721, v: 'Try again later' }));
+    return composeModel([{ frameId: 'R', parentId: null, snapshot: snap('dense', items) }]);
+  };
   const refFor = refsFor(new RefRegistry());
   const model = dense(false);
   const first = renderSnapshot(model, { refFor });
@@ -182,6 +186,11 @@ test('unchanged dense views keep the first snapshot budget across actions', () =
   assert.match(delta.text, /\n~ e1 button "Open case 0 .*" pressed$/);
   assert.ok(estimateTokens(delta.text) < 50);
   assert.equal(allocated, 0);
+  const opened = renderDiff(dense(true, true), delta.view, { from: 's3', to: 's4', refFor });
+  assert.equal(opened.large, false);
+  assert.match(opened.text, /new lines over budget \(use find or scope\)$/);
+  assert.ok(estimateTokens(opened.text) < 30);
+  assert.equal(renderDiff(dense(true, true), opened.view, { from: 's4', to: 's5', refFor }).text, 'no change since s4');
 });
 
 test('a truncated diff carries unprinted changes forward', () => {
