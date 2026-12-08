@@ -308,7 +308,8 @@ export class Cases {
   #join(c, snapshotId, { label, run }, owned, owner) {
     const { snapshot } = this.investigation.access(snapshotId, owned, owner);
     const meta = { label: label ? mask(label, 64) : undefined,
-      info: { tabId: snapshot.tabId, sessionId: snapshot.sessionId, capturedAt: snapshot.capturedAt, temporary: snapshot.temporary } };
+      info: { tabId: snapshot.tabId, sessionId: snapshot.sessionId, capturedAt: snapshot.capturedAt, temporary: snapshot.temporary,
+        selection: snapshot.coverage.selection } };
     if (run) {
       const id = this.#id(c, 'r');
       c.records.set(id, { id, kind: 'run', source: 'agent-authored', layer: 'tool', snapshotId, variant: run.variant,
@@ -491,7 +492,8 @@ export class Cases {
     const base = {
       anchor, skewMs: args.clockSkewMs ?? 2000,
       windows: sources.flatMap(({ snapshot }) => snapshot.coverage.humanControlWindows.map(({ id, start, end }) => ({ id, start, end }))),
-      coverage: sources.map(({ snapshot }) => ({ snapshotId: snapshot.id, recordedSince: snapshot.coverage.recordedSince })),
+      coverage: sources.map(({ snapshot }) => ({ snapshotId: snapshot.id, recordedSince: snapshot.coverage.recordedSince,
+        selection: snapshot.coverage.selection })),
       logsSupplied: c.logs.size > 0,
       views: [...c.records.values()].filter(record => record.kind === 'page-view').map(record => record.id),
     };
@@ -522,6 +524,9 @@ export class Cases {
     if (args.scope === 'snapshots') {
       const a = this.investigation.access(args.before.snapshotId, owned, owner);
       const b = this.investigation.access(args.after.snapshotId, owned, owner);
+      if (a.snapshot.coverage.selection || b.snapshot.coverage.selection) {
+        fail('INVALID_ARGUMENT', 'Compare whole snapshots without networkId, or compare two evidence ids');
+      }
       const inputs = { before: snapshotIndex(a.snapshot.network, a.snapshot.console), after: snapshotIndex(b.snapshot.network, b.snapshot.console) };
       const result = compareSnapshots(inputs.before, inputs.after);
       a.check();
@@ -546,7 +551,7 @@ export class Cases {
     const runs = [...c.records.values()].filter(record => record.kind === 'run');
     if (!runs.length) fail('INVALID_ARGUMENT', 'Take case snapshots with run to record attempts');
     const sources = this.#sources(c, owned, owner).map(item => item.snapshot);
-    const ordered = [...sources].sort((x, y) => x.capturedMono - y.capturedMono);
+    const ordered = sources.filter(snapshot => !snapshot.coverage.selection).sort((x, y) => x.capturedMono - y.capturedMono);
     const { scenario } = scenarioRecord;
     const lines = [...c.logs].flatMap(([slug, log]) => log.lines.map(line => ({ slug, line })));
     const runInputs = runs.map(run => {
@@ -635,10 +640,12 @@ export class Cases {
     const compared = new Set([...included.values()].filter(record => record.kind === 'snapshot-comparison')
       .flatMap(record => [record.before.snapshotId, record.after.snapshotId]));
     const snapshots = sources.filter(({ snapshot }) => !snapshot.temporary).map(({ snapshot }) => {
-      const { dropped, withheld, incomplete, omitted, recordedSince, evictedUntil, humanControlWindows, bodies, sources: mapped } = snapshot.coverage;
+      const { dropped, withheld, incomplete, omitted, recordedSince, evictedUntil, humanControlWindows, bodies, sources: mapped,
+        selection } = snapshot.coverage;
       return { snapshotId: snapshot.id, label: c.snapshots.get(snapshot.id)?.label, tabId: snapshot.tabId, sessionId: snapshot.sessionId,
         capturedAt: snapshot.capturedAt, coverage: { dropped, withheld, incomplete, omitted, recordedSince, evictedUntil, bodies,
-          sources: mapped, humanControlWindows: humanControlWindows.map(({ id, start, end, withheld: count }) => ({ id, start, end, withheld: count })) },
+          sources: mapped, selection,
+          humanControlWindows: humanControlWindows.map(({ id, start, end, withheld: count }) => ({ id, start, end, withheld: count })) },
         ...(compared.has(snapshot.id) ? { index: snapshotIndex(snapshot.network, snapshot.console) } : {}) };
     });
     const records = [...included.values()].map(({ references, ...record }) => DERIVED.has(record.kind) ? { ...record, references } : record);

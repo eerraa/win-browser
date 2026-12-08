@@ -202,5 +202,14 @@ export async function runInvestigationWorkflow({ browse, analyze, url, root }) {
   assert.deepEqual(JSON.parse(har.log.entries[0].response.content.text), body.body);
   assert.deepEqual(manifest.files, ['har.json', 'evidence.json']);
   assert.doesNotMatch(JSON.stringify([har, index, manifest]), /MAP_SECRET|URL_SECRET|HEADER_SECRET|RESPONSE_SECRET|POST_SECRET|iframe synthetic failure|"context":/);
+  const live = (await browse({ action: 'network', tabId, filter: '/submit method:POST status:422' })).rows
+    .find(row => row.s === 422 && !row.st);
+  assert.ok(live);
+  const one = await analyze({ action: 'snapshot', tabId, networkId: live.id, bodies: true });
+  assert.deepEqual(one.counts, { network: 1, console: 0 });
+  assert.equal(one.coverage.selection, 'single-http');
+  assert.ok(one.publishable);
+  const selectedBody = await analyze({ action: 'get', snapshotId: one.snapshotId, id: one.evidenceId, view: 'responseBody' });
+  assert.deepEqual(selectedBody.body, body.body);
   return { tabId, snapshotId: after.snapshotId, network, console, source, sourceArgs, get, click, capture, list };
 }

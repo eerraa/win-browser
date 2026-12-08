@@ -287,6 +287,25 @@ test('large snapshot comparisons and correlations page their detail while sealed
   assert.equal(records.find(record => record.id === linked.id).inputs.browser.length, 50);
 });
 
+test('targeted case captures identify their coverage and require record-level comparisons', async t => {
+  const h = harness(await dataRoot(t));
+  const t1 = tab('t1');
+  const t2 = tab('t2');
+  h.add(t1);
+  h.add(t2);
+  t1.exchange('selected', { url: 'https://app.test/selected' });
+  t2.exchange('other', { url: 'https://app.test/other-tab-canary' });
+  const { caseId } = h.call({ action: 'case', op: 'open', title: 'One request' });
+  const selected = await h.call({ action: 'snapshot', tabId: 't1', networkId: 'n1', caseId });
+  const row = h.call({ action: 'get', caseId, id: selected.evidenceId });
+  assert.equal(row.url, 'https://app.test/selected');
+  assert.doesNotMatch(JSON.stringify(row), /other-tab-canary/);
+  assert.throws(() => h.call({ action: 'compare', caseId, scope: 'snapshots',
+    before: { snapshotId: selected.snapshotId }, after: { snapshotId: selected.snapshotId } }), { code: 'INVALID_ARGUMENT' });
+  await h.call({ action: 'attach', caseId, report: { requestId: 'unknown-request' } });
+  assert.equal(h.call({ action: 'correlate', caseId }).ledger.browserNetwork.code, 'browser:selection-limited');
+});
+
 test('a scenario reproduces the same fault three times and the fixed build recovers', async t => {
   const root = await dataRoot(t);
   await writeFile(path.join(root, 'analysis-scenarios', 'signup-503.json'), JSON.stringify({

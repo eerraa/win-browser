@@ -405,6 +405,8 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
   and context events). Extend the recorder projection and keep the raw engine identity private.
   Share body admission and redaction (`redactInvestigationText`). Keep console and network
   rendering in `browse` unchanged, including fields, cursors and masking.
+  Resolve `networkId` in the owned tab's recorder using the same HTTP eligibility as a full
+  snapshot, then return the frozen ID from `Investigation.capture`.
 - `C/pages.mjs` `#registerPage` and `closePageRecord` invalidate evidence on navigation, dialog
   and tab close. `C/control.mjs` `devtoolsMode` handles privacy changes. `C/analysis.mjs`
   `HostAnalysis.invalidate`, `revoke` and `close` delegate to the evidence services.

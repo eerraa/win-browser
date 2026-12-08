@@ -209,6 +209,13 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 ### 케이스로 장애 조사하기
 
+특정 요청을 이미 찾았다면 같은 탭의 `browse network` 행 ID로
+`analyze {action:"snapshot",tabId:"t1",networkId:"n17",bodies:true}`를 호출합니다.
+응답의 `snapshotId`와 `evidenceId`로 상세를 읽거나 레코드를 비교할 수 있습니다.
+캡처할 때 `caseId`도 지정할 수 있습니다. 임시 세션의 증거에는
+`publishable:false`가 표시됩니다. 소스 맵 조회, 스냅샷 전체 비교, 재현 시도에는
+전체 스냅샷을 사용합니다.
+
 1. `analyze {action:"case",op:"open",title:"…"}`가 `caseId`를 돌려줍니다. `snapshot`에
    `caseId`를 넣으면 케이스가 그 스냅샷을 네 개 한도와 무관하게, 탭을 닫은 뒤에도
    보존합니다(임시 세션은 제외).

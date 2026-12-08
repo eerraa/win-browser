@@ -513,8 +513,9 @@ export class DevToolsRecorder {
     } };
   }
 
-  investigationSnapshot({ bodies, sources, maxRows }) {
+  investigationSnapshot({ bodies, sources, maxRows, networkId }) {
     this.boundary();
+    const entries = networkId ? [this.#entry(networkId)] : this.#network;
     const network = [];
     const websocket = [];
     const scripts = new Map();
@@ -522,11 +523,12 @@ export class DevToolsRecorder {
     const capturedAt = new Date().toISOString();
     let incomplete = 0;
     const scopeOf = e => e.investigation ?? { scope: e.in ?? 'unknown' };
-    for (const entry of this.#network) {
+    for (const entry of entries) {
       const scope = scopeOf(entry);
       const shared = Boolean(entry.shared || entry.investigationShared);
       const eligible = !this.#frozen.has(entry.key) && !this.#windows.holds(entry.wall)
         && !(shared && (!this.#sharedAllowed || this.shared.holds(entry.wall)));
+      if (networkId && (!eligible || entry.ws || !HTTP_TERMINAL.has(entry.st))) break;
       if (entry.ws) {
         if (eligible && entry.st !== 'incomplete') {
           const socket = socketEvidence(entry, bodies);
@@ -551,7 +553,8 @@ export class DevToolsRecorder {
           possibleDocuments: scope.transition?.id === undefined ? undefined : [scope.transition.previousId, scope.transition.id] });
       }
     }
-    for (const row of this.#console) {
+    if (networkId && !network.length) fail('UNKNOWN_ENTRY', 'The selected network id has no retained complete HTTP evidence');
+    for (const row of networkId ? [] : this.#console) {
       const evidence = this.#consoleEvidence.get(row);
       if (!evidence || (evidence.shared && (!this.#sharedAllowed || this.shared.holds(evidence.wall)))) continue;
       const { scope, frame, document, frameRecord, received, location, stack, shared, workerAmbiguous } = evidence;

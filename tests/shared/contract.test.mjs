@@ -42,6 +42,10 @@ test('Camoufox investigation selectors stay strict and the Electron refusal is t
   const list = { action: 'list', kind: 'network', snapshotId: 's1', filter: { method: 'post', status: '4XX' } };
   const report = { action: 'report', op: 'export', snapshotId: 's1', evidenceIds: ['ev1'] };
   assert.deepEqual(validateAnalysisArgs(snapshot), { ...snapshot, bodies: false });
+  const selected = { action: 'snapshot', tabId: 't1', networkId: 'n17' };
+  assert.deepEqual(validateAnalysisArgs(selected), { ...selected, bodies: false, sources: false });
+  assert.throws(() => validateAnalysisArgs({ ...selected, networkId: 'n0' }), { code: 'INVALID_ARGUMENT' });
+  assert.throws(() => validateAnalysisArgs({ ...selected, sources: true }), { code: 'INVALID_ARGUMENT' });
   assert.deepEqual(validateAnalysisArgs(list).filter, { path: undefined, method: 'POST', status: '4xx', type: undefined,
     correlation: undefined, errorCode: undefined });
   assert.deepEqual(validateAnalysisArgs(report), { ...report, bodies: false });

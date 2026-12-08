@@ -208,6 +208,13 @@ Electron supports the tab-based HTTP report and reports investigation as
 
 ### Investigate an incident in a case
 
+For one known request, pass its live `browse network` row ID as
+`analyze {action:"snapshot",tabId:"t1",networkId:"n17",bodies:true}`. Use its
+`snapshotId` and `evidenceId` directly with `get` or a record comparison. You can
+also pass `caseId` when capturing. The response marks temporary-session evidence
+as `publishable:false`. Use a full snapshot for source maps, whole-snapshot
+comparisons and reproduction attempts.
+
 1. `analyze {action:"case",op:"open",title:"…"}` returns a `caseId`. Add `caseId` to
    `snapshot` calls; the case keeps those snapshots past the four-snapshot limit and
    after their tab closes (temporary sessions excepted).

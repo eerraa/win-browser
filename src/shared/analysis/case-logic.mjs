@@ -67,7 +67,8 @@ export function correlate({ anchor, skewMs = 2000, windows = [], coverage = [], 
   } else if (browserCandidates.length) {
     browserNetwork = { status: listStatus(browserCandidates), basis: 'method-path-time', evidence: idsOf(browserCandidates) };
   } else if (placement === 'ambiguous') browserNetwork = { status: 'missing', code: 'withheld:human-control-possible', evidence: [window] };
-  else browserNetwork = { status: 'missing', code: 'browser:no-match', evidence: [] };
+  else browserNetwork = { status: 'missing',
+    code: coverage.some(item => item.selection === 'single-http') ? 'browser:selection-limited' : 'browser:no-match', evidence: [] };
   const bodies = browserMatches.map(item => item.body);
   const responseBody = browserMatches.length
     ? bodies.includes('available') ? { status: 'found', evidence: idsOf(browserMatches.filter(item => item.body === 'available')) }

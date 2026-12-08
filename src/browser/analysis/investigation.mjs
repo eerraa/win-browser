@@ -385,7 +385,8 @@ export class Investigation {
       shared = [...evidence.network, ...evidence.console, ...sockets].some(row => row.shared);
       const coverage = { ...evidence.counts, sharedWorkerGate: page.devtools.sharedEvidenceGate().allowed ? 'open' : 'private',
         candidateClock: 'companion-receipt-monotonic', earlyWorkerTrafficMayBeMissing: true,
-        bodies: args.bodies, sources: args.sources, recordedSince: evidence.recordedSince, evictedUntil: evidence.evictedUntil };
+        bodies: args.bodies, sources: args.sources, recordedSince: evidence.recordedSince, evictedUntil: evidence.evictedUntil,
+        ...(args.networkId ? { selection: 'single-http' } : {}) };
       if (args.bodies) await freezeBodies(page, evidence.network, signal, check);
       await freezeSources(this.dataRoot, page, evidence, args.sources, signal, check);
       check();
@@ -423,7 +424,8 @@ export class Investigation {
         networkById: new Map(network.map(row => [row.id, row])), consoleById: new Map(console.map(row => [row.id, row])),
         windowsById: new Map(windows.map(window => [window.id, window])),
         frames: new Map(console.flatMap(row => row.frames.map(frame => [frame.stackFrame, frame]))) });
-      return { snapshotId: id, tabId: page.id, sessionId: page.profile.id, capturedAt, counts, coverage, evicted };
+      return { snapshotId: id, tabId: page.id, sessionId: page.profile.id, capturedAt, counts, coverage, evicted,
+        publishable: !page.profile.temporary, ...(args.networkId ? { evidenceId: network[0].id } : {}) };
     } finally {
       clearTimeout(timer);
       this.#flight = undefined;

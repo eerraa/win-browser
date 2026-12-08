@@ -153,6 +153,42 @@ test('socket snapshots freeze frame counts and masked samples across close, sele
   assert.throws(get);
 });
 
+test('a live network id freezes one masked request beyond the full snapshot row limit', async () => {
+  const f = fixture();
+  const reads = [];
+  f.page.driver.jugglerResponseBody = async id => {
+    reads.push(id);
+    return { base64body: Buffer.from('{"visible":"value","token":"CANARY"}').toString('base64') };
+  };
+  for (let i = 0; i < 205; i++) {
+    f.prepare('row-' + i);
+    f.finish('row-' + i);
+  }
+  f.prepare('running');
+  const rows = f.recorder.networkRows({ limit: 10, filter: '/row-0' }).rows;
+  assert.equal(rows.find(row => row.u.endsWith('/row-0')).id, 'n1');
+  const captured = await f.capture({ networkId: 'n1', bodies: true });
+  assert.deepEqual(captured.counts, { network: 1, console: 0 });
+  assert.equal(captured.coverage.selection, 'single-http');
+  assert.equal(captured.publishable, true);
+  assert.deepEqual(reads, ['row-0']);
+  const { snapshotId, evidenceId: id } = captured;
+  assert.equal(f.read({ action: 'get', snapshotId, id }).url, 'https://fixture.test/row-0');
+  const body = f.read({ action: 'get', snapshotId, id, view: 'responseBody' });
+  assert.equal(body.body.visible, 'value');
+  assert.doesNotMatch(JSON.stringify(body), /CANARY/);
+  await assert.rejects(f.capture({ networkId: 'n206' }), { code: 'UNKNOWN_ENTRY' });
+  f.page.presentation.mode = 'native-handoff';
+  f.recorder.boundary();
+  f.finish('running');
+  f.page.presentation.mode = 'automation';
+  f.recorder.boundary();
+  await assert.rejects(f.capture({ networkId: 'n206' }), { code: 'UNKNOWN_ENTRY' });
+  await assert.rejects(f.capture({ networkId: 'n999999' }), { code: 'UNKNOWN_ENTRY' });
+  f.page.profile.temporary = true;
+  assert.equal((await f.capture({ networkId: 'n1' })).publishable, false);
+});
+
 test('investigation pagination is stable after recorder eviction and cursor filters are normalized', async () => {
   const f = fixture();
   for (let i = 0; i < 205; i++) {
