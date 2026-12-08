@@ -1838,6 +1838,7 @@ test('a server without a valid authority and data root refuses to start and brid
     [{ ...base, WB_AUTHORITY: 'hook', WB_DATA_DIR: data }, /WB_AUTHORITY=hook is no longer supported/],
     [{ ...base, WB_AUTHORITY: 'hooks', WB_DATA_DIR: data }, /WB_AUTHORITY must be connection/],
     [{ ...base, WB_DATA_DIR: data, WB_AUTOMATION_MODE: 'admin' }, /WB_AUTOMATION_MODE must be standard or elevated/],
+    [{ ...base, WB_DATA_DIR: data, WB_WINDOW_MODE: 'foreground' }, /WB_WINDOW_MODE must be background/],
     [{ ...base, WB_DATA_DIR: data, WB_ENGINE: 'chromium' }, /WB_ENGINE must be camoufox or electron/],
     [{ ...base, WB_DATA_DIR: data, WB_ENGINE: 'camoufox', WB_ANALYSIS: 'true' }, /WB_ANALYSIS must be 0 or 1/],
     [{ ...base, WB_DATA_DIR: data, WB_ENGINE: 'electron', WB_ANALYSIS: 'true' }, /WB_ANALYSIS must be 0 or 1/],
@@ -2025,7 +2026,7 @@ test('packaged connection authority: named persistent profiles run concurrently 
 
 test('packaged connection authority: Electron (WB_ENGINE=electron) starts lazily, rejects _lease on status, serves cold status/list_profiles, wakes on first call, and confirms cold revoke', { timeout: 120000 }, async t => {
   const baseContext = await connectionEnvironment(t);
-  const elContext = { ...baseContext, env: { ...baseContext.env, WB_ENGINE: 'electron' } };
+  const elContext = { ...baseContext, env: { ...baseContext.env, WB_ENGINE: 'electron', WB_WINDOW_MODE: 'background' } };
   const page = await fixture(t);
 
   const artifactLower = artifact.toLowerCase();
@@ -2052,6 +2053,7 @@ test('packaged connection authority: Electron (WB_ENGINE=electron) starts lazily
   assert.equal(coldStatus.state, 'connected');
   assert.equal(coldStatus.companionState, 'not-started');
   assert.equal(coldStatus.engine, 'electron');
+  assert.deepEqual([coldStatus.windowMode, coldStatus.windowModeSource], ['background', 'env']);
   assert.equal(coldStatus.capabilities.engine, 'electron');
   assert.equal(coldStatus.capabilities.delegation.engine, 'electron');
   assert.equal(coldStatus.capabilities.delegation.configuredEngine, 'camoufox');
@@ -2086,6 +2088,7 @@ test('packaged connection authority: Electron (WB_ENGINE=electron) starts lazily
   const postStatus = dataOf(await warm.call({ action: 'status' }));
   assert.equal(postStatus.companionState, 'running');
   assert.equal(postStatus.engine, 'electron');
+  assert.deepEqual([postStatus.windowMode, postStatus.windowModeSource], ['background', 'env']);
   assert.equal(postStatus.connectionId, preStatus.connectionId, 'cold and warm status keep the exact same connectionId');
   assert.equal(postStatus.tabCount, 1);
   assert.equal(await countCompanions(), baselineCompanions + 1);
@@ -2110,6 +2113,8 @@ test('packaged connection authority: Electron (WB_ENGINE=electron) starts lazily
 
 test('packaged connection authority: Camoufox (default) starts lazily, serves cold status/list_profiles without companion, wakes on first call, and confirms cold revoke', { timeout: 120000 }, async t => {
   const cfxContext = await connectionEnvironment(t);
+  const preferences = path.join(cfxContext.directory, 'user-preferences.json');
+  await writeFile(preferences, JSON.stringify({ version: 1, windowMode: 'background' }));
   const page = await fixture(t);
 
   const artifactLower = artifact.toLowerCase();
@@ -2130,6 +2135,7 @@ test('packaged connection authority: Camoufox (default) starts lazily, serves co
   assert.equal(coldStatus.state, 'connected');
   assert.equal(coldStatus.companionState, 'not-started');
   assert.equal(coldStatus.engine, 'camoufox');
+  assert.deepEqual([coldStatus.windowMode, coldStatus.windowModeSource], ['background', 'user-preference']);
   assert.equal(coldStatus.profilePersistence, 'persistent-pending');
   assert.equal(coldStatus.capabilities.engine, 'camoufox');
   assert.equal(coldStatus.capabilities.sessions.namedPersistentProfiles, true);
@@ -2155,6 +2161,7 @@ test('packaged connection authority: Camoufox (default) starts lazily, serves co
   const warm = await plainClient(t, cfxContext);
   const preStatus = dataOf(await warm.call({ action: 'status' }));
   assert.equal(preStatus.companionState, 'not-started');
+  await writeFile(preferences, JSON.stringify({ version: 1 }));
   const [opened, listed] = await Promise.all([
     warm.call({ action: 'open', url: page.url }),
     warm.call({ action: 'list_tabs' }),
@@ -2164,6 +2171,7 @@ test('packaged connection authority: Camoufox (default) starts lazily, serves co
   const postStatus = dataOf(await warm.call({ action: 'status' }));
   assert.equal(postStatus.companionState, 'running');
   assert.equal(postStatus.engine, 'camoufox');
+  assert.deepEqual([postStatus.windowMode, postStatus.windowModeSource], ['background', 'user-preference']);
   assert.equal(postStatus.connectionId, preStatus.connectionId, 'cold and warm Camoufox status keep the exact same connectionId');
   assert.equal(postStatus.tabCount, 1);
   assert.equal(await countCompanions(), baselineCompanions + 1);
@@ -2178,6 +2186,7 @@ test('packaged connection authority: Camoufox (default) starts lazily, serves co
   const endedStatus = dataOf(await revoking.call({ action: 'status' }));
   assert.equal(endedStatus.state, 'connection-ended');
   assert.equal(endedStatus.companionState, 'ended');
+  assert.deepEqual([endedStatus.windowMode, endedStatus.windowModeSource], ['background', 'default']);
 });
 
 test('packaged bridge.exe --setup-camoufox shows usage and fails closed on a mismatched local archive', { timeout: 30000 }, async t => {

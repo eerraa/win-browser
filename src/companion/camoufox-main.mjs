@@ -43,6 +43,7 @@ const server = createCompanionServer({
       automationModeSource: resolvedMode.source,
       automationModePinned: resolvedMode.pinned,
       automationPreferenceReason: resolvedMode.preferenceReason,
+      placementHelperPath: process.platform === 'win32' ? path.join(root, 'bin', 'native-consent.exe') : null,
       headless,
       onRevokeConnection: () => server.terminate('permission-revocation'),
     });

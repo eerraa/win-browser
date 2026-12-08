@@ -14,7 +14,7 @@ const sources = linux ? [['bridge-linux.c', 'bridge']] : [['consent.cpp', 'nativ
 await mkdir(resolve(root, 'build'), { recursive: true });
 for (const [source, output] of sources) {
   const result = spawnSync(cc, [
-    ...flags, resolve(root, 'native', source), '-o', resolve(root, 'build', output),
+    ...flags, resolve(root, 'native', source), '-o', resolve(root, 'build', output), ...(source === 'consent.cpp' ? ['-lgdi32'] : []),
   ], { cwd: root, stdio: 'inherit', windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);

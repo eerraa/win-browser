@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile, mkdir } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import {
-  PREFERENCES_FILE, isProtectedInternalPath, loadUserPreferences, resolveAutomationMode, saveUserPreferences,
+  PREFERENCES_FILE, isProtectedInternalPath, loadUserPreferences, resolveAutomationMode, resolveWindowMode, saveUserPreferences,
 } from '../../src/shared/preferences.mjs';
 import { BrowserPolicy } from '../../src/shared/policy.mjs';
 
@@ -23,18 +23,27 @@ test('user-preferences.json loads, validates strictly, persists atomically, and 
   assert.deepEqual(loaded, { ok: true, found: true, automationMode: 'elevated', reason: null });
   const raw = JSON.parse(await readFile(path.join(root, PREFERENCES_FILE), 'utf8'));
   assert.deepEqual(raw, { version: 1, automationMode: 'elevated' });
+  await writeFile(path.join(root, PREFERENCES_FILE), JSON.stringify({ ...raw, windowMode: 'background' }), 'utf8');
+  const savedWindow = await loadUserPreferences(root);
+  assert.deepEqual(resolveWindowMode(empty, {}), { windowMode: 'background', windowModeSource: 'default' });
+  assert.deepEqual(resolveWindowMode(savedWindow, {}), { windowMode: 'background', windowModeSource: 'user-preference' });
+  assert.deepEqual(resolveWindowMode(savedWindow, { WB_WINDOW_MODE: 'background' }), { windowMode: 'background', windowModeSource: 'env' });
+  assert.throws(() => resolveWindowMode(savedWindow, { WB_WINDOW_MODE: 'foreground' }), /WB_WINDOW_MODE/);
 
   await Promise.all([
     saveUserPreferences(root, { automationMode: 'standard' }),
     saveUserPreferences(root, { automationMode: 'elevated' }),
     saveUserPreferences(root, { automationMode: 'standard' }),
   ]);
-  assert.equal((await loadUserPreferences(root)).automationMode, 'standard');
+  const saved = await loadUserPreferences(root);
+  assert.equal(saved.automationMode, 'standard');
+  assert.equal(saved.windowMode, 'background');
 
   for (const bad of [
     '{',
     JSON.stringify({ version: 2, automationMode: 'elevated' }),
     JSON.stringify({ version: 1, automationMode: 'admin' }),
+    JSON.stringify({ version: 1, automationMode: 'elevated', windowMode: 'foreground' }),
     JSON.stringify({ version: 1, automationMode: 'elevated', extra: true }),
     '[]',
   ]) {
@@ -42,6 +51,7 @@ test('user-preferences.json loads, validates strictly, persists atomically, and 
     const res = await loadUserPreferences(root);
     assert.equal(res.ok, false, bad);
     assert.equal(res.automationMode, null);
+    assert.equal(resolveWindowMode(res, {}).windowModeSource, 'default');
     assert.ok(res.reason);
   }
 });

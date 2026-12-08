@@ -68,12 +68,18 @@ test('JugglerTransport frames NUL-delimited JSON-RPC across split chunks, routes
   await assert.rejects(pending, /eof/);
 });
 
-test('Firefox places each new hidden browser window once and leaves visible windows in their chosen order', async () => {
+test('Firefox verifies each new browser window placement once and closes it if placement fails', async () => {
   const positions = [];
   let inserted;
   let visible = false;
-  const pointer = handle => ({ handle, isNull: () => !handle });
-  const library = { declare: name => name === 'IsWindowVisible' ? () => visible : (...args) => positions.push(args) };
+  let foreground = 12n;
+  let success = true;
+  const pointer = handle => ({ handle, isNull: () => !handle, toString: () => String(handle) });
+  const library = { declare: name => ({
+    IsWindowVisible: () => visible,
+    GetForegroundWindow: () => pointer(foreground),
+    SetWindowPos: (...args) => { positions.push(args); return success; },
+  })[name] };
   const scope = {
     Services: { env: { get: () => 'owned' }, obs: { addObserver(fn, topic) {
       assert.equal(topic, 'document-element-inserted');
@@ -86,8 +92,9 @@ test('Firefox places each new hidden browser window once and leaves visible wind
   await assert.rejects(enableBackgroundWindows(rdp, 'other'));
   assert.equal(inserted, undefined);
   await enableBackgroundWindows(rdp, 'owned');
-  function document(uri) {
-    const win = { browsingContext: {}, docShell: { treeOwner: { QueryInterface: () => ({ nativeHandle: '0x42' }) } } };
+  function document(uri, nativeHandle = '0x42') {
+    const win = { closed: false, docShell: { treeOwner: { QueryInterface: () => ({ nativeHandle }) } },
+      close() { this.closed = true; } };
     win.top = win;
     return { documentURI: uri, defaultView: win };
   }
@@ -98,9 +105,23 @@ test('Firefox places each new hidden browser window once and leaves visible wind
   visible = true;
   const selected = document(browser.documentURI);
   inserted(selected);
-  visible = false;
+  foreground = 66n;
   inserted(selected);
-  assert.deepEqual(positions.map(args => args.map(v => v?.handle ?? v)), [[66n, 1, 0, 0, 0, 0, 0x253]]);
+  assert.equal(selected.defaultView.closed, false);
+  const active = document(browser.documentURI);
+  inserted(active);
+  assert.equal(active.defaultView.closed, true);
+  visible = false;
+  foreground = 12n;
+  success = false;
+  const rejected = document(browser.documentURI);
+  inserted(rejected);
+  assert.equal(rejected.defaultView.closed, true);
+  const missing = document(browser.documentURI, '');
+  inserted(missing);
+  assert.equal(missing.defaultView.closed, true);
+  assert.deepEqual(positions.map(args => args.map(v => v?.handle ?? v)),
+    [[66n, 1, 0, 0, 0, 0, 0x253], [66n, 1, 0, 0, 0, 0, 0x213], [66n, 1, 0, 0, 0, 0, 0x253]]);
 });
 
 test('chunkCamouEnv and defaultCamouConfig/Prefs shape Camoufox environment cleanly', async () => {

@@ -4,6 +4,7 @@ import { camoufoxCapabilities } from '../../shared/policy.mjs';
 import { saveUserPreferences } from '../../shared/preferences.mjs';
 import { MAX_TEMPORARY_SESSIONS, RETURN_TIMEOUT_MS } from '../common/host-common.mjs';
 import { AutomationMode } from '../common/automation-mode.mjs';
+import { restoreBackgroundWindow } from './window-placement.mjs';
 
 export class AutomationControl extends AutomationMode {
   activeTabId = null;
@@ -305,9 +306,13 @@ export class AutomationControl extends AutomationMode {
     };
   }
 
-  setVisibility(args, caller, signal) {
+  async setVisibility(args, caller, signal) {
     const { action } = args;
     const p = this.connection.registry.owned(args.tabId, caller, signal, false);
+    if (action === 'show' && this.host.placementHelperPath && !this.host.headless) {
+      await restoreBackgroundWindow(p, this.host.placementHelperPath,
+        () => this.connection.registry.owned(args.tabId, caller, signal, false));
+    }
     p.visible = action === 'show';
     if (action === 'hide') {
       this.connection.traffic.invalidate(p);

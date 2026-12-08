@@ -50,6 +50,8 @@ procedure changes.
 - A lower count means skipped or lost tests.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the
   high-bit scan fixture; it never raises a prompt or injects a key.
+- The native window placement fixture checks initial placement and a minimized restore behind a
+  working window, preserves the active window and retains a custom window region.
 - `test:package` drives packaged `bin\bridge.exe` and `bin\native-consent.exe` through the MCP
   SDK client: default Camoufox and `WB_ENGINE=electron`, connection authority, refused
   configurations (including `WB_AUTHORITY=hook` and `bridge.exe --hook`), real pages, launcher
@@ -259,7 +261,7 @@ user's PC; no suite proves them.
    user-only steps (`AGENTS.md` Hard rule 4).
 3. Run only while the user is not using the PC. Use local fixtures or public pages without an
    account; never real accounts for login, posting, payment or deletion.
-4. For AC7, keep a text editor active and open the first browser window, a second window and a fixture popup on each engine. Check the editor remains above each new window and receives typed text. Select the browser on the taskbar, then call `show` and verify it stays in front. Repeat a cold open after closing a maximized browser window.
+4. For AC7, keep a text editor active and open the first browser window, a second window and a fixture popup on each engine. Check the editor remains above each new window and receives typed text. Minimize the browser before calling `show` and check that its restored window stays behind the editor. Select the browser on the taskbar, then call `show` and verify it stays in front. Repeat a cold open after closing a maximized browser window.
 5. Set each checked criterion to `verified` in `requirements.md`, or leave it `not verified`;
    record no dates, logs or results elsewhere.
 

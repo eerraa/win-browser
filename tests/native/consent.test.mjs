@@ -33,7 +33,7 @@ test('window placement preserves active window and stacking order on an isolated
   try {
     const executable = path.join(directory, 'window-placement.exe');
     await promisify(execFile)('g++', ['-std=c++17', '-O2', '-static', '-municode',
-      fileURLToPath(new URL('./window-placement.cpp', import.meta.url)), '-o', executable], { timeout: 30000, windowsHide: true });
+      fileURLToPath(new URL('./window-placement.cpp', import.meta.url)), '-o', executable, '-lgdi32'], { timeout: 30000, windowsHide: true });
     await promisify(execFile)(executable, [], { timeout: 3000, windowsHide: true });
     await assert.rejects(promisify(execFile)(helper, ['--place-behind', '0', String(process.pid)], { windowsHide: true }),
       error => error.code === 1);
@@ -47,7 +47,7 @@ test('native input scan detects physical keys and mouse buttons while ignoring h
   const executable = path.join(directory, 'input-state.exe');
   try {
     await promisify(execFile)('g++', ['-std=c++17', '-O2', '-static', '-municode',
-      fileURLToPath(new URL('./input-state.cpp', import.meta.url)), '-o', executable], { timeout: 30000, windowsHide: true });
+      fileURLToPath(new URL('./input-state.cpp', import.meta.url)), '-o', executable, '-lgdi32'], { timeout: 30000, windowsHide: true });
     const { stdout } = await promisify(execFile)(executable, [], { timeout: 3000, windowsHide: true });
     assert.match(stdout, /INPUT_STATE_BITS_PASSED/);
   } finally {

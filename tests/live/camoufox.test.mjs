@@ -596,7 +596,6 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   assert.equal(await rdp.ensureConnected(), true);
   if (process.platform === 'win32') {
     await assert.rejects(enableBackgroundWindows(rdp, 'wrong-process'), /background placement/);
-    await enableBackgroundWindows(rdp, proc.launchNonce);
   }
   await proc.send('Browser.newPage');
 

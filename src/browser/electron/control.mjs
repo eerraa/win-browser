@@ -178,7 +178,7 @@ export class AutomationControl extends AutomationMode {
         await p.driver.waitForIdle(signal);
       }
       signal.throwIfAborted();
-      if (!p.manualActivate && !p.frame.isVisible()) await p.presentation.showInactive(signal);
+      if (!p.manualActivate) await p.presentation.showInactive(signal);
       p.driver.assertNoDialogCleanup();
       p.presentation.enterNative(generation, { activate: p.manualActivate });
       this.#devtoolsMode(p);

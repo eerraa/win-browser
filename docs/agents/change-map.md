@@ -27,7 +27,16 @@ table. R11, R15, R16 and R20 have no steps here.
 
 - `src/browser/common/automation-mode.mjs` `AutomationMode.elevateByPerson` persists a
   trusted elevation through `src/shared/preferences.mjs` `saveUserPreferences`.
-- For Windows placement, follow `E/presentation.mjs` `showInactive` to `native/consent.cpp` `placeBehind`, and `C/profiles.mjs` runtime startup to `C/window-placement.mjs` `enableBackgroundWindows`. On Electron, placement applies before showing a hidden window or restoring a minimized window so a person can subsequently raise it normally.
+- For Windows placement, follow `C/profiles.mjs` startup to `C/window-placement.mjs`
+  `enableBackgroundWindows` and `E/presentation.mjs` `showInactive` to
+  `native/consent.cpp` `placeBehind`. A new Camoufox chrome window needs a confirmed
+  initial placement. On `show`, `restoreBackgroundWindow` resolves the exact owned
+  Camoufox window by the Juggler root frame ID. Both engines use
+  `common/window-placement.mjs` to restore minimized frames behind the working app.
+  A person can raise either engine normally after placement.
+- The window preference is frozen by `src/shared/preferences.mjs` `resolveWindowMode` in
+  `src/mcp/gateway.mjs` `createGateway` and exposed by `status`. Preserve the preference
+  in `saveUserPreferences` when the toolbar saves an automation-mode change.
 - Shared labels: `src/shared/ui-strings.mjs` `CONTROL_STRINGS` (a new locale adds its key here)
   and `controlStrings`.
 - Electron: `E/presentation.mjs` `STRINGS` (maps `CONTROL_STRINGS`; locale selection in the

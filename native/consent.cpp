@@ -139,9 +139,30 @@ static int inputIdle(HWND owner, DWORD ownerPid) {
 
 static bool placeBehind(HWND owner, DWORD ownerPid) {
   DWORD actualPid = 0;
-  return owner && ownerPid && GetWindowThreadProcessId(owner, &actualPid) && actualPid == ownerPid
-    && GetAncestor(owner, GA_ROOT) == owner && (!IsWindowVisible(owner) || IsIconic(owner))
-    && SetWindowPos(owner, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+  if (!owner || !ownerPid || !GetWindowThreadProcessId(owner, &actualPid) || actualPid != ownerPid
+    || GetAncestor(owner, GA_ROOT) != owner) return false;
+  constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+  if (!IsIconic(owner)) {
+    return !IsWindowVisible(owner) && SetWindowPos(owner, HWND_BOTTOM, 0, 0, 0, 0, flags);
+  }
+
+  const HRGN original = CreateRectRgn(0, 0, 0, 0);
+  const HRGN empty = CreateRectRgn(0, 0, 0, 0);
+  const bool hadRegion = original && GetWindowRgn(owner, original) != ERROR;
+  if (!original || !empty || !SetWindowRgn(owner, empty, TRUE)) {
+    if (empty) DeleteObject(empty);
+    if (original) DeleteObject(original);
+    return false;
+  }
+
+  ShowWindow(owner, SW_SHOWNOACTIVATE);
+  const bool placed = IsWindowVisible(owner) && !IsIconic(owner)
+    && GetForegroundWindow() != owner && SetWindowPos(owner, HWND_BOTTOM, 0, 0, 0, 0, flags);
+  if (!placed && !IsIconic(owner)) ShowWindow(owner, SW_SHOWMINNOACTIVE);
+  const bool restored = SetWindowRgn(owner, hadRegion ? original : nullptr, TRUE);
+  if (!restored && !IsIconic(owner)) ShowWindow(owner, SW_SHOWMINNOACTIVE);
+  if (!hadRegion || !restored) DeleteObject(original);
+  return placed && restored;
 }
 
 int wmain(int argc, wchar_t** argv) {

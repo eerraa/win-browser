@@ -1,6 +1,6 @@
 import { handoffHttpEnabled } from '../../shared/inspection-policy.mjs';
 import { app, BrowserWindow, nativeTheme, WebContentsView } from 'electron';
-import { placeHiddenWindow } from './window-placement.mjs';
+import { placeWindowBehind } from './window-placement.mjs';
 import { addressURL, fail, freshId } from '../../shared/contract.mjs';
 import { CONTROL_STRINGS } from '../../shared/ui-strings.mjs';
 
@@ -273,14 +273,18 @@ export class PagePresentation {
   }
   async showInactive(signal) {
     signal?.throwIfAborted();
+    if (this.closed || this.frame.isDestroyed()) fail('PRESENTATION_UNAVAILABLE', 'Browser window is closed');
+    if (this.logicalVisible()) return;
     const generation = this.generation;
-    if (!this.frame.isVisible() && process.platform === 'win32') {
-      this.placementFlight ??= placeHiddenWindow(this.frame, this.placementHelperPath).finally(() => { this.placementFlight = null; });
-      await this.placementFlight;
+    if (process.platform === 'win32') {
+      this.placementFlight ??= placeWindowBehind(this.frame, this.placementHelperPath).finally(() => { this.placementFlight = null; });
+      const placed = await this.placementFlight.then(() => true, () => false);
       signal?.throwIfAborted();
       if (this.closed || this.generation !== generation) fail('PRESENTATION_UNAVAILABLE', 'Window changed before background display');
+      if (this.logicalVisible()) return;
+      if (!placed) fail('PRESENTATION_UNAVAILABLE', 'Windows could not place the window behind the working application');
     }
-    if (!this.frame.isVisible() || this.frame.isMinimized()) this.frame.showInactive();
+    this.frame.showInactive();
   }
   async start({ cueTaskbar = false } = {}) {
     await Promise.all([this.toolbar.loadURL(this.toolbarURL), this.shield.loadURL(this.shieldURL)]);

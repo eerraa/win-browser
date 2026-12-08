@@ -2218,6 +2218,12 @@ test('agent windows open inactive; an agent handoff only flashes; focus emulatio
     assert.equal(tab.frame.inactiveShows, 2, 'an already visible window is left alone');
     assert.equal(tab.frame.placements ?? 0, process.platform === 'win32' ? 2 : 0);
     assert.equal(tab.frame.isFocused(), false, 'show never activates the window');
+    tab.frame.minimized = true;
+    await call({ action: 'show', tabId });
+    assert.equal(tab.frame.isMinimized(), false);
+    assert.equal(tab.frame.inactiveShows, process.platform === 'win32' ? 2 : 3);
+    assert.equal(tab.frame.placements ?? 0, process.platform === 'win32' ? 3 : 0);
+    assert.equal(tab.frame.isFocused(), false);
     await call({ action: 'handoff', tabId });
     assert.equal((await call({ action: 'list_tabs' })).tabs[0].mode, 'native-handoff');
     assert.deepEqual([tab.frame.flashing, tab.frame.isFocused(), tab.contents.isFocused()], [true, false, false]);

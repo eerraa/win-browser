@@ -42,7 +42,7 @@ export class CamoufoxHost {
     automationPreferenceReason = null,
     trafficEndpoint = fixtureEndpoint(),
     headless = false, enableRdp = true, locale = 'ko-KR',
-    idleProfileTimeoutMs = undefined,
+    idleProfileTimeoutMs = undefined, placementHelperPath = null,
     createProcess = null, createRdp = null, createRunnerSandbox = null,
   }) {
     this.#connection.profiles = new ProfileSessions(this.#connection);
@@ -78,6 +78,7 @@ export class CamoufoxHost {
     this.executablePath = executablePath;
     this.camoufoxVersion = camoufoxVersion;
     this.headless = headless;
+    this.placementHelperPath = placementHelperPath;
     this.enableRdp = enableRdp;
     this.locale = locale;
     const envIdle = process.env.WB_PROFILE_IDLE_MS !== undefined ? Number(process.env.WB_PROFILE_IDLE_MS) : NaN;

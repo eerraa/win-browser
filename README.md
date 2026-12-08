@@ -66,6 +66,8 @@ See [host registration and upgrades](https://github.com/eerraa/win-browser/blob/
 
 Reconnect your host or start a new session. Ask your agent to **“Open https://example.com/ and tell me the page heading.”** The agent uses `browse`, which returns a page title, a tab handle, and a text view of the page.
 
+On Windows, new browser windows open behind your work. Select the browser on the taskbar when you want to bring it forward.
+
 For a sign-in, select **Take control** in the browser toolbar, complete the step, and select **Return to agent**. Select **Stop** if you want to pause automation. Standard mode leaves sensitive fields such as passwords and one-time codes for you to enter.
 
 ### Optional tools

@@ -130,6 +130,7 @@ export class BrowserWindow extends EventEmitter {
   showInactive() {
     this.inactiveShows = (this.inactiveShows ?? 0) + 1;
     this.visible = true;
+    this.restore();
     this.emit('show');
   }
   hide() { this.visible = false; this.emit('hide'); }
@@ -141,9 +142,10 @@ export class BrowserWindow extends EventEmitter {
     this.emit('closed');
   }
 }
-export async function placeHiddenWindow(frame) {
-  if (frame.isVisible()) throw new Error('Only hidden frames may be placed');
+export async function placeWindowBehind(frame) {
+  if (frame.isVisible() && !frame.isMinimized()) throw new Error('Only hidden or minimized frames may be placed');
   frame.placements = (frame.placements ?? 0) + 1;
+  frame.restore();
 }
 export const Menu = { buildFromTemplate: items => ({ items }) };
 export const ipcMain = { handle() {}, removeHandler() {} };

@@ -33,7 +33,7 @@ browse({ action: "close_session", sessionId: "ctx2" });
 
 ## Human Handoff, Stop & Return Recovery
 
-- **Background window policy**: Both Camoufox and Electron open windows visibly in the background without stealing OS focus and highlight the taskbar icon on first top-level open and `show`.
+- **Background windows.** On Windows, Camoufox and Electron put new windows behind your work and leave keyboard focus there. The first open and `show` highlight the taskbar. Use the taskbar to raise a window. The `show` action restores a minimized window behind your work.
 - **Control capsule** (identical across Camoufox `#nav-bar` and Electron toolbar):
   - **Take control** (`직접 조작`) / **Return to agent** (`에이전트에게 돌려주기`) / **Return all** (`모두 반환`) / **Stop** (`중지`) / **Elevate · Revert** (`권한 상승 · 권한 해제`) / **Disconnect** (`연결 종료`, guarded by a native Cancel-default confirmation dialog).
   - Closing a single window with the window's `×` button keeps the MCP connection alive (even after closing the last window, the next `open` starts a new window). Only **Disconnect** or `revoke` ends the connection.
@@ -129,12 +129,15 @@ Set these variables in the MCP host's server registration and open a new connect
 | --- | --- |
 | `WB_DATA_DIR` | Required absolute directory for this registration's profiles, downloads, and preferences. |
 | `WB_ENGINE` | `camoufox` by default. Use `electron` for WebHID or WebUSB. |
+| `WB_WINDOW_MODE` | `background`, the default. Overrides the saved window mode for this registration. |
 | `WB_PERSISTENT_PROFILE` | `1` by default. Use `0` to disable persistent Camoufox profiles. |
 | `WB_CAMOUFOX_PATH` | Optional absolute binary or directory override. |
 | `WB_AUTOMATION_MODE` | Set `standard` or `elevated` to pin the automation mode. |
 | `WB_ANALYSIS` | Set `1` to enable the `analyze` tool. |
 | `WB_INSPECTION` | Set `1` to enable masked inspection, search, and comparison. |
 | `WB_TRAFFIC_FIXTURE` | Register an eligible loopback fixture URL to enable the `traffic` tool. |
+
+To save the window mode for a data directory, add `"windowMode": "background"` to its `user-preferences.json` with `"version": 1`. Reconnect to apply it. Read the active mode and its source in `browse status`.
 
 The server reads `browser-policy.json` from the package folder when the connection starts. The shipped policy delegates HID, USB, notifications, and geolocation. Set a permission to `manual` for a person to decide or `disabled` to deny it.
 

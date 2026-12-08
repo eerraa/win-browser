@@ -15,7 +15,7 @@ import { projectAnalysisRecord, projectLists } from '../shared/analysis/result-v
 import { automationMode, bridgeName, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
 import { BrowserPolicy, ELECTRON_LIST_PROFILES, camoufoxCapabilities, electronCapabilities } from '../shared/policy.mjs';
 import { inspectProfiles } from '../shared/profile-lock.mjs';
-import { loadUserPreferences, resolveAutomationMode } from '../shared/preferences.mjs';
+import { loadUserPreferences, resolveAutomationMode, resolveWindowMode } from '../shared/preferences.mjs';
 
 export const CONNECTION_CALLER = 'mcp-connection';
 
@@ -64,6 +64,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
   const profilesRoot = path.join(data, 'profiles');
   const prefs = await loadUserPreferences(data);
   const resolvedMode = resolveAutomationMode({ envMode: automationMode(), policy, prefs });
+  const windowSettings = resolveWindowMode(prefs);
   const initSnapshot = { connectionId, policy: policy.toSnapshot(), prefs };
 
   let child = null, exit = null, peer = null;
@@ -229,6 +230,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
     async status() {
       if (terminated || terminationReason || startFailed) {
         return {
+          ...windowSettings,
           channel,
           engine,
           connectionId,
@@ -244,6 +246,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
         if (engine === 'camoufox') {
           if (!camoufoxMeta?.found) camoufoxMeta = resolveCamoufox(root);
           return {
+            ...windowSettings,
             channel,
             state: 'connected',
             companionState,
@@ -284,6 +287,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
           };
         }
         return {
+          ...windowSettings,
           channel,
           state: 'connected',
           companionState,
@@ -304,7 +308,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
           }),
         };
       }
-      return { channel, companionState: 'running', ...await (await livePeer()).request('status', {}) };
+      return { channel, companionState: 'running', ...await (await livePeer()).request('status', {}), ...windowSettings };
     },
     async execute(args, signal) {
       if (Object.hasOwn(args, '_lease')) {

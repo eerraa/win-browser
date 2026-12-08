@@ -33,7 +33,7 @@ browse({ action: "close_session", sessionId: "ctx2" });
 
 ## 사람 인계(`handoff`), 중지(`Stop`) 및 반환 복구
 
-- **백그라운드 창 정책**: Camoufox와 Electron 모두 포커스를 뺏지 않는 백그라운드 일반 창으로 열리며, 첫 창 열기와 `show` 호출 시 작업 표시줄 아이콘을 강조합니다.
+- **백그라운드 창.** Windows에서는 Camoufox와 Electron의 새 창이 작업 창 뒤에서 열리고 키보드 포커스는 작업 창에 남습니다. 첫 창을 열거나 `show`를 호출하면 작업 표시줄을 강조합니다. 창을 앞으로 가져오려면 작업 표시줄에서 선택하세요. `show`는 최소화된 창을 작업 창 뒤에 복원합니다.
 - **통일된 제어 캡슐** (Camoufox `#nav-bar` 및 Electron 툴바 공통):
   - **직접 조작** / **에이전트에게 돌려주기** / **모두 반환** / **중지** / **권한 상승 · 권한 해제** / **연결 종료**(실수 방지용 취소 기본 선택 네이티브 확인 대화상자).
   - 창 오른쪽 위의 **×** 버튼으로 개별 창(또는 마지막 창)을 닫아도 MCP 연결은 유지되며 다음 `open` 시 새 창이 열립니다. 전체 연결 종료는 **연결 종료** 확정 또는 `revoke` 호출 시에만 이뤄집니다.
@@ -130,12 +130,15 @@ MCP 호스트의 서버 등록에 다음 환경 변수를 설정하고 새 연�
 | --- | --- |
 | `WB_DATA_DIR` | 필수. 이 등록의 프로필, 다운로드, 사용자 설정을 보관하는 절대 경로입니다. |
 | `WB_ENGINE` | 기본값은 `camoufox`입니다. WebHID나 WebUSB를 쓰려면 `electron`으로 설정합니다. |
+| `WB_WINDOW_MODE` | 기본값은 `background`입니다. 등록에 설정하면 저장된 창 모드보다 우선합니다. |
 | `WB_PERSISTENT_PROFILE` | 기본값은 `1`입니다. `0`으로 설정하면 Camoufox 영구 프로필을 끕니다. |
 | `WB_CAMOUFOX_PATH` | 선택 사항. 별도로 설치한 바이너리 또는 폴더의 절대 경로입니다. |
 | `WB_AUTOMATION_MODE` | `standard` 또는 `elevated`로 자동화 모드를 고정합니다. |
 | `WB_ANALYSIS` | `1`로 설정하면 `analyze` 도구를 켭니다. |
 | `WB_INSPECTION` | `1`로 설정하면 마스킹된 트래픽 검사, 검색, 비교를 켭니다. |
 | `WB_TRAFFIC_FIXTURE` | 조건에 맞는 루프백 테스트 URL을 등록하면 `traffic` 도구를 켭니다. |
+
+데이터 폴더에 창 모드를 저장하려면 `user-preferences.json`에 `"version": 1`과 `"windowMode": "background"`를 설정하고 새로 연결합니다. 적용된 값과 출처는 `browse status`에서 확인할 수 있습니다.
 
 서버는 연결을 시작할 때 패키지 폴더에서 `browser-policy.json`을 읽습니다. 기본 정책은 HID, USB, 알림, 위치 권한을 위임합니다. 사용자가 권한을 직접 결정하려면 해당 항목을 `manual`로, 권한을 거부하려면 `disabled`로 지정합니다.
 

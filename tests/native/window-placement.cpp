@@ -26,9 +26,15 @@ int wmain() {
   assert(below == browser);
   ShowWindow(browser, SW_SHOWMINNOACTIVE);
   assert(IsWindowVisible(browser) && IsIconic(browser));
+  const HRGN shape = CreateRectRgn(5, 5, 250, 250);
+  assert(shape && SetWindowRgn(browser, shape, TRUE));
   assert(placeBehind(browser, pid));
-  ShowWindow(browser, SW_SHOWNOACTIVATE);
   assert(!IsIconic(browser) && GetActiveWindow() == front);
+  below = front;
+  while (below && below != browser) below = GetWindow(below, GW_HWNDNEXT);
+  RECT region{};
+  assert(below == browser && GetWindowRgnBox(browser, &region) == SIMPLEREGION);
+  assert(region.left == 5 && region.top == 5 && region.right == 250 && region.bottom == 250);
   SetActiveWindow(browser);
   assert(!placeBehind(browser, pid) && GetActiveWindow() == browser);
   DestroyWindow(browser);

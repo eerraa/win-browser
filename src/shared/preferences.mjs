@@ -3,8 +3,9 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 export const PREFERENCES_FILE = 'user-preferences.json';
+const BACKGROUND_WINDOW_MODE = 'background';
 const ALLOWED_MODES = new Set(['standard', 'elevated']);
-const ALLOWED_KEYS = new Set(['version', 'automationMode']);
+const ALLOWED_KEYS = new Set(['version', 'automationMode', 'windowMode']);
 
 const writeQueues = new Map();
 
@@ -92,13 +93,15 @@ export async function loadUserPreferences(dataRoot) {
     const keys = Object.keys(parsed);
     if (parsed.version !== 1
       || !keys.every(k => ALLOWED_KEYS.has(k))
-      || (Object.hasOwn(parsed, 'automationMode') && !ALLOWED_MODES.has(parsed.automationMode))) {
-      return { ok: false, found: true, automationMode: null, reason: 'user-preferences.json has invalid schema or automationMode' };
+      || (Object.hasOwn(parsed, 'automationMode') && !ALLOWED_MODES.has(parsed.automationMode))
+      || (Object.hasOwn(parsed, 'windowMode') && parsed.windowMode !== BACKGROUND_WINDOW_MODE)) {
+      return { ok: false, found: true, automationMode: null, reason: 'user-preferences.json has invalid schema, automationMode or windowMode' };
     }
     return {
       ok: true,
       found: true,
       automationMode: Object.hasOwn(parsed, 'automationMode') ? parsed.automationMode : null,
+      ...(parsed.windowMode ? { windowMode: parsed.windowMode } : {}),
       reason: null,
     };
   } catch (error) {
@@ -134,8 +137,9 @@ export async function saveUserPreferences(dataRoot, { automationMode }) {
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
     }
+    const { windowMode } = await loadUserPreferences(dataRoot);
     const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-    const payload = `${JSON.stringify({ version: 1, automationMode }, null, 2)}\n`;
+    const payload = `${JSON.stringify({ version: 1, automationMode, windowMode }, null, 2)}\n`;
     const fh = await open(tmpPath, 'wx', 0o600);
     try {
       await fh.writeFile(payload, 'utf8');
@@ -153,6 +157,16 @@ export async function saveUserPreferences(dataRoot, { automationMode }) {
   });
   writeQueues.set(key, next);
   return next.finally(() => { if (writeQueues.get(key) === next) writeQueues.delete(key); });
+}
+
+export function resolveWindowMode(prefs, env = process.env) {
+  const configured = env.WB_WINDOW_MODE;
+  if (configured && configured !== BACKGROUND_WINDOW_MODE) {
+    throw new Error('WB_WINDOW_MODE must be background (or unset)');
+  }
+  const windowMode = configured || (prefs?.ok ? prefs.windowMode : null) || BACKGROUND_WINDOW_MODE;
+  const windowModeSource = configured ? 'env' : prefs?.ok && prefs.windowMode ? 'user-preference' : 'default';
+  return { windowMode, windowModeSource };
 }
 
 export function resolveAutomationMode({ envMode = null, policy = null, prefs = null } = {}) {
