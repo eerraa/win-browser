@@ -180,13 +180,13 @@ The paths below exist under both `src/browser/electron/` and `src/browser/camouf
 | `privacy.mjs` | wall-clock spans in which recording was not allowed; late events inside them are dropped | `PrivacyWindows` |
 | `protocol.mjs` | CDP and Juggler normalization: enable commands, console levels and text, timings, remote values, initiators, request causes | `cdpTimings`, `jugglerTimings`, `consoleText`, `remoteValue`, `initiator`, `mapJugglerCause` |
 | `evidence.mjs` | analysis evidence from HTTP records: export rows, correlation headers, OAuth and error codes, text excerpts, complete-JSON request bodies, Firefox stack positions, MIME helpers | `exportHttp`, `exportUrl`, `evidenceHeaders`, `correlationOf`, `mergeCorrelation`, `oauthOf`, `errorCodesOf`, `textExcerpt`, `requestJson`, `firefoxStack`, `firefoxPosition`, `safeMime`, `TEXT_MIME` |
-| `inspection.mjs` | read, search and compare across admitted recorder projections with post-await checks | `inspectTraffic`, `invalidateInspection` |
+| `inspection.mjs` | read, metadata-filtered search and verdict-first comparison across admitted recorder projections with post-await checks | `inspectTraffic`, `invalidateInspection` |
 | `inspection-source.mjs` | private original samples, typed body fingerprints and per-header comparison | `entitySource`, `headerSource`, `compareSources`, `originalView` |
 | `inspection-entity.mjs`, `message-codecs.mjs` | bounded headers, entity byte provenance, JSON source spans and framed message decoders | `inspectHeaders`, `inspectEntity`, `inspectRequest`, `inspectResponse`, `decodeMessage` |
 | `inspection-schemas.mjs`, `protobuf-projection.mjs` | connection-owned descriptor registry, entry-bound response schema, Protobuf wire validation and masked projection | `InspectionSchemas`, `bindResponseSchema`, `responseSchema`, `projectProtobuf` |
 | `header-evidence.mjs` | masked header projections and HTTP/1 ASCII block verification against structured fields | `inspectNetworkHeaders` |
 | `socket-frames.mjs` | bounded message normalization, transcript metadata and off-transcript directional projections | `SocketFrames.append`, `inspectSocketMessage` |
-| `query.mjs` | console and network row filters, collapse and paging | `parseFilter`, `collapse`, `page` |
+| `query.mjs` | console and network row filters, inspection candidate filtering, collapse and paging | `parseFilter`, `matchesNetworkFilter`, `collapse`, `page` |
 | `reads.mjs` | reads outside recording: response bodies, generated script bytes, side-effect-free page reads, performance, element selection and inspection | `responseBody`, `generatedScriptBytes`, `pageRead`, `performanceSnapshot`, `selectElement`, `inspectNode`, `INSPECT_ELEMENT` |
 
 The inspection sources have different fidelity:

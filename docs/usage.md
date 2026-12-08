@@ -263,6 +263,8 @@ Set `WB_INSPECTION=1` on a registration to inspect masked traffic. List `browse`
 
 For WebSocket rows on Camoufox or Electron, inspection reads the latest outgoing or incoming data message according to `side`. The comparison verdict between two sockets covers those messages, with upgrade headers reported separately. Binary messages up to 16 KiB support private byte comparison. Explicit `codec:"messagepack"` and `codec:"protobuf"` views show bounded structure when the registration has no custom field masks.
 
+Comparison returns verdicts and metadata by default. Set `view:"raw"`, `"hex"` or `"decoded"` to include both detailed projections. Search can use the outer `filter`, for example `"/orders method:POST status:5xx"`, to narrow candidates before inspecting headers or bodies. A search with only that filter returns matching IDs.
+
 HTTP inspection reports the header source in `headerCoverage`. A verified HTTP/1 header block or Firefox's original field list can preserve duplicate rows. Redirect headers can be inspected by their own record ID. During cache revalidation, `headers.status` may report 304 and `bodyScope` identifies the cached entity.
 
 On Electron, `bodyEvidence:"cdp-response-stream"` identifies a verified response stream used for byte comparison. It covers the entity after decompression and before character decoding. Ordinary body reads use the engine's text view with the existing masks.

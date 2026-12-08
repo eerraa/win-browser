@@ -9,6 +9,9 @@ test('the registered network inspection schema and strict per-operation argument
   assert.equal(browserTool({ inspection: false }).inputSchema.properties.inspection, undefined);
   assert.throws(() => validateArgs(args, false), { message: 'Unexpected argument: inspection' });
   assert.equal(validateArgs(args, true), args);
+  const search = { action: 'network', tabId: 't1', filter: '/orders status:5xx', inspection: { op: 'search' } };
+  assert.equal(validateArgs(search, true), search);
+  assert.throws(() => validateArgs({ ...args, filter: search.filter }, true), { message: 'Invalid network inspection arguments' });
   for (const inspection of [{ op: 'read', before: 'n2' }, { op: 'compare' }, { op: 'search', body: 'CANARY' },
     { op: 'read', codec: 'CANARY' }, { op: 'read', secret: 'CANARY' }]) {
     assert.throws(() => validateArgs({ ...args, inspection }, true), { message: 'Invalid network inspection arguments' });

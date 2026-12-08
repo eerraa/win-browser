@@ -121,6 +121,9 @@ export async function verifyInspection(network) {
   } while (before);
   assert.deepEqual(matches.sort(), ['/one', '/masked-body', '/masked-header', '/copy'].map(id).sort());
   assert.ok(unsearched >= 2);
+  const narrowed = await network({ filter: '/public-next status:200', inspection: { op: 'search' } });
+  assert.deepEqual(narrowed.matches, [id('/public-next')]);
+  assert.equal(narrowed.examined, 1);
   assert.deepEqual((await network({ inspection: { op: 'search', body: marker } })).matches, []);
   const compare = (a, b, side) => network({ id: id(a), inspection: { op: 'compare', otherId: id(b), side } });
   const original = (await compare('/public', '/public-next', 'response')).source.body;
@@ -130,6 +133,8 @@ export async function verifyInspection(network) {
   assert.equal(original.firstByte, Buffer.byteLength(publicBody.slice(0, publicBody.lastIndexOf('7'))));
   const diff = await compare('/one', '/two', 'response');
   assert.equal(diff.verdict, 'different');
+  assert.equal(diff.view, 'summary');
+  assert.equal(diff.records[0].body.text, undefined);
   assert.equal(diff.bodyDifference.firstByte, Buffer.byteLength('{ "value":900719925474099'));
   const large = await compare('/large-a', '/large-b', 'response');
   assert.equal(large.visibleVerdict, 'indeterminate');

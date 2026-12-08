@@ -56,6 +56,10 @@ function bodyText(body) {
 }
 
 function display(body, view) {
+  if (view === 'summary') {
+    const { status, representation, codec, masked } = body;
+    return { status, representation, codec, masked };
+  }
   if (view !== 'hex') return body;
   if (body.status !== 'complete' || body.text === undefined) return { status: body.status === 'complete' ? 'hex-unavailable' : body.status };
   const { text, ...rest } = body;
@@ -77,8 +81,9 @@ export async function inspectTraffic(page, args, caller, signal, own, readHeader
   };
   check();
   const recorder = page.devtools, options = args.inspection, side = options.side ?? 'response';
+  const view = options.view ?? (options.op === 'compare' && !options.codec ? 'summary' : 'raw');
   const wantsOriginal = options.view === 'source' || options.view === 'source-hex';
-  const listing = options.op === 'search' ? recorder.inspectionPage(options.before) : null;
+  const listing = options.op === 'search' ? recorder.inspectionPage(options.before, args.filter) : null;
   const ids = listing?.ids ?? (options.otherId ? [args.id, options.otherId] : [args.id]);
   const tokens = ids.map(id => recorder.inspectionToken(id));
   const targets = tokens.map(token => recorder.inspectionTarget(token));
@@ -172,10 +177,17 @@ export async function inspectTraffic(page, args, caller, signal, own, readHeader
     visibleVerdict = different ? 'visible-different' : both && (socketPair || completeHeaders)
       ? 'visible-equal' : 'indeterminate';
   }
-  return { side, bodyDifference, ...(source ? { verdict: source.verdict, source, visibleVerdict, wireIdentity: 'unknown' } : {}),
+  return { side, bodyDifference, ...(view === 'summary' ? { view } : {}),
+    ...(source ? { verdict: source.verdict, source, visibleVerdict, wireIdentity: 'unknown' } : {}),
     scope: socketPair ? 'engine-websocket-message' : source ? 'engine-headers-and-body' : 'visible-projection',
     records: records.map((record, index) => {
-      const body = wantsOriginal ? originalView(sources[index], options.view === 'source-hex', record.body.status) : display(record.body, options.view);
-      return { ...record, body: messages[index] ? { ...body, ...messages[index] } : body };
+      const body = wantsOriginal ? originalView(sources[index], view === 'source-hex', record.body.status) : display(record.body, view);
+      const { headers, ...rest } = record;
+      let projected = headers;
+      if (headers && view === 'summary') {
+        const { rows, ...metadata } = headers;
+        projected = { ...metadata, count: rows.length };
+      }
+      return { ...rest, ...(projected ? { headers: projected } : {}), body: messages[index] ? { ...body, ...messages[index] } : body };
     }) };
 }

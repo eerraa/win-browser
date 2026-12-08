@@ -73,7 +73,7 @@ For a sign-in, select **Take control** in the browser toolbar, complete the step
 | Goal | Setup |
 | --- | --- |
 | Diagnose a web issue and publish a verifiable case report | Set `WB_ANALYSIS=1` to enable `analyze`. |
-| Inspect, search, or compare masked HTTP and WebSocket traffic | Set `WB_INSPECTION=1` to enable network inspection. |
+| Filter, inspect, or compare masked HTTP and WebSocket traffic | Set `WB_INSPECTION=1` for network inspection with summary comparisons and on-demand detail. |
 | Test a response from a registered loopback fixture | Set `WB_TRAFFIC_FIXTURE` on the Camoufox registration to enable `traffic`. |
 | Work with a WebHID or WebUSB device | Add a separate `win-browser-hid` registration with `WB_ENGINE=electron` and its own `WB_DATA_DIR`. |
 

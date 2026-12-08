@@ -23,6 +23,15 @@ export function parseFilter(filter, kind) {
   return terms;
 }
 
+export function matchesNetworkFilter(entry, terms) {
+  return (!terms.status || terms.status.some(code => code.endsWith('xx') ? Math.floor(entry.s / 100) === Number(code[0]) : entry.s === Number(code)))
+    && (!terms.type || terms.type.includes(entry.ty))
+    && (!terms.method || terms.method.includes(entry.m.toLowerCase()))
+    && (!terms.is || terms.is.every(is => is === 'failed' ? entry.st === 'fail' || entry.s >= 400
+      : is === 'running' ? entry.st === 'run' : !!entry.c))
+    && terms.text.every(text => entry.url.toLowerCase().includes(text));
+}
+
 export function collapse(rows) {
   const out = [];
   for (const row of rows) {

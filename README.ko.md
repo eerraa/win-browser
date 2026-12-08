@@ -73,7 +73,7 @@ claude mcp add --scope user win-browser -e "WB_DATA_DIR=$env:LOCALAPPDATA\win-br
 | 원하는 작업 | 켜는 방법 |
 | --- | --- |
 | 웹 장애를 조사하고 근거를 검증할 수 있는 보고서 만들기 | `WB_ANALYSIS=1`로 `analyze`를 켭니다. |
-| 마스킹된 HTTP·WebSocket 트래픽의 상세 보기, 검색, 비교 | `WB_INSPECTION=1`로 네트워크 검사를 켭니다. |
+| 마스킹된 HTTP·WebSocket 트래픽의 필터링, 조회, 비교 | `WB_INSPECTION=1`로 네트워크 검사를 켭니다. 비교는 요약을 반환하며 상세 내용은 선택해서 봅니다. |
 | 등록한 루프백 테스트 서버의 응답 시험하기 | Camoufox 등록에 `WB_TRAFFIC_FIXTURE`를 설정해 `traffic`을 켭니다. |
 | WebHID·WebUSB 장치 다루기 | `WB_ENGINE=electron`과 별도의 `WB_DATA_DIR`로 `win-browser-hid`를 등록합니다. |
 

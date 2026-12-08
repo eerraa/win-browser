@@ -7,7 +7,7 @@ import { DEVTOOLS_LIMITS, compact, sessionKey } from './limits.mjs';
 import { header, HTTP_PROTOCOLS, exportUrl, exportHttp, evidenceHeaders, oauthOf, mergeCorrelation } from './evidence.mjs';
 import { CdpRecorder } from './cdp-recorder.mjs';
 import { CamoufoxRecorder } from './camoufox-recorder.mjs';
-import { parseFilter, collapse, page } from './query.mjs';
+import { parseFilter, matchesNetworkFilter, collapse, page } from './query.mjs';
 import { HandoffHttp } from './handoff-http.mjs';
 import { PrivacyWindows } from './privacy.mjs';
 
@@ -353,12 +353,7 @@ export class DevToolsRecorder {
   networkRows({ since, filter, limit }) {
     const terms = parseFilter(filter, 'network');
     const rows = this.#browseNetwork().filter(entry => (since === undefined || entry.rev > since)
-      && (!terms.status || terms.status.some(code => code.endsWith('xx') ? Math.floor(entry.s / 100) === Number(code[0]) : entry.s === Number(code)))
-      && (!terms.type || terms.type.includes(entry.ty))
-      && (!terms.method || terms.method.includes(entry.m.toLowerCase()))
-      && (!terms.is || terms.is.every(is => is === 'failed' ? entry.st === 'fail' || entry.s >= 400
-        : is === 'running' ? entry.st === 'run' : !!entry.c))
-      && terms.text.every(text => entry.url.toLowerCase().includes(text)));
+      && matchesNetworkFilter(entry, terms));
     if (since !== undefined) rows.sort((a, b) => a.rev - b.rev);
     const { selected, next, omitted } = page(rows, since, limit, this.#rev, entry => entry.rev);
     return compact({
@@ -447,10 +442,11 @@ export class DevToolsRecorder {
       frames,
     });
   }
-  inspectionPage(before) {
+  inspectionPage(before, filter) {
     this.boundary();
+    const terms = parseFilter(filter, 'network');
     const cutoff = before ? Number(before.slice(1)) : Infinity;
-    const rows = this.#browseNetwork().filter(entry => Number(entry.id.slice(1)) < cutoff);
+    const rows = this.#browseNetwork().filter(entry => Number(entry.id.slice(1)) < cutoff && matchesNetworkFilter(entry, terms));
     const selected = rows.slice(-8).reverse();
     return { ids: selected.map(entry => entry.id), nextBefore: rows.length > selected.length ? selected.at(-1).id : undefined,
       dropped: this.#dropped.network + this.#socketDropped, withheld: this.#withheld.network + this.#socketWithheld };

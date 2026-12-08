@@ -263,6 +263,8 @@ MCP 등록에 `WB_INSPECTION=1`을 설정하면 마스킹한 트래픽을 검사
 
 Camoufox와 Electron의 WebSocket 행은 `side`에 따라 가장 최근에 보내거나 받은 데이터 메시지를 표시합니다. 두 소켓의 비교 판정은 선택한 메시지에 적용되며, 업그레이드 헤더의 비교 결과는 `source.headers`에 담깁니다. 최대 16 KiB의 바이너리 메시지는 비공개 지문으로 바이트를 대조합니다. 사용자 지정 마스크가 없는 등록에서는 `codec:"messagepack"` 또는 `codec:"protobuf"`로 제한된 메시지 구조를 볼 수 있습니다.
 
+비교는 기본으로 판정과 메타데이터를 반환합니다. 양쪽의 상세 결과를 함께 보려면 `view:"raw"`, `"hex"` 또는 `"decoded"`를 지정합니다. 검색할 때 바깥쪽 `filter`에 `"/orders method:POST status:5xx"`처럼 넣으면 헤더나 본문을 읽기 전에 후보를 좁힙니다. 이 필터만으로도 일치하는 ID를 찾을 수 있습니다.
+
 HTTP 검사 결과의 `headerCoverage`는 헤더 출처를 표시합니다. 검증된 HTTP/1 헤더 블록이나 Firefox의 원래 헤더 목록에서 중복 행을 볼 수 있습니다. 리디렉션 헤더는 해당 응답의 레코드 ID로 확인합니다. 캐시 재검증 시 `headers.status`에 304가 표시될 수 있으며, `bodyScope`는 캐시된 본문을 식별합니다.
 
 Electron 검사 결과의 `bodyEvidence:"cdp-response-stream"`은 바이트 비교에 검증된 응답 스트림을 사용했음을 뜻합니다. 이 바이트는 압축 해제 후, 문자셋 변환 전의 본문입니다. 일반 본문 읽기는 엔진이 해석한 텍스트에 기존 마스크를 적용합니다.

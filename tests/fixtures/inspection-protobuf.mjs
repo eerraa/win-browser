@@ -126,7 +126,7 @@ export async function verifyProtobufInspection(network) {
   assert.equal(request.schema.descriptor, digest);
   const detail = await network({ id: left.id });
   assert.equal(JSON.stringify(detail).includes('PRIVATE_SCHEMA_CANARY'), false);
-  const compared = await network({ id: left.id, inspection: { op: 'compare', otherId: right.id } });
+  const compared = await network({ id: left.id, inspection: { op: 'compare', otherId: right.id, view: 'decoded' } });
   assert.deepEqual(JSON.parse(JSON.stringify(compared.records[0].body.value)), expected);
   assert.equal(compared.source.body.verdict, 'different');
   assert.equal(compared.visibleVerdict, 'visible-equal');
