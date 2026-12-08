@@ -726,6 +726,43 @@ test('live Camoufox 158: native #nav-bar ChromeToolbarClient mounts with 0px hei
   await until(() => received.length === 1, 'authenticated loopback action from #nav-bar button click', 5000);
   assert.deepEqual(received, [{ action: 'resume', tabId: 't1' }]);
 
+  await proc.send('Browser.newPage');
+  await until(() => origChromeEval(`(() => {
+    const windows = Services.wm.getEnumerator('navigator:browser');
+    let count = 0;
+    while (windows.hasMoreElements()) {
+      if (windows.getNext().document.getElementById('wb-agent-nav-bar')) count++;
+    }
+    return count >= 2;
+  })()`), 'both windows have a mounted toolbar');
+  assert.equal(await origChromeEval(`(() => {
+    const windows = Services.wm.getEnumerator('navigator:browser');
+    while (windows.hasMoreElements()) {
+      const window = windows.getNext();
+      if (window.document.getElementById('wb-agent-nav-bar')?.dataset.fixture !== 'initial') continue;
+      window.close();
+      return true;
+    }
+    return false;
+  })()`), true);
+  toolbar.sync({
+    elevated: false,
+    activeId: 't2',
+    visible: true,
+    tabs: [{ id: 't2', status: '직접 조작 중', mode: 'native-handoff', primaryText: '에이전트에게 돌려주기',
+      primaryAction: 'resume', stopEnabled: true, needsReturn: true }],
+  });
+  await until(() => origChromeEval(`(() => {
+    const window = Services.wm.getMostRecentWindow('navigator:browser');
+    const bar = window?.document.getElementById('wb-agent-nav-bar');
+    if (!bar || bar.dataset.fixture === 'initial' || bar.style.display === 'none' || bar._wbTabId !== 't2') return false;
+    bar._wbPrimary.click();
+    return true;
+  })()`), 'surviving window renders current state and can return control');
+  await until(() => received.length === 2, 'authenticated action from the surviving window');
+  assert.deepEqual(received[1], { action: 'resume', tabId: 't2' });
+  assert.equal(chromeEvalCount, 2, 'window recovery keeps the confirmed mount');
+
   toolbar.close();
   const removed = await until(async () => {
     return await origChromeEval('(() => { const w = Services.wm.getMostRecentWindow("navigator:browser"); return !w?.document?.getElementById("wb-agent-nav-bar"); })()').catch(() => false);

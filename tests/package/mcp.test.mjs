@@ -119,10 +119,18 @@ async function withFixtureToolbar(context, tabId, run) {
   const rdp = new FirefoxRdpClient(port);
   try {
     assert.equal(await rdp.ensureConnected(), true);
+    const toolbarForTab = `
+      const windows = Services.wm.getEnumerator('navigator:browser');
+      let bar;
+      while (windows.hasMoreElements()) {
+        const candidate = windows.getNext().document.getElementById('wb-agent-nav-bar');
+        if (candidate?._wbTabId !== ${JSON.stringify(tabId)} || candidate.style.display === 'none') continue;
+        bar = candidate;
+        break;
+      }`;
     const clickToolbar = action => rdp.chromeEval(`(() => {
-      const window = Services.wm.getMostRecentWindow('navigator:browser');
-      const bar = window?.document.getElementById('wb-agent-nav-bar');
-      if (bar?._wbTabId !== ${JSON.stringify(tabId)}) return false;
+      ${toolbarForTab}
+      if (!bar) return false;
       const button = ${JSON.stringify(action)} === 'stop' ? bar._wbStop
         : bar._wbPrimaryAction === 'resume' ? bar._wbPrimary : null;
       if (!button || button.disabled) return false;
@@ -130,8 +138,8 @@ async function withFixtureToolbar(context, tabId, run) {
       return true;
     })()`);
     const toolbarStatus = () => rdp.chromeEval(`(() => {
-      const bar = Services.wm.getMostRecentWindow('navigator:browser')?.document.getElementById('wb-agent-nav-bar');
-      return bar?._wbTabId === ${JSON.stringify(tabId)} ? bar._wbStatus.textContent : '';
+      ${toolbarForTab}
+      return bar?._wbStatus.textContent || '';
     })()`);
     await run(clickToolbar, toolbarStatus);
   } finally {
@@ -1386,6 +1394,41 @@ test('packaged open starts with the on-screen view and can include off-screen co
     const fullTokens = estimateTokens(textOf(full));
     assert.ok(firstTokens < fullTokens / 4, `${engine}: ${firstTokens} vs ${fullTokens} estimated tokens`);
     t.diagnostic(`${engine} open: ${Buffer.byteLength(textOf(first))} B / ${firstTokens} estimated tokens; full: ${Buffer.byteLength(textOf(full))} B / ${fullTokens} estimated tokens`);
+  }
+});
+
+test('packaged Camoufox toolbar returns control after closing the first window', { timeout: 60000 }, async t => {
+  const page = await fixture(t);
+  for (const opensBeforeClose of [false, true]) {
+    const context = await connectionEnvironment(t);
+    const { call } = await plainClient(t, context);
+    const open = async suffix => {
+      const opened = await call({ action: 'open', url: page.url + suffix });
+      assert.equal(opened.isError, false, textOf(opened));
+      const tabId = tabOf(opened);
+      assert.ok(tabId);
+      return tabId;
+    };
+    const first = await open('?first');
+    await withFixtureToolbar(context, first, (_click, status) => until(status, 'first window has a toolbar'));
+    let second = opensBeforeClose ? await open('?second') : null;
+    const closed = await call({ action: 'close_tab', tabId: first });
+    assert.equal(closed.isError, false, textOf(closed));
+    second ??= await open('?second');
+
+    const handoff = await call({ action: 'handoff', tabId: second });
+    assert.equal(handoff.isError, false, textOf(handoff));
+    assert.match(textOf(handoff), /mode native-handoff/);
+    assert.match(textOf(await call({ action: 'observe', tabId: second })), /PRIVATE_HANDOFF/);
+    await withFixtureToolbar(context, second, click =>
+      until(() => click('resume'), `Return to agent on the window opened ${opensBeforeClose ? 'before' : 'after'} close`));
+    await until(async () => {
+      const row = dataOf(await call({ action: 'list_tabs' })).tabs.find(tab => tab.tabId === second);
+      return row?.mode === 'automation' && row.paused === null;
+    }, 'toolbar return commits');
+    const observed = await call({ action: 'observe', tabId: second });
+    assert.equal(observed.isError, false, textOf(observed));
+    refOf(observed, 'button', 'Count');
   }
 });
 

@@ -102,16 +102,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
     const mountedWins = new Set();
     let lastState = INITIAL_STATE;
     let destroyed = false;
-    let streamStarted = false;
-    let streamAbort = null;
-    let reconnectTimer = null;
-
-    function getChromeWindow() {
-      for (const win of mountedWins) {
-        if (win && !win.closed) return win;
-      }
-      try { return Services.wm.getMostRecentWindow('navigator:browser'); } catch { return null; }
-    }
+    let stream = null;
 
     function postAction(win, action, tabId, mode, onFail) {
       try {
@@ -151,7 +142,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
     }
 
     function resolveTabForWindow(win, state) {
-      const tabs = Array.isArray(state.tabs) ? state.tabs : [];
+      const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
       if (!tabs.length) return null;
       const sel = win?.gBrowser?.selectedBrowser;
       if (sel) {
@@ -204,11 +195,11 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       const bar = doc.getElementById(BAR_ID);
       if (!bar) return;
       const state = lastState;
-      indexBrowsingContexts(win, state.tabs);
-      if (!state.visible || !state.tabs?.length) {
+      if (!state?.visible || !state.tabs?.length) {
         bar.style.display = 'none';
         return;
       }
+      indexBrowsingContexts(win, state.tabs);
       bar.style.display = 'flex';
       const entry = resolveTabForWindow(win, state);
       const pendingTabs = state.tabs.filter(t => t.needsReturn);
@@ -396,6 +387,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       const onTabSelect = () => renderWindow(win);
       bar._wbOnTabSelect = onTabSelect;
       try { win.gBrowser?.tabContainer?.addEventListener('TabSelect', onTabSelect); } catch {}
+      win.addEventListener('unload', onWindowUnload, { once: true });
       mountedWins.add(win);
       renderWindow(win);
       return true;
@@ -417,6 +409,7 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
           domWin.addEventListener('load', () => {
             if (!destroyed && domWin.document.documentElement.getAttribute('windowtype') === 'navigator:browser') {
               mountWindow(domWin);
+              ensureStream();
             }
           }, { once: true });
         } catch {}
@@ -428,11 +421,8 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
     const api = {
       isOwnedBy(token) { return token === TOKEN; },
       start(state) {
-        const count = api.sync(streamStarted ? lastState : state);
-        if (count > 0 && !streamStarted) {
-          streamStarted = true;
-          connectStream();
-        }
+        const count = api.sync(stream ? lastState : state);
+        ensureStream();
         return count;
       },
       sync(state) {
@@ -461,15 +451,11 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       destroy() {
         if (destroyed) return;
         destroyed = true;
-        try { streamAbort?.abort(); } catch {}
-        streamAbort = null;
-        if (reconnectTimer) {
-          try { getChromeWindow()?.clearTimeout(reconnectTimer); } catch {}
-          reconnectTimer = null;
-        }
+        stopStream();
         try { Services.wm.removeListener(wmListener); } catch {}
         for (const win of [...mountedWins]) {
           try {
+            win.removeEventListener('unload', onWindowUnload);
             const bar = win.document?.getElementById(BAR_ID);
             if (bar?._wbOnTabSelect) win.gBrowser?.tabContainer?.removeEventListener('TabSelect', bar._wbOnTabSelect);
             bar?.remove();
@@ -481,57 +467,84 @@ function buildChromeToolbarBootstrap({ port, token, locale, initialState, expect
       },
     };
 
-    function scheduleReconnect() {
-      if (destroyed) return;
-      const win = getChromeWindow();
-      const setT = win?.setTimeout?.bind(win) ?? globalThis.setTimeout;
-      if (typeof setT !== 'function') return;
-      reconnectTimer = setT(() => { reconnectTimer = null; connectStream(); }, 500);
+    function stopStream() {
+      const binding = stream;
+      stream = null;
+      if (!binding) return;
+      try { binding.controller?.abort(); } catch {}
+      if (binding.retry !== null) {
+        try { binding.win.clearTimeout(binding.retry); } catch {}
+      }
     }
 
-    async function connectStream() {
+    function resetStream() {
+      stopStream();
+      lastState = null;
+      for (const win of mountedWins) renderWindow(win);
+    }
+
+    function onWindowUnload(event) {
+      const win = event.currentTarget;
+      mountedWins.delete(win);
+      if (stream?.win !== win) return;
+      resetStream();
+      ensureStream();
+    }
+
+    function ensureStream() {
       if (destroyed) return;
-      const win = getChromeWindow();
-      const fetchFn = win?.fetch?.bind(win) ?? globalThis.fetch;
-      const AC = win?.AbortController ?? globalThis.AbortController;
-      const TD = win?.TextDecoder ?? globalThis.TextDecoder;
-      if (typeof fetchFn !== 'function' || typeof AC !== 'function' || typeof TD !== 'function') {
-        scheduleReconnect();
-        return;
-      }
-      const ctrl = new AC();
-      streamAbort = ctrl;
+      if (stream?.win.closed) resetStream();
+      if (stream) return;
+      const win = [...mountedWins].find(candidate => !candidate.closed);
+      if (!win) return;
+      stream = { win, controller: null, retry: null };
+      connectStream(stream);
+    }
+
+    async function connectStream(binding) {
+      if (stream !== binding) return;
+      const { win } = binding;
       try {
-        const res = await fetchFn('http://127.0.0.1:' + PORT + '/events', {
+        const controller = new win.AbortController();
+        binding.controller = controller;
+        const res = await win.fetch('http://127.0.0.1:' + PORT + '/events', {
           method: 'GET',
           headers: { 'X-WB-Token': TOKEN },
-          signal: ctrl.signal,
+          signal: controller.signal,
         });
-        if (!res.ok || !res.body) { scheduleReconnect(); return; }
-        const reader = res.body.getReader();
-        const decoder = new TD();
-        let buf = '';
-        while (!destroyed) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          let sep;
-          while ((sep = buf.indexOf('\\n\\n')) !== -1) {
-            const block = buf.slice(0, sep);
-            buf = buf.slice(sep + 2);
-            for (const line of block.split('\\n')) {
-              if (!line.startsWith('data:')) continue;
-              try {
-                const msg = JSON.parse(line.slice(5).trim());
-                if (msg?.type === 'state') api.sync(msg.state);
-                else if (msg?.type === 'flash') api.flash(msg.tabId || '');
-                else if (msg?.type === 'destroy') { api.destroy(); return; }
-              } catch {}
-            }
+        if (stream !== binding) return;
+        if (res.ok && res.body) await readStream(binding, res.body.getReader(), new win.TextDecoder());
+      } catch {}
+      if (stream !== binding) return;
+      if (win.closed) { ensureStream(); return; }
+      binding.controller = null;
+      binding.retry = win.setTimeout(() => {
+        binding.retry = null;
+        connectStream(binding);
+      }, 500);
+    }
+
+    async function readStream(binding, reader, decoder) {
+      let buf = '';
+      while (stream === binding) {
+        const { value, done } = await reader.read();
+        if (done || stream !== binding) return;
+        buf += decoder.decode(value, { stream: true });
+        let sep;
+        while ((sep = buf.indexOf('\\n\\n')) !== -1) {
+          const block = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          for (const line of block.split('\\n')) {
+            if (!line.startsWith('data:')) continue;
+            try {
+              const msg = JSON.parse(line.slice(5).trim());
+              if (msg?.type === 'state') api.sync(msg.state);
+              else if (msg?.type === 'flash') api.flash(msg.tabId || '');
+              else if (msg?.type === 'destroy') { api.destroy(); return; }
+            } catch {}
           }
         }
-      } catch {}
-      if (!destroyed) scheduleReconnect();
+      }
     }
 
     globalThis.__wbNavToolbar = api;

@@ -50,6 +50,8 @@ table. R11, R15, R16 and R20 have no steps here.
   `buildChromeToolbarBootstrap` (idempotent per token), `ChromeToolbarClient` (`sync`, `flash`,
   `#ensureMounted` retries until a positive mount count) and `CamoufoxPresentation.barEntry`.
   `C/control.mjs` handles `syncControlBar`, `onControlBarAction` and `#revertToStandard`.
+- Check toolbar state and a user return after closing the first Camoufox window, both with a
+  surviving window and when the next window opens after the close.
 - Keep: chrome CSP and no navigation in chrome; the toolbar never resumes by itself; address bar
   and history only in native handoff; one-way `revert-standard` lowers the entire connection
   synchronously without clearing Stop or native handoff; no DOM chrome inside Camoufox pages
