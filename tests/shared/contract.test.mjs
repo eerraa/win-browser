@@ -42,6 +42,20 @@ test('analysis discovery and arguments preserve both baseline browse descriptors
   }
 });
 
+test('analysis errors name missing fields using the advertised engine branches', () => {
+  for (const [args, engine, message] of [
+    [{ action: 'list', snapshotId: 'secret-marker' }, 'camoufox', 'Missing required field kind (network, console, websocket).'],
+    [{ action: 'get', snapshotId: 's1', evidenceId: 'secret-marker' }, 'camoufox', 'Missing required field id. Pass the evidence ID as id.'],
+    [{ action: 'get', id: 'ev1' }, 'camoufox', 'Supply one of reportId or snapshotId or caseId.'],
+    [{ action: 'get', id: 'ev1' }, 'electron', 'Missing required field reportId.'],
+    [{ action: 'report', tabId: 't1' }, 'camoufox', 'Missing required field op (export).'],
+    [{ action: 'compare', before: { snapshotId: 's1', id: 'ev1' }, after: { snapshotId: 's2' } }, 'camoufox', 'Missing required field after.id.'],
+    [{ action: 'list', kind: 'network', snapshotId: 's1', extra: 'secret-marker' }, 'camoufox', 'Invalid arguments for the analysis action. See analyze help.'],
+  ]) {
+    assert.throws(() => validateAnalysisArgs(args, engine), { code: 'INVALID_ARGUMENT', message, requestedInputDispatched: false });
+  }
+});
+
 test('Camoufox investigation selectors stay strict and the Electron refusal is typed', () => {
   const snapshot = { action: 'snapshot', tabId: 't1', sources: true };
   const list = { action: 'list', kind: 'network', snapshotId: 's1', filter: { method: 'post', status: '4XX' } };

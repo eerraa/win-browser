@@ -23,8 +23,8 @@ const catalog = Object.freeze({
   status: 'Report the engine, companion state, capabilities and the local clock.',
   report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. Verify and open by reportId, including reports in analysis-library. Open previews findings, evidence, derived records and snapshots; pass one of those names as section to page it.',
   snapshot: 'Freeze owned Camoufox HTTP, WebSocket and console evidence. Pass networkId or up to eight networkIds from browse network on the same tab to freeze those HTTP requests and return their evidence IDs. bodies:true reads masked bodies, sources:true resolves local source maps in a full snapshot. caseId retains evidence; run records a full reproduction attempt.',
-  list: 'Page through network, websocket or console evidence in a snapshot. Search masked fields and captured JSON with filter.text. Network filters also include path, method, status, type, correlation, errorCode. Console also accepts level.',
-  get: 'Read evidence by id from a snapshot, a case or a report. Snapshot HTTP views include detail, shape and body. Large derived records return sections; pass section and optional cursor and limit to read a page.',
+  list: 'Pass snapshotId and kind ("network", "websocket" or "console"). Search masked fields and captured JSON with filter.text. Network filters also include path, method, status, type, correlation, errorCode. Console also accepts level.',
+  get: 'Pass the evidence ID as id with snapshotId, caseId or reportId. Snapshot HTTP views include detail, shape and body. Large derived records return sections; pass section and optional cursor and limit to read a page.',
   compare: 'Compare two HTTP records. With caseId the records may come from different tabs and sessions, and scope:"snapshots" compares two whole snapshots.',
   source: 'Read the frozen mapping status and positions for a stackFrame from console detail. contextLines adds a masked excerpt when the map has one.',
   case: 'op:"open" starts an incident case. View previews snapshots, marks, records and operatorLogs; pass section to page one list or text to search masked evidence. Continue with the returned next cursor. Mark or unmark HTTP evidence by id. op:"close" releases the case.',
@@ -37,7 +37,7 @@ const electronCatalog = Object.freeze({
   help: catalog.help,
   status: catalog.status,
   report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive. Verify and open by reportId; open accepts a section and cursor for detail.',
-  get: 'Read evidence by id from a report. Large derived records return sections for paged detail.',
+  get: 'Pass reportId and the evidence ID as id. Large derived records return sections for paged detail.',
 });
 
 export function analysisHelp(engine = 'camoufox') {
@@ -188,8 +188,47 @@ function accepts(schema, value) {
 
 const invalid = reason => fail('INVALID_ARGUMENT', reason, { requestedInputDispatched: false });
 
-export function validateAnalysisArgs(args) {
-  if (!branches.some(schema => accepts(schema, args))) invalid('Invalid arguments for the analysis action. See analyze help.');
+function missingFields(schema, args, prefix = '') {
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return null;
+  const missing = schema.required.filter(key => !Object.hasOwn(args, key)).map(key => prefix + key);
+  for (const [key, value] of Object.entries(args)) {
+    if (!Object.hasOwn(schema.properties, key)) {
+      if (!prefix && !Object.hasOwn(analysisSchema.properties, key)) continue;
+      return null;
+    }
+    const property = schema.properties[key];
+    if (property.type === 'object') {
+      const nested = missingFields(property, value, prefix + key + '.');
+      if (!nested) return null;
+      missing.push(...nested);
+    } else if (!accepts(property, value)) return null;
+  }
+  return missing;
+}
+
+function missingArgumentReason(args, engine) {
+  const available = engine === 'electron' ? electronBranches : branches;
+  const candidates = available.filter(schema => schema.properties.action.const === args?.action)
+    .map(schema => ({ schema, missing: missingFields(schema, args) })).filter(option => option.missing);
+  if (!candidates.length || candidates.some(option => option.missing.length === 0)) return null;
+  const common = candidates[0].missing.filter(key => candidates.every(option => option.missing.includes(key)));
+  const describe = (key, options) => {
+    const values = [...new Set(options.map(({ schema }) => schema.properties[key]?.const).filter(Boolean))];
+    return values.length ? key + ' (' + values.join(', ') + ')' : key;
+  };
+  const remaining = candidates.map(option => option.missing.filter(key => !common.includes(key))
+    .map(key => describe(key, [option])).join(' + '));
+  const parts = [];
+  if (common.length) parts.push(`Missing required ${common.length === 1 ? 'field' : 'fields'} ${common.map(key => describe(key, candidates)).join(', ')}.`);
+  if (remaining.every(Boolean)) parts.push(`Supply one of ${[...new Set(remaining)].join(' or ')}.`);
+  if (args.action === 'get' && common.includes('id')) parts.push('Pass the evidence ID as id.');
+  return parts.join(' ');
+}
+
+export function validateAnalysisArgs(args, engine = 'camoufox') {
+  if (!branches.some(schema => accepts(schema, args))) {
+    invalid(missingArgumentReason(args, engine) ?? 'Invalid arguments for the analysis action. See analyze help.');
+  }
   if (args.action !== 'list' && (args.cursor !== undefined || args.limit !== undefined) && !args.section && !args.text) {
     invalid('Pagination requires an evidence section or case search text');
   }

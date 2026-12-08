@@ -167,7 +167,8 @@ Camoufox 등록에 `WB_TRAFFIC_FIXTURE`를 지정합니다. 값은 `http://127.0
 MCP 등록 환경에 `WB_ANALYSIS=1`을 추가하고 새 연결을 시작합니다. 기본 등록에는
 `browse`가 표시됩니다. 분석을 켜면 `analyze {action:"help"}`에서 작업 목록을,
 `analyze {action:"status"}`에서 엔진별 지원 범위를 확인할 수 있습니다.
-두 호출 모두 브라우저가 시작되기 전에 사용할 수 있습니다.
+두 호출 모두 브라우저가 시작되기 전에 사용할 수 있습니다. 전달된 인자로 작업을
+판별할 수 있으면 `INVALID_ARGUMENT` 응답에 빠진 필드를 표시합니다.
 
 `browse`로 페이지를 연 뒤 실제 탭 ID로
 `analyze {action:"report",op:"export",tabId:"t1"}`을 호출합니다. 반환된 경로는
@@ -220,7 +221,7 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
 
 특정 요청을 이미 찾았다면 같은 탭의 `browse network` 행 ID로
 `analyze {action:"snapshot",tabId:"t1",networkId:"n17",bodies:true}`를 호출합니다.
-응답의 `snapshotId`와 `evidenceId`로 상세를 읽거나 레코드를 비교할 수 있습니다.
+상세를 읽거나 레코드를 비교할 때는 응답의 `snapshotId`를 사용하고, `evidenceId`를 `id`에 넣습니다.
 같은 탭에서 여러 요청을 저장할 때는 `networkIds`에 최대 여덟 개를 넣습니다.
 응답의 `evidenceIds`는 입력 순서와 같습니다. 캡처할 때 `caseId`도 지정할 수 있습니다. 임시 세션의 증거에는
 `publishable:false`가 표시됩니다. 소스 맵 조회, 스냅샷 전체 비교, 재현 시도에는

@@ -166,7 +166,8 @@ For a public test response whose server sends `X-WB-Fixture-Data: replayable`, `
 Add `WB_ANALYSIS=1` to the MCP registration's environment and start a new
 connection. The default registration exposes `browse`. With analysis enabled,
 use `analyze {action:"help"}` for the action catalog and `analyze {action:"status"}`
-for engine capabilities. Both work before a browser starts.
+for engine capabilities. Both work before a browser starts. An `INVALID_ARGUMENT`
+response names missing fields when the supplied arguments identify the operation.
 
 Open a page with `browse`, then call
 `analyze {action:"report",op:"export",tabId:"t1"}` with its actual tab ID. The
@@ -219,7 +220,7 @@ Electron supports the tab-based HTTP report and reports investigation as
 
 For one known request, pass its live `browse network` row ID as
 `analyze {action:"snapshot",tabId:"t1",networkId:"n17",bodies:true}`. Use its
-`snapshotId` and `evidenceId` directly with `get` or a record comparison. For
+`snapshotId` and pass the returned `evidenceId` as `id` to `get` or in a record comparison selector. For
 several requests on the same tab, pass up to eight `networkIds` and use the
 returned `evidenceIds` in that order. You can also pass `caseId` when capturing.
 The response marks temporary-session evidence

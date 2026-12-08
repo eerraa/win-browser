@@ -970,6 +970,15 @@ test('packaged Camoufox investigates, resolves and cites selected evidence over 
     return { tabId: tabOf(result), disposition: text.split(' ', 1)[0], text };
   };
   const workflow = await runInvestigationWorkflow({ browse, analyze, root: context.directory, url: site.url });
+  const missingKind = await call(connection, { action: 'list', snapshotId: workflow.snapshotId });
+  assert.equal(missingKind.isError, true);
+  const refusal = dataOf(missingKind);
+  assert.equal(refusal.code, 'INVALID_ARGUMENT');
+  assert.equal(refusal.disposition, 'not-executed');
+  assert.equal(refusal.requestedInputDispatched, false);
+  assert.match(refusal.reason, /Missing required field kind \(network, console, websocket\)/);
+  const listed = await analyze({ action: 'list', snapshotId: workflow.snapshotId, kind: 'network' });
+  assert.ok(listed.rows.some(row => row.id === workflow.network.id));
   assert.equal(site.submissions, 2);
   assert.equal(site.mapRequests, 0);
   const upload = { action: 'upload', tabId: workflow.tabId, target: { selector: 'input[type=file]' }, files: [map] };

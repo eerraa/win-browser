@@ -192,7 +192,7 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
           { requestedInputDispatched: false });
       }
       const { _channel, ...body } = unchecked ?? {};
-      const args = validateAnalysisArgs(unchecked && typeof unchecked === 'object' && !Array.isArray(unchecked) ? body : unchecked);
+      const args = validateAnalysisArgs(unchecked && typeof unchecked === 'object' && !Array.isArray(unchecked) ? body : unchecked, engine);
       if (signal?.aborted) throw abortError(signal);
       if (args.action === 'status') {
         return { engine, companionState: ended() ? 'ended' : started ? 'running' : startFlight ? 'starting' : 'not-started',

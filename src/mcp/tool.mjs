@@ -47,7 +47,7 @@ export function analysisTool(engine = 'camoufox') {
     name: 'analyze',
     description: electron
       ? 'Export recorded HTTP traffic and read or verify sealed case reports. Call help for actions or status for capabilities. Use Camoufox for live investigations.'
-      : 'Read recorded DevTools evidence. Call help for actions. Use snapshot with networkId or networkIds to capture selected HTTP requests and get their evidence IDs. For incident cases, attach snapshots and operator evidence, then correlate, compare, reproduce and publish a sealed report.',
+      : 'Read recorded DevTools evidence. Call help for actions. Use snapshot with networkId or networkIds for selected HTTP evidence. Pass the returned evidence ID as id to get. Use cases to correlate, compare and reproduce incidents and publish sealed reports.',
     inputSchema: electron ? electronAnalysisSchema : analysisSchema,
   };
 }
