@@ -4,6 +4,10 @@
 
 Reference for browser sessions, manual control, configuration, traffic inspection, incident analysis, and upgrades.
 
+## Page views
+
+`browse open` returns the on-screen text view with element refs and a summary of off-screen items. Use `snapshot:"full"` to include off-screen content within the snapshot budget, or `snapshot:"none"` to skip the view. On an open tab, use `observe` with `find` for specific elements or `mode:"full"` for the full text snapshot.
+
 ---
 
 ## Persistent Profiles & Isolated Sessions

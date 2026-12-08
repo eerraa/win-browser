@@ -8,8 +8,8 @@ import { validateArgs, pageURL, addressURL, matchesTarget } from '../../src/shar
 test('analysis discovery and arguments preserve both baseline browse descriptors', async () => {
   const { browserTool, connectionInstructions } = await import('../../src/mcp/tool.mjs');
   const baseline = {
-    camoufox: 'ff6ca0f390332fcb1a41b036f850af06628ce8098edf98e1867d41722e953736',
-    electron: 'aff605fafe5f03a0ab9405bf3807bca80c5b0d2368aafe29ac0513176bb461c9',
+    camoufox: '52129c62ab732884576738d2f3c854b86a45c53e49e5bc4751a9f203ff4f070b',
+    electron: '3ef165e3277500ec1a497d2306a08f0e123b8921f0f7d25c91f4adc6a32afa16',
   };
   for (const [engine, digest] of Object.entries(baseline)) {
     for (const enabled of [false, true]) {

@@ -471,7 +471,7 @@ export class PageRegistry {
     }
     const model = await this.connection.observation.perceive(p, caller, signal);
     return this.connection.observation.present(p, model, caller, { action: 'open', disposition: 'executed', tabId: p.id }, {
-      snapshot: args.snapshot ?? 'full', screenshot: args.screenshot === true,
+      snapshot: args.snapshot ?? 'diff', screenshot: args.screenshot === true,
     });
   }
 

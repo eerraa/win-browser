@@ -44,6 +44,7 @@ Reasons: D32, D33.
 
 Reasons: D13–D19, D21, D24.
 
+- `open` defaults to the budgeted on-screen text view on both engines. `snapshot:"full"` includes off-screen items within the full-view budget. `snapshot:"none"` omits the view.
 - A busy, failed or hidden subframe never blocks observation: each frame is snapshotted on its own and degrades to its iframe line (`unavailable`, retried later); only a missing root fails (`ROOT_UNAVAILABLE`). A frame without its own isolated world is never evaluated (`FRAME_UNAVAILABLE`), so nothing falls back to the main world.
 - Bounds stop hostile DOMs stalling the host: `FRAME_CAP` walker frames (root first; the rest `hidden frames`), `MAX_ITEMS` per model (`partial page`), ≤ 12 000 elements per frame walked iteratively, linear budget cuts.
 - Never observed: password and OTP values, CSS or script text, `display:none`/`visibility:hidden` content, screen-reader-only text, unslotted shadow content. Names use rendered text, never `textContent` (it leaks CSS and script); hidden, nested-control, field and editable content never names a control, except `aria-labelledby` targets as ARIA requires.

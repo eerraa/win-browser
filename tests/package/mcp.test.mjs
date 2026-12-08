@@ -16,6 +16,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { linuxProcesses } from './linux-processes.mjs';
 import { FirefoxRdpClient } from '../../src/browser/camoufox/rdp.mjs';
+import { estimateTokens } from '../../src/browser/perception/render.mjs';
 import { bounded } from '../../src/shared/async.mjs';
 import { WORKER_PROBE_EXPRESSION } from '../fixtures/worker-probe.mjs';
 import { importSaz } from '../../src/browser/analysis/saz-import.mjs';
@@ -1208,6 +1209,12 @@ async function fixture(t) {
       res.end('ok'); return;
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (req.url === '/dense') {
+      const buttons = Array.from({ length: 320 }, (_, i) =>
+        `<button style="display:block;margin:6px;height:32px">Open case ${i} for onboarding and billing on the selected workspace and account</button>`);
+      res.end('<!doctype html><title>WB response size fixture</title>' + buttons.join(''));
+      return;
+    }
     if (req.url.startsWith('/sessions')) {
       res.end('<!doctype html><title>Browser session fixture</title><p id="identity">empty</p>');
       return;
@@ -1344,6 +1351,29 @@ test('packaged folder: standard SDK, real page, isolation and teardown (with WB_
   assert.equal(dataOf(revoked).processTeardownConfirmed, true);
   assert.equal(dataOf(revoked).physicalDeviceIo, 'NOT_MEASURED');
   assert.equal((await second.status()).state, 'connection-ended');
+});
+
+test('packaged open starts with the on-screen view and can include off-screen controls on request', { timeout: 60000 }, async t => {
+  const { url } = await fixture(t);
+  const button = index => `Open case ${index} for onboarding and billing on the selected workspace and account`;
+  for (const engine of ['camoufox', 'electron']) {
+    const context = await connectionEnvironment(t);
+    if (engine === 'electron') context.env.WB_ENGINE = engine;
+    const { call } = await plainClient(t, context);
+    const first = await call({ action: 'open', url: url + 'dense' });
+    assert.equal(first.isError, false, textOf(first));
+    refOf(first, 'button', button(0));
+    assert.match(textOf(first), /\+\d+ offscreen/);
+    assert.equal(has(first, button(319)), false);
+
+    const full = await call({ action: 'open', url: url + 'dense', snapshot: 'full' });
+    assert.equal(full.isError, false, textOf(full));
+    refOf(full, 'button', button(319));
+    const firstTokens = estimateTokens(textOf(first));
+    const fullTokens = estimateTokens(textOf(full));
+    assert.ok(firstTokens < fullTokens / 4, `${engine}: ${firstTokens} vs ${fullTokens} estimated tokens`);
+    t.diagnostic(`${engine} open: ${Buffer.byteLength(textOf(first))} B / ${firstTokens} estimated tokens; full: ${Buffer.byteLength(textOf(full))} B / ${fullTokens} estimated tokens`);
+  }
 });
 
 test('packaged agent tool (default Camoufox): resolves real file, alert, confirm and prompt requests without human steps', { timeout: 60000 }, async t => {

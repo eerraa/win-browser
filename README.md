@@ -64,7 +64,7 @@ See [host registration and upgrades](https://github.com/eerraa/win-browser/blob/
 
 ## First use
 
-Reconnect your host or start a new session. Ask your agent to **“Open https://example.com/ and tell me the page heading.”** The agent uses `browse`, which returns a page title, a tab handle, and a text view of the page.
+Reconnect your host or start a new session. Ask your agent to **“Open https://example.com/ and tell me the page heading.”** The agent uses `browse`, which returns a page title, a tab handle, and a compact text view of the visible part of the page. Use `snapshot:"full"` on `open` to include off-screen content.
 
 On Windows, new browser windows open behind your work. Select the browser on the taskbar when you want to bring it forward.
 

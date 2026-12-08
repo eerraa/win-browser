@@ -64,7 +64,7 @@ claude mcp add --scope user win-browser -e "WB_DATA_DIR=$env:LOCALAPPDATA\win-br
 
 ## 처음 사용하기
 
-호스트를 재연결하거나 새 세션을 시작한 뒤 에이전트에게 **“https://example.com/ 을 열고 페이지 제목을 알려줘.”**라고 요청해 보세요. 에이전트가 호출하는 `browse`는 제목, 탭 식별자, 페이지의 텍스트를 반환합니다.
+호스트를 재연결하거나 새 세션을 시작한 뒤 에이전트에게 **“https://example.com/ 을 열고 페이지 제목을 알려줘.”**라고 요청해 보세요. 에이전트가 호출하는 `browse`는 제목, 탭 식별자, 현재 화면의 짧은 텍스트를 반환합니다. 화면 밖 내용까지 보려면 `open`에 `snapshot:"full"`을 지정하세요.
 
 Windows에서 새 브라우저 창은 작업 창 뒤에 열립니다. 브라우저를 앞으로 가져오려면 작업 표시줄에서 선택하세요.
 
