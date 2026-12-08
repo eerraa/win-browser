@@ -34,14 +34,15 @@ const catalog = Object.freeze({
 });
 
 const electronCatalog = Object.freeze({
+  help: catalog.help,
+  status: catalog.status,
   report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive. Verify and open by reportId; open accepts a section and cursor for detail.',
   get: 'Read evidence by id from a report. Large derived records return sections for paged detail.',
 });
 
 export function analysisHelp(engine = 'camoufox') {
-  if (engine !== 'camoufox') return ['help', 'status', 'report', 'get']
-    .map(action => action + ' ' + (electronCatalog[action] ?? catalog[action])).join('\n');
-  return Object.entries(catalog).map(([action, text]) => action + ' ' + text).join('\n');
+  return Object.entries(engine === 'camoufox' ? catalog : electronCatalog)
+    .map(([action, description]) => action + ' ' + description).join('\n');
 }
 
 const string = (maxLength, extra) => ({ type: 'string', minLength: 1, maxLength, ...extra });
@@ -76,15 +77,20 @@ const evidencePage = { section: string(32), ...pagination };
 const branch = (action, properties = {}, required = []) =>
   object({ action: { const: action }, ...properties }, ['action', ...required]);
 
-const branches = [
+const electronBranches = [
   branch('help'), branch('status'),
   branch('report', { op: { const: 'export' }, format: { const: 'saz' }, bodies: optionalBoolean, tabId: id }, ['op', 'tabId']),
+  branch('report', { op: { const: 'verify' }, reportId }, ['op', 'reportId']),
+  branch('report', { op: { const: 'open' }, reportId, ...evidencePage }, ['op', 'reportId']),
+  branch('get', { reportId, id, ...evidencePage }, ['reportId', 'id']),
+];
+
+const branches = [
+  ...electronBranches,
   branch('report', { op: { const: 'export' }, format: { const: 'saz' }, bodies: optionalBoolean, snapshotId: id,
     evidenceIds: array(id, 1, INVESTIGATION_LIMITS.rows * 2) }, ['op', 'snapshotId', 'evidenceIds']),
   branch('report', { op: { const: 'publish' }, caseId, findings: array(finding, 1, CASE_LIMITS.findings),
     bodies: optionalBoolean }, ['op', 'caseId', 'findings']),
-  branch('report', { op: { const: 'verify' }, reportId }, ['op', 'reportId']),
-  branch('report', { op: { const: 'open' }, reportId, ...evidencePage }, ['op', 'reportId']),
   branch('snapshot', { tabId: id, networkId: string(32, { pattern: '^n[1-9][0-9]*$' }), bodies: optionalBoolean,
     sources: optionalBoolean, caseId, label: string(64), run }, ['tabId']),
   ...Object.entries(filters).map(([kind, filter]) =>
@@ -92,7 +98,6 @@ const branches = [
   branch('get', { ...selector.properties, view: select('detail', 'requestShape', 'responseShape', 'requestBody', 'responseBody') },
     selector.required),
   branch('get', { caseId, id, ...evidencePage }, ['caseId', 'id']),
-  branch('get', { reportId, id, ...evidencePage }, ['reportId', 'id']),
   branch('compare', { before: selector, after: selector, caseId }, ['before', 'after']),
   branch('compare', { caseId, scope: { const: 'snapshots' }, before: object({ snapshotId: id }, ['snapshotId']),
     after: object({ snapshotId: id }, ['snapshotId']) }, ['caseId', 'scope', 'before', 'after']),
@@ -115,7 +120,7 @@ const branches = [
   branch('reproduce', { caseId }, ['caseId']),
 ];
 
-function mergedProperties() {
+function mergedProperties(branches) {
   const merged = {};
   for (const schema of branches) {
     for (const [key, value] of Object.entries(schema.properties)) (merged[key] ??= new Map()).set(JSON.stringify(value), value);
@@ -124,12 +129,15 @@ function mergedProperties() {
     [key, options.size === 1 ? [...options.values()][0] : { anyOf: [...options.values()] }]));
 }
 
-export const analysisSchema = {
+const descriptorSchema = (branches, catalog) => ({
   type: 'object',
   required: ['action'],
   additionalProperties: false,
-  properties: { ...mergedProperties(), action: select(...Object.keys(catalog)) },
-};
+  properties: { ...mergedProperties(branches), action: select(...Object.keys(catalog)) },
+});
+
+export const analysisSchema = descriptorSchema(branches, catalog);
+export const electronAnalysisSchema = descriptorSchema(electronBranches, electronCatalog);
 
 export const analysisCapabilities = engine => ({
   http: 'supported', jsonBodies: 'best-effort', webSocketFrames: engine === 'camoufox' ? 'supported' : 'unsupported',

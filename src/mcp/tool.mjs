@@ -1,7 +1,7 @@
 import { inspectionSchema } from '../shared/inspection-args.mjs';
 import { inspectionRegistration } from '../shared/inspection-policy.mjs';
 import { actions, keys } from '../shared/contract.mjs';
-import { analysisSchema } from '../shared/analysis/contract.mjs';
+import { analysisSchema, electronAnalysisSchema } from '../shared/analysis/contract.mjs';
 
 export const JSON_ACTIONS = new Set(['status', 'list_tabs', 'create_session', 'list_sessions', 'close_session', 'list_profiles', 'requests', 'respond', 'permissions', 'downloads', 'revoke',
   'console', 'network', 'inspect', 'performance']);
@@ -41,11 +41,14 @@ export function connectionInstructions(engine = 'camoufox', analysis = false) {
 
 export const CONNECTION_INSTRUCTIONS = connectionInstructions();
 
-export function analysisTool() {
+export function analysisTool(engine = 'camoufox') {
+  const electron = engine === 'electron';
   return {
     name: 'analyze',
-    description: 'Opt-in DevTools analysis that only reads what the browser recorded. Call help for actions and status for capabilities and the local clock. Either engine exports a local HTTP report and verifies saved case reports. On Camoufox, investigate an incident in a case: snapshot tabs into it, attach the user report, the last page view, operator logs or a test scenario, then correlate, compare and reproduce, and publish a sealed report whose findings cite evidence IDs.',
-    inputSchema: analysisSchema,
+    description: electron
+      ? 'Export recorded HTTP traffic and read or verify sealed case reports. Call help for actions or status for capabilities. Use Camoufox for live investigations.'
+      : 'Read recorded DevTools evidence. Call help for actions. Use snapshot with a live networkId to capture one HTTP request and get its evidenceId. For incident cases, attach snapshots and operator evidence, then correlate, compare, reproduce and publish a sealed report.',
+    inputSchema: electron ? electronAnalysisSchema : analysisSchema,
   };
 }
 

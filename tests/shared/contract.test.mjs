@@ -26,7 +26,12 @@ test('analysis discovery and arguments preserve both baseline browse descriptors
     'case', 'attach', 'correlate', 'reproduce']);
   assert.ok(JSON.stringify(descriptor.inputSchema).length < 6000);
   assert.deepEqual(analysisHelp().split('\n').map(line => line.split(' ')[0]), descriptor.inputSchema.properties.action.enum);
-  assert.deepEqual(analysisHelp('electron').split('\n').map(line => line.split(' ')[0]), ['help', 'status', 'report', 'get']);
+  const electron = analysisTool('electron');
+  assert.ok(Buffer.byteLength(JSON.stringify(electron.inputSchema)) < 1000);
+  assert.deepEqual(analysisHelp('electron').split('\n').map(line => line.split(' ')[0]), electron.inputSchema.properties.action.enum);
+  assert.deepEqual(electron.inputSchema.properties.action.enum, ['help', 'status', 'report', 'get']);
+  assert.deepEqual(Object.keys(electron.inputSchema.properties).sort(),
+    ['action', 'bodies', 'cursor', 'format', 'id', 'limit', 'op', 'reportId', 'section', 'tabId']);
   const report = { action: 'report', op: 'export', tabId: 't1' };
   assert.deepEqual(validateAnalysisArgs(report), { ...report, bodies: false });
   assert.deepEqual(validateAnalysisArgs({ ...report, bodies: true }), { ...report, bodies: true });

@@ -12,7 +12,7 @@ procedure changes.
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
 | `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/{termination,reverse-http}.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter, session-archive), `tests/setup/camoufox.test.mjs` | 59 | `node_modules` | no |
-| `npm run test:browser` | the 23 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 311 | `node_modules` | no |
+| `npm run test:browser` | the 23 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 314 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 40 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
@@ -242,7 +242,7 @@ handoff, so the failing request happens while a person is in control.
 
 | Layer | Checks |
 | --- | --- |
-| Core units | `tests/shared/case-report.test.mjs`: identifiers, snapshot comparison, correlation ledger, reproduction verdicts, sealing, tamper detection. `tests/shared/contract.test.mjs`: case arguments, report reads on Electron, schema size |
+| Core units | `tests/shared/case-report.test.mjs`: identifiers, snapshot comparison, correlation ledger, reproduction verdicts, sealing, tamper detection. `tests/shared/contract.test.mjs`: case arguments, report reads on Electron, engine-specific schema fields and size |
 | Browser units | `tests/browser/cases.test.mjs`: case text searches across recorded and operator evidence, policy-selected identifiers and masking, correlation headers past the header budget, human-control windows, the three flows on the real recorder, large comparison and correlation previews, paged detail and full sealed recomputation, library verification, error signals |
 | Live Camoufox | `tests/live/incident.test.mjs`: withheld sign-in with a matched server log, cross-tab comparison kept after tab close, three confirmed faults and a recovered fixed build, published and library-verified reports, no request from analysis |
 | Fresh packaged MCP | `tests/package/mcp.test.mjs`: cold refusals, correlation, refused and accepted findings, verification in the same connection, in another connection through `analysis-library`, and on Electron without startup |

@@ -23,7 +23,7 @@ async function main() {
     instructions: connectionInstructions(gateway.engine, analysis),
   });
   const descriptor = browserTool({ engine: gateway.engine });
-  const tools = analysis ? [descriptor, analysisTool()] : [descriptor];
+  const tools = analysis ? [descriptor, analysisTool(gateway.engine)] : [descriptor];
   if (fixture && gateway.engine === 'camoufox') tools.push(trafficTool);
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {

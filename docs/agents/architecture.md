@@ -228,7 +228,7 @@ The inspection sources have different fidelity:
 | `ui-strings.mjs` | en/ko toolbar and Disconnect strings for both engines | `CONTROL_STRINGS`, `controlStrings` |
 | `rpc.mjs` | newline-JSON request, response, event and cancel; 16 MiB frames; 256 in flight | `RpcPeer` |
 | `async.mjs` | abortable pause; timeout and signal bound | `pause`, `bounded` |
-| `analysis/contract.mjs` | `analyze` validation, help catalog, capabilities and limits | `analysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS`, `INVESTIGATION_LIMITS`, `CASE_LIMITS` |
+| `analysis/contract.mjs` | `analyze` validation, engine-specific schema and help, capabilities and limits | `analysisSchema`, `electronAnalysisSchema`, `validateAnalysisArgs`, `analysisHelp`, `analysisCapabilities`, `ANALYSIS_LIMITS`, `INVESTIGATION_LIMITS`, `CASE_LIMITS` |
 | `analysis/compare.mjs` | record and snapshot comparison, redirect chains; shared by browser and verifier | `compareRecords`, `recordCompareInput`, `compareSnapshots`, `snapshotIndex`, `redirectPath` |
 | `analysis/result-view.mjs` | response previews and pages for case and report indexes, search and derived records | `projectLists`, `projectMatches`, `projectAnalysisRecord`, `summarizeResult` |
 | `analysis/case-logic.mjs` | correlation ledger and reproduction judgment | `correlate`, `reproduce`, `identifiersOf`, `recordIdentifiers` |

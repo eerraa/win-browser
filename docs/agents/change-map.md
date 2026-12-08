@@ -362,10 +362,11 @@ Order: the `package.json` dependency and lockfile → the version-pinned exact p
 
 ## R23 Analysis exports
 
-- Contract and startup: `src/shared/analysis/contract.mjs` (`analysisSchema`, `catalog`,
+- Contract and startup: `src/shared/analysis/contract.mjs` (`analysisSchema`, `electronAnalysisSchema`, `catalog`,
   `analysisCapabilities`, `validateAnalysisArgs`, `ANALYSIS_LIMITS`). Read and freeze the
   registration setting with `src/shared/paths.mjs` `analysisEnabled` in `src/mcp/main.mjs`.
-  Update `src/mcp/tool.mjs` (`connectionInstructions`, `analysisTool`, `analysisResult`). Keep
+  Update `src/mcp/tool.mjs` (`connectionInstructions`, `analysisTool`, `analysisResult`). Advertise
+  the registered engine's branches and keep the full argument validator for typed refusals. Keep
   `browserTool` and `validateArgs` unchanged.
 - Routing: `src/mcp/main.mjs` (`ListToolsRequestSchema` and `CallToolRequestSchema` handlers) and
   `src/mcp/gateway.mjs` `analyze` (cold companion and cancellation paths). Pass the tool identity
