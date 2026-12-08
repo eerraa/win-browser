@@ -158,7 +158,9 @@ Opt-in tool `analyze`; calls and arguments: `analysisSchema`, `analysisHelp`. Re
 
 ### Cases
 
-A case view with text searches accessible snapshot evidence, retained attachment fields and results, and normalized operator log lines. It returns up to 100 references with total and omitted counts. Uncited operator lines are located by file and line. Searching does not retain new records.
+A case view with text searches accessible snapshot evidence, retained attachment fields and results, and normalized operator log lines. It returns a page of references with total and remaining counts. Uncited operator lines are located by file and line. Searching does not retain new records.
+
+Case views and report opens preview their index lists and show omitted counts. Snapshot comparison and correlation return bounded previews. Use `get` with the derived record ID for available sections and totals. Pass `section` to the index or record read and continue with its `next` offset as `cursor`. Case search uses the same offset with the original text. Page reads cap rows and bytes. Stored inputs, references, results and report verification use the complete evidence.
 
 A case groups snapshots across tabs and sessions with evidence the browser cannot observe, keeps derived results recomputable and publishes a sealed report.
 

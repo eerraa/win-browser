@@ -467,6 +467,8 @@ Keep `fixtureEndpoint`, the gateway and `FixtureTraffic.execute` in agreement on
 - Routing: `C/analysis.mjs` `HostAnalysis.analyze`; `src/mcp/gateway.mjs` `analyze` (report reads through
   `readReport`, `openReport` and `verifyReport`; cold `case open`);
   `src/browser/analysis/export.mjs` `AnalysisExporter.publishCase`.
+- Response previews and pages: `src/shared/analysis/result-view.mjs`, called by
+  `Cases` and the gateway report reads. Apply it to responses after retaining full derived records.
 - Keep: `contracts.md` Analysis (Exports, Investigations, Cases). Record every
   new evidence kind with `source` and `layer`, and every derived result with `algorithm`,
   `inputs` and `references`, so `verifyReport` can recompute it.

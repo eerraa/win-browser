@@ -228,6 +228,65 @@ test('normal and failing sessions compare in one case and a published report ver
   }
 });
 
+test('large snapshot comparisons and correlations page their detail while sealed inputs still verify', async t => {
+  const root = await dataRoot(t);
+  const h = harness(root);
+  const channel = randomUUID();
+  await mkdir(connectionPaths(root, channel).directory, { recursive: true });
+  const exporter = new AnalysisExporter({ dataRoot: root, channel, engine: 'camoufox' });
+  t.after(() => exporter.close());
+  const t1 = tab('t1');
+  h.add(t1);
+  const { caseId } = h.call({ action: 'case', op: 'open', title: 'Large incident' });
+  const before = await h.call({ action: 'snapshot', tabId: 't1', caseId });
+  for (let i = 0; i < 50; i++) {
+    const suffix = String.fromCharCode(97 + Math.floor(i / 26), 97 + i % 26);
+    t1.exchange('row-' + i, { url: 'https://app.test/fault/' + suffix + '/' + 'long-route/'.repeat(170),
+      status: 503, responseHeaders: { 'x-request-id': 'incident-shared-id' } });
+  }
+  const after = await h.call({ action: 'snapshot', tabId: 't1', caseId });
+  const comparison = h.call({ action: 'compare', caseId, scope: 'snapshots',
+    before: { snapshotId: before.snapshotId }, after: { snapshotId: after.snapshotId } });
+  assert.ok(comparison.requests.onlyAfter.length <= 5);
+  assert.equal(comparison.omitted['requests.onlyAfter'], 50 - comparison.requests.onlyAfter.length);
+  assert.ok(comparison.requests.onlyAfter[0].signatureClipped);
+  assert.ok(Buffer.byteLength(JSON.stringify(comparison)) < 4096);
+  const request = { action: 'get', caseId, id: comparison.id, section: 'requests.onlyAfter', limit: 2 };
+  const first = h.call(request);
+  assert.equal(first.total, 50);
+  assert.equal(first.next, '2');
+  assert.ok(first.rows[0].signature.length > 1800);
+  const second = h.call({ ...request, cursor: first.next });
+  assert.equal(second.next, '4');
+  assert.notEqual(second.rows[0].signature, first.rows[0].signature);
+  assert.throws(() => h.call({ ...request, cursor: '050' }), { code: 'INVALID_ARGUMENT' });
+  const match = h.call({ action: 'case', op: 'view', caseId, text: '/fault', limit: 2 });
+  assert.equal(match.total, 51);
+  assert.equal(match.next, '2');
+  const next = h.call({ action: 'case', op: 'view', caseId, text: '/fault', limit: 2, cursor: match.next });
+  assert.notEqual(next.matches[0].id, match.matches[0].id);
+
+  await h.call({ action: 'attach', caseId, report: { requestId: 'incident-shared-id' } });
+  const linked = h.call({ action: 'correlate', caseId });
+  assert.equal(linked.ledger.browserNetwork.evidenceCount, 50);
+  assert.equal(linked.ledger.browserNetwork.evidence.length, 5);
+  const hits = h.call({ action: 'get', caseId, id: linked.id, section: 'browserNetwork', limit: 10, cursor: '45' });
+  assert.equal(hits.rows.length, 5);
+  assert.equal(hits.next, null);
+  const details = h.call({ action: 'get', caseId, id: linked.id });
+  assert.equal(details.inputs, undefined);
+  assert.equal(details.sections['inputs.browser'], 50);
+  const findings = [{ kind: 'observation', claim: 'The incident produced multiple failing endpoints',
+    evidence: [comparison.id, linked.id] }];
+  const report = await exporter.publishCase({ action: 'report', op: 'publish', caseId, findings }, h.caller, undefined,
+    args => h.cases.publication(args, h.owned, OWNER));
+  const saved = await readReport(root, channel, report.reportId);
+  assert.equal(verifyReport(saved.files, saved.location).status, 'ok');
+  const records = JSON.parse(saved.files['report.json']).derived;
+  assert.equal(records.find(record => record.id === comparison.id).result.requests.onlyAfter.length, 50);
+  assert.equal(records.find(record => record.id === linked.id).inputs.browser.length, 50);
+});
+
 test('a scenario reproduces the same fault three times and the fixed build recovers', async t => {
   const root = await dataRoot(t);
   await writeFile(path.join(root, 'analysis-scenarios', 'signup-503.json'), JSON.stringify({

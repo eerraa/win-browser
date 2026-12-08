@@ -4,6 +4,7 @@ import { socketView } from '../devtools/socket-evidence.mjs';
 import { CASE_LIMITS as C } from '../../shared/analysis/contract.mjs';
 import { CORRELATE_ALGORITHM, PRECISION_MS, REPRODUCE_ALGORITHM, correlate, identifiersOf, recordIdentifiers, reproduce } from '../../shared/analysis/case-logic.mjs';
 import { summarize } from '../../shared/analysis/case-report.mjs';
+import { projectAnalysisRecord, projectLists, projectMatches, summarizeResult } from '../../shared/analysis/result-view.mjs';
 import { BrowserHostError, fail } from '../../shared/contract.mjs';
 import { COMPARE_ALGORITHM, compareSnapshots, snapshotIndex } from '../../shared/analysis/compare.mjs';
 import { comparableRecord, consoleDetail, containsEvidence, matchesFilter, shape } from './investigation.mjs';
@@ -241,28 +242,27 @@ export class Cases {
     return null;
   }
 
-  #search(c, owned, owner, text) {
+  #search(c, owned, owner, args) {
     const sources = this.#sources(c, owned, owner);
     const matches = [];
-    let total = 0;
-    const add = match => { total++; if (matches.length < 100) matches.push(match); };
+    const text = args.text.toLowerCase();
     for (const { snapshot } of sources) {
       for (const kind of ['network', 'console', 'websocket']) {
         for (const row of snapshot[kind]) {
-          if (matchesFilter({ text }, kind, row) || containsEvidence(c.marks.get(row.id)?.comment, text)) add({ snapshotId: snapshot.id, kind, id: row.id });
+          if (matchesFilter({ text }, kind, row) || containsEvidence(c.marks.get(row.id)?.comment, text)) matches.push({ snapshotId: snapshot.id, kind, id: row.id });
         }
       }
     }
     for (const r of c.records.values()) {
       if (r.kind === 'operator-log') continue;
-      if (containsEvidence([r.kind, r.fields, r.lines, r.url, r.result, r.scenario, r.variant, r.summary], text)) add({ kind: r.kind, id: r.id });
+      if (containsEvidence([r.kind, r.fields, r.lines, r.url, r.result, r.scenario, r.variant, r.summary], text)) matches.push({ kind: r.kind, id: r.id });
     }
     for (const [file, log] of c.logs) {
       for (const row of log.lines) {
-        if (containsEvidence(row.fields, text)) add({ kind: 'operator-log', file, line: row.line, id: log.ids.get(row.line) });
+        if (containsEvidence(row.fields, text)) matches.push({ kind: 'operator-log', file, line: row.line, id: log.ids.get(row.line) });
       }
     }
-    return { caseId: c.id, searchScope: 'retained-masked-evidence', matches, total, omitted: total - matches.length };
+    return projectMatches({ caseId: c.id, searchScope: 'retained-masked-evidence' }, matches, args);
   }
 
   caseOp(args, owner, owned) {
@@ -287,7 +287,7 @@ export class Cases {
       }
       return { caseId: c.id, id: args.id, marked: c.marks.has(args.id), annotation: c.marks.get(args.id) };
     }
-    if (args.op === 'view' && args.text) return this.#search(c, owned, owner, args.text.toLowerCase());
+    if (args.op === 'view' && args.text) return this.#search(c, owned, owner, args);
     if (args.op === 'close') {
       for (const snapshotId of c.snapshots.keys()) this.investigation.release(snapshotId, c.id);
       this.#cases.delete(c.id);
@@ -296,13 +296,13 @@ export class Cases {
     if (c.marks.size) this.#sources(c, owned, owner);
     const snapshots = [...c.snapshots].map(([snapshotId, meta]) => ({ snapshotId, label: meta.label, ...meta.info,
       run: meta.runId, state: meta.disposed ? 'disposed' : this.investigation.stateOf(snapshotId) }));
-    return {
-      caseId: c.id, title: c.title, openedAt: c.openedAt, snapshots,
+    return projectLists({ caseId: c.id, title: c.title, openedAt: c.openedAt,
+      scenario: c.scenario, publishable: snapshots.every(snapshot => !snapshot.temporary) }, {
+      snapshots,
       ...(c.marks.size ? { marks: [...c.marks].map(([id, annotation]) => ({ id, ...annotation })) } : {}),
       records: [...c.records.values()].map(record => ({ id: record.id, kind: record.kind, source: record.source, summary: summarize(record) })),
       operatorLogs: [...c.logs].map(([slug, log]) => ({ slug, fileDigest: log.digest, lines: log.lines.length })),
-      scenario: c.scenario, publishable: snapshots.every(snapshot => !snapshot.temporary),
-    };
+    }, args);
   }
 
   #join(c, snapshotId, { label, run }, owned, owner) {
@@ -510,7 +510,7 @@ export class Cases {
     const id = this.#id(c, 'x');
     const references = [...new Set([anchor.id, ...Object.values(result.ledger).flatMap(item => item.evidence).filter(Boolean)])];
     this.#derived(c, { id, kind: 'correlation', source: 'tool-derived', layer: 'tool', algorithm: CORRELATE_ALGORITHM, inputs, result, references });
-    return { caseId: c.id, id, ...result };
+    return { caseId: c.id, id, ...summarizeResult('correlation', result) };
   }
 
   compare(args, owned, owner) {
@@ -528,7 +528,8 @@ export class Cases {
       b.check();
       this.#derived(c, { id, kind: 'snapshot-comparison', source: 'tool-derived', layer: 'tool', algorithm: COMPARE_ALGORITHM,
         before: args.before, after: args.after, inputs, result, references: [] });
-      return { caseId: c.id, id, before: args.before, after: args.after, ...result };
+      return { caseId: c.id, id, before: args.before, after: args.after,
+        ...summarizeResult('snapshot-comparison', result) };
     }
     const { output, inputs, snapshots: [a, b] } = this.investigation.compare(args, owned, owner, { crossPage: true });
     const { before, after, ...result } = output;
@@ -591,7 +592,7 @@ export class Cases {
     const c = this.#case(args.caseId, owner);
     const record = this.#resolve(c, this.#sources(c, owned, owner), args.id);
     if (!record) fail('UNKNOWN_ENTRY', 'Unknown evidence in this case');
-    return { caseId: c.id, ...record };
+    return { caseId: c.id, ...projectAnalysisRecord(record, args) };
   }
 
   publication(args, owned, owner) {

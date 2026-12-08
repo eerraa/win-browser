@@ -1071,6 +1071,11 @@ test('packaged incident cases publish a verified report that another connection 
   const reopened = await analyze(other, { action: 'report', op: 'open', reportId: published.reportId });
   assert.equal(reopened.location, 'library');
   assert.equal(reopened.verification, 'ok');
+  const evidencePage = await analyze(other, { action: 'report', op: 'open', reportId: published.reportId, section: 'evidence', limit: 1 });
+  assert.equal(evidencePage.rows.length, 1);
+  assert.equal(evidencePage.next, '1');
+  const serverMatch = await analyze(other, { action: 'get', reportId: published.reportId, id: ledger.id, section: 'serverLog' });
+  assert.deepEqual(serverMatch.rows, ledger.ledger.serverLog.evidence);
   assert.equal((await analyze(other, { action: 'get', reportId: published.reportId, id: bad.id })).status, 500);
 
   const viewer = randomBytes(32).toString('hex'), reviewer = randomBytes(32).toString('hex');

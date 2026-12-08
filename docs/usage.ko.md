@@ -221,10 +221,14 @@ Electron은 탭 기반 HTTP 보고서를 지원하며 조사 기능에는 `unsup
    동안의 로그인 요청은 브라우저에 기록되지 않았다고 표시합니다. `caseId`를 넣은
    `compare`는 탭과 세션이 달라도 비교하고, `scope:"snapshots"`는 스냅샷 전체를
    비교합니다. `reproduce`는 `run`을 붙인 기준·오류·수정 시도를 시나리오로 판정합니다.
+   스냅샷 비교와 상관관계 분석은 요약을 반환합니다. 파생 레코드 ID로 `get`을 호출해
+   섹션을 확인하고, `section:"requests.onlyAfter"`처럼 필요한 섹션만 읽을 수 있습니다.
+   케이스 조회와 보고서 열기에도 `section`을 지정할 수 있습니다. 다음 페이지에는
+   응답의 `next`를 `cursor`로 넣습니다.
 4. `report {op:"publish",caseId,findings}`가 봉인된 보고서를 씁니다. 결론은
    `observation`, `inference`(`confidence` 필요), `gap`이며 근거 ID를 인용합니다.
    서비스 전용 요청 ID로 증거를 연결하려면 `browser-policy.json`에 `"correlationHeaders":["X-Order-ID"]`처럼 헤더 이름을 추가합니다. 마스킹 규칙이 적용된 값은 식별자로 쓰지 않습니다.
-   `case {op:"view",caseId,text:"ORDERS_SCOPE"}`로 스냅샷과 첨부한 로그 등 사례 전체에서 문자열을 찾으면 증거 ID 또는 로그 파일과 줄 번호가 나옵니다.
+   `case {op:"view",caseId,text:"ORDERS_SCOPE"}`로 스냅샷과 첨부한 로그 등 사례 전체에서 문자열을 찾으면 증거 ID 또는 로그 파일과 줄 번호가 나옵니다. 같은 검색어와 커서로 다음 페이지를 읽습니다.
    Camoufox의 네트워크 증거에서 HttpOnly, SameSite 등 서버가 보낸 쿠키 속성을 확인할 수 있습니다. 쿠키 이름·값·경로는 가립니다.
    HAR 1.2 파일을 `analysis-inbox/<slug>.har`에 두고 `attach {caseId,har:"<slug>"}`를 호출하면 HTTP 메타데이터를 가져옵니다. 각 레코드에서 원본 파일 해시와 항목 번호를 확인할 수 있습니다.
    `case {op:"mark",caseId,id,text}`로 HTTP 레코드에 표시를 남기고 선택적으로 메모를 붙일 수 있습니다. `unmark`로 표시를 지웁니다. 보고서를 발행하면 표시한 레코드와 에이전트가 작성한 메모가 함께 들어갑니다.

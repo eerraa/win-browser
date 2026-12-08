@@ -21,21 +21,21 @@ export const CASE_LIMITS = Object.freeze({
 const catalog = Object.freeze({
   help: 'List the analysis actions.',
   status: 'Report the engine, companion state, capabilities and the local clock.',
-  report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. op:"verify" and op:"open" read a report by reportId, including reports a person copied to analysis-library.',
+  report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive; with snapshotId and evidenceIds it publishes selected evidence. op:"publish" with caseId and findings publishes a sealed case report. Verify and open by reportId, including reports in analysis-library. Open previews findings, evidence, derived records and snapshots; pass one of those names as section to page it.',
   snapshot: 'Copy owned Camoufox HTTP, WebSocket and console evidence. bodies:true adds masked JSON and error bodies, sources:true resolves local source maps. caseId keeps the snapshot in a case; run marks a reproduction attempt.',
   list: 'Page through network, websocket or console evidence in a snapshot. Search masked fields and captured JSON with filter.text. Network filters also include path, method, status, type, correlation, errorCode. Console also accepts level.',
-  get: 'Read evidence by id from a snapshot, a case or a report. HTTP views: detail, requestShape, responseShape, requestBody, responseBody.',
+  get: 'Read evidence by id from a snapshot, a case or a report. Snapshot HTTP views include detail, shape and body. Large derived records return sections; pass section and optional cursor and limit to read a page.',
   compare: 'Compare two HTTP records. With caseId the records may come from different tabs and sessions, and scope:"snapshots" compares two whole snapshots.',
   source: 'Read the frozen mapping status and positions for a stackFrame from console detail. contextLines adds a masked excerpt when the map has one.',
-  case: 'op:"open" starts an incident case, op:"view" lists its evidence and gaps. With text, view searches the masked snapshots, attachments, operator lines and results. Use mark with id and optional text to annotate HTTP evidence, or unmark to remove it. op:"close" releases the case.',
+  case: 'op:"open" starts an incident case. View previews snapshots, marks, records and operatorLogs; pass section to page one list or text to search masked evidence. Continue with the returned next cursor. Mark or unmark HTTP evidence by id. op:"close" releases the case.',
   attach: 'Add evidence to a case: snapshotId, view (text of the last observed page), report (what the user said), har or saz (analysis-inbox/<slug>.har or .saz), operatorLog (analysis-inbox/<slug>.jsonl) or scenario (analysis-scenarios/<slug>.json).',
   correlate: 'Link a case anchor to browser records and operator log lines by request ID and time, and state per layer what was found and what is missing.',
   reproduce: 'Judge the reproduction attempts of the case scenario: baseline, fault and fixed.',
 });
 
 const electronCatalog = Object.freeze({
-  report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive. op:"verify" and op:"open" read a report by reportId.',
-  get: 'Read evidence by id from a report (reportId).',
+  report: 'op:"export" with tabId publishes a local HTTP report; format:"saz" adds a projected Fiddler archive. Verify and open by reportId; open accepts a section and cursor for detail.',
+  get: 'Read evidence by id from a report. Large derived records return sections for paged detail.',
 });
 
 export function analysisHelp(engine = 'camoufox') {
@@ -71,6 +71,8 @@ const userReport = object({ requestId: string(128), traceId: string(128), errorC
 const finding = object({ kind: select('observation', 'inference', 'gap'), claim: string(500), evidence: array(id, 1, 20),
   confidence: select('high', 'medium', 'low'), missing: array(string(64), 1, 10) }, ['kind', 'claim', 'evidence']);
 const list = { snapshotId: id, cursor: string(128), limit: int(1, 100) };
+const pagination = { cursor: list.cursor, limit: list.limit };
+const evidencePage = { section: string(32), ...pagination };
 const branch = (action, properties = {}, required = []) =>
   object({ action: { const: action }, ...properties }, ['action', ...required]);
 
@@ -82,21 +84,22 @@ const branches = [
   branch('report', { op: { const: 'publish' }, caseId, findings: array(finding, 1, CASE_LIMITS.findings),
     bodies: optionalBoolean }, ['op', 'caseId', 'findings']),
   branch('report', { op: { const: 'verify' }, reportId }, ['op', 'reportId']),
-  branch('report', { op: { const: 'open' }, reportId }, ['op', 'reportId']),
+  branch('report', { op: { const: 'open' }, reportId, ...evidencePage }, ['op', 'reportId']),
   branch('snapshot', { tabId: id, bodies: optionalBoolean, sources: optionalBoolean, caseId, label: string(64), run }, ['tabId']),
   ...Object.entries(filters).map(([kind, filter]) =>
     branch('list', { ...list, kind: { const: kind }, filter }, ['snapshotId', 'kind'])),
   branch('get', { ...selector.properties, view: select('detail', 'requestShape', 'responseShape', 'requestBody', 'responseBody') },
     selector.required),
-  branch('get', { caseId, id }, ['caseId', 'id']),
-  branch('get', { reportId, id }, ['reportId', 'id']),
+  branch('get', { caseId, id, ...evidencePage }, ['caseId', 'id']),
+  branch('get', { reportId, id, ...evidencePage }, ['reportId', 'id']),
   branch('compare', { before: selector, after: selector, caseId }, ['before', 'after']),
   branch('compare', { caseId, scope: { const: 'snapshots' }, before: object({ snapshotId: id }, ['snapshotId']),
     after: object({ snapshotId: id }, ['snapshotId']) }, ['caseId', 'scope', 'before', 'after']),
   branch('source', { snapshotId: id, stackFrame: id, contextLines: int(0, INVESTIGATION_LIMITS.contextLines) },
     ['snapshotId', 'stackFrame']),
   branch('case', { op: { const: 'open' }, title: string(200) }, ['op', 'title']),
-  branch('case', { op: { const: 'view' }, caseId, text: string(512) }, ['op', 'caseId']),
+  branch('case', { op: { const: 'view' }, caseId, ...evidencePage }, ['op', 'caseId']),
+  branch('case', { op: { const: 'view' }, caseId, text: string(512), ...pagination }, ['op', 'caseId', 'text']),
   branch('case', { op: { const: 'mark' }, caseId, id, text: string(512) }, ['op', 'caseId', 'id']),
   branch('case', { op: { const: 'unmark' }, caseId, id }, ['op', 'caseId', 'id']),
   branch('case', { op: { const: 'close' }, caseId }, ['op', 'caseId']),
@@ -177,6 +180,9 @@ const invalid = reason => fail('INVALID_ARGUMENT', reason, { requestedInputDispa
 
 export function validateAnalysisArgs(args) {
   if (!branches.some(schema => accepts(schema, args))) invalid('Invalid arguments for the analysis action. See analyze help.');
+  if (args.action !== 'list' && (args.cursor !== undefined || args.limit !== undefined) && !args.section && !args.text) {
+    invalid('Pagination requires an evidence section or case search text');
+  }
   if (args.action === 'report') return args.op === 'export' || args.op === 'publish' ? { ...args, bodies: args.bodies ?? false } : args;
   if (args.action === 'snapshot') {
     if ((args.run || args.label) && !args.caseId) invalid('label and run need caseId');

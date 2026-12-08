@@ -221,10 +221,14 @@ Electron supports the tab-based HTTP report and reports investigation as
    `compare` with `caseId` works across tabs and sessions; `scope:"snapshots"`
    compares two whole snapshots. `reproduce` judges baseline, fault and fixed attempts
    (`snapshot` with `run`) against the scenario.
+   Snapshot comparison and correlation return previews. Call `get` with the
+   derived record ID to find sections. To read only the relevant rows, pass the
+   section name, for example `section:"requests.onlyAfter"`. Case views and report
+   opens also accept a section. Use the returned `next` as `cursor` for the next page.
 4. `report {op:"publish",caseId,findings}` writes a sealed report. Findings are
    `observation`, `inference` (with `confidence`) or `gap` and cite evidence IDs.
    To correlate application-specific request IDs, add e.g. `"correlationHeaders":["X-Order-ID"]` to `browser-policy.json`. Matching uses recorded identifier values and respects field masks.
-   Use `case {op:"view",caseId,text:"ORDERS_SCOPE"}` to locate a term across attached snapshots, operator logs and other case records. The result includes evidence IDs or log file and line references.
+   Use `case {op:"view",caseId,text:"ORDERS_SCOPE"}` to locate a term across attached snapshots, operator logs and other case records. The result includes evidence IDs or log file and line references. Continue with the same text and the returned cursor.
    Camoufox network evidence includes observed Set-Cookie attributes such as HttpOnly and SameSite. Cookie names, values and paths stay private.
    Place a HAR 1.2 file in `analysis-inbox/<slug>.har` and call `attach {caseId,har:"<slug>"}` to import HTTP metadata. Each returned record points to its source file digest and entry index.
    Use `case {op:"mark",caseId,id,text}` to mark an HTTP record and add an optional comment. `unmark` removes the mark. Publishing includes the marked record and labels the note as agent-authored.

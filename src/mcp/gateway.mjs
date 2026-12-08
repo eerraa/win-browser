@@ -11,6 +11,7 @@ import { fail, validateArgs } from '../shared/contract.mjs';
 import { handoffHttpEnabled, inspectionRegistration } from '../shared/inspection-policy.mjs';
 import { analysisCapabilities, analysisHelp, assertAnalysisEngine, isReportRead, validateAnalysisArgs } from '../shared/analysis/contract.mjs';
 import { openReport, readReport, reportRecord, verifyReport } from '../shared/analysis/case-report.mjs';
+import { projectAnalysisRecord, projectLists } from '../shared/analysis/result-view.mjs';
 import { automationMode, bridgeName, connectionPaths, engineMode, persistentProfilesEnabled, resolveCamoufox } from '../shared/paths.mjs';
 import { BrowserPolicy, ELECTRON_LIST_PROFILES, camoufoxCapabilities, electronCapabilities } from '../shared/policy.mjs';
 import { inspectProfiles } from '../shared/profile-lock.mjs';
@@ -209,8 +210,10 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
         if (report.location === 'library' && inspectionRegistration.fields.length && args.op !== 'verify') {
           fail('REPORT_UNAVAILABLE', 'Imported reports have an unknown capture masking policy');
         }
-        if (args.action === 'get') return reportRecord(report.files, args.id);
-        return args.op === 'verify' ? verifyReport(report.files, report.location) : openReport(report.files, report.location);
+        if (args.action === 'get') return { reportId: args.reportId, ...projectAnalysisRecord(reportRecord(report.files, args.id), args) };
+        if (args.op === 'verify') return verifyReport(report.files, report.location);
+        const { findings, evidence, derived, snapshots, ...metadata } = openReport(report.files, report.location);
+        return projectLists(metadata, { findings, evidence, derived, snapshots }, args);
       }
       assertAnalysisEngine(engine, args);
       if (!started) {
