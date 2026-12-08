@@ -158,6 +158,50 @@ test('the budget removes whole low-priority lines and says so', () => {
   assert.ok(out.split('\n').every(line => /^(link "Link number \d+"|\+\d+ more lines .*)$/.test(line)), 'text dropped first; no partial lines');
 });
 
+test('unchanged dense views keep the first snapshot budget across actions', () => {
+  const labels = 'for onboarding and billing on the selected workspace and account';
+  const dense = pressed => composeModel([{ frameId: 'R', parentId: null, snapshot: snap('dense',
+    Array.from({ length: 720 }, (_, i) => node(i + 1, 'i', 'button', `Open case ${i} ${labels}`,
+      [(i % 25) * 39, Math.floor(i / 25) * 23, 36, 20], { s: i === 0 && pressed ? ['pressed'] : [] }))),
+  }]);
+  const refFor = refsFor(new RefRegistry());
+  const model = dense(false);
+  const first = renderSnapshot(model, { refFor });
+  assert.equal(model.items.length, 720);
+  assert.match(first.text, /more lines \(over budget/);
+  assert.ok(first.view.lines.size < model.items.length);
+  const quiet = renderDiff(model, first.view, { from: 's1', to: 's2', refFor });
+  assert.equal(quiet.large, false);
+  assert.equal(quiet.text, 'no change since s1');
+  let allocated = 0;
+  const delta = renderDiff(dense(true), quiet.view, {
+    from: 's2', to: 's3', refFor: item => { allocated++; return refFor(item); },
+  });
+  assert.equal(delta.large, false);
+  assert.deepEqual(delta.counts, { added: 0, changed: 1, removed: 0 });
+  assert.match(delta.text, /\n~ e1 button "Open case 0 .*" pressed$/);
+  assert.ok(estimateTokens(delta.text) < 50);
+  assert.equal(allocated, 0);
+});
+
+test('a truncated diff carries unprinted changes forward', () => {
+  const model = changed => composeModel([{ frameId: 'R', parentId: null, snapshot: snap('diff',
+    Array.from({ length: 200 }, (_, i) => node(i + 1, 'i', 'button', `Item ${i}`,
+      [(i % 20) * 48, Math.floor(i / 20) * 24, 45, 20], { s: i < changed ? ['pressed'] : [] }))),
+  }]);
+  const refFor = refsFor(new RefRegistry());
+  const first = renderSnapshot(model(0), { refFor });
+  const after = model(70);
+  const delta = renderDiff(after, first.view, { from: 's1', to: 's2', refFor });
+  assert.equal(delta.large, false);
+  assert.equal(delta.counts.changed, 70);
+  assert.match(delta.text, /\n\+10 more changes/);
+  const remaining = renderDiff(after, delta.view, { from: 's2', to: 's3', refFor });
+  assert.equal(remaining.counts.changed, 10);
+  assert.match(remaining.text, /\n~ e61 /);
+  assert.equal(renderDiff(after, remaining.view, { from: 's3', to: 's4', refFor }).text, 'no change since s3');
+});
+
 test('refs are connection-unique, never recycled, and die with their node, name, document or generation', () => {
   const registry = new RefRegistry({ cap: 6 });
   const base = { tabId: 't1', frameId: 'R', documentId: 'D1', role: 'button', name: 'Go', generation: 1 };

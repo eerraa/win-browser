@@ -9,7 +9,7 @@ A local browser that AI agents can operate through the Model Context Protocol (M
 ## Why win-browser
 
 - **Keep the person in control.** Take over a live page for sign-in, two-factor authentication, or CAPTCHA. The toolbar lets you stop automation and decide when to return control.
-- **Give the agent a compact view of the page.** Text snapshots describe the page with stable element references. After an action, the agent sees what changed. Screenshots are available on request.
+- **Give the agent a compact view of the page.** Text snapshots describe the page with stable element references. After an action, the agent sees changes within the view and elements that have newly entered it. Screenshots are available on request.
 - **Keep browser state separate.** Each registration uses its own data directory. Camoufox supports named profiles that keep their logins and temporary sessions that clear their storage when closed.
 - **Fit into standard MCP hosts.** The local launcher connects over MCP stdio and starts the browser when an action needs it.
 

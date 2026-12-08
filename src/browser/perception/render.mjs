@@ -133,7 +133,7 @@ function summaries(model, items, printed, full) {
   return lines;
 }
 
-export function renderSnapshot(model, { mode = 'default', scopeKey, depth, budget, refFor = () => null } = {}) {
+function snapshotRows(model, { mode = 'default', scopeKey, depth, budget } = {}) {
   const { items, printed, indentOf, deeper, full } = selection(model, { mode, scopeKey, depth });
   const names = new Map();
   for (const item of items) if (printed.has(item.key) && item.role === 'link') names.set(item.name, (names.get(item.name) ?? 0) + 1);
@@ -200,9 +200,13 @@ export function renderSnapshot(model, { mode = 'default', scopeKey, depth, budge
     out.length = 0;
     out.push(...kept, { summary: true, content: `+${dropped} more lines (over budget; use find or scope)`, indent: 0 });
   }
+  return { rows: out, printed };
+}
 
+export function renderSnapshot(model, { refFor = () => null, ...options } = {}) {
+  const { rows } = snapshotRows(model, options);
   const view = { known: new Set(model.items.map(item => item.key)), lines: new Map(), refs: new Map() };
-  const text = out.map(row => {
+  const text = rows.map(row => {
     let ref = null;
     if (!row.summary) {
       if (REFERABLE.has(row.item.kind)) ref = refFor(row.item);
@@ -211,7 +215,7 @@ export function renderSnapshot(model, { mode = 'default', scopeKey, depth, budge
     }
     return `${' '.repeat(row.indent)}${ref ? `${ref} ` : ''}${row.content}`;
   }).join('\n');
-  return { text, view, lines: out.length };
+  return { text, view, lines: rows.length };
 }
 
 export function renderHeader(model, { points = false } = {}) {
@@ -219,7 +223,8 @@ export function renderHeader(model, { points = false } = {}) {
 }
 
 export function renderDiff(model, base, { from, to, refFor = () => null, isGone = () => true } = {}) {
-  const { printed } = selection(model, { mode: 'default' });
+  const { rows, printed } = snapshotRows(model);
+  const selected = new Map(rows.filter(row => !row.summary).map(row => [row.item.key, row]));
   const view = { known: new Set(model.items.map(item => item.key)), lines: new Map(base.lines), refs: new Map(base.refs) };
   const added = [], changed = [], removed = [], hidden = [];
   let offscreen = 0;
@@ -234,44 +239,60 @@ export function renderDiff(model, base, { from, to, refFor = () => null, isGone 
   };
   for (const item of model.items) {
     const inBase = base.lines.has(item.key);
-    if (!inBase && !printed.has(item.key)) {
-      if (item.kind === 'i' && !base.known.has(item.key)) offscreen++;
+    const row = selected.get(item.key);
+    if (!inBase && !row) {
+      if (item.kind === 'i' && !printed.has(item.key) && !base.known.has(item.key)) offscreen++;
       continue;
     }
-    const content = canonical(item, model);
-    const shown = () => (item.role === 'link' && !item.name ? formatItem(item, { mode: 'default', model, showHref: true }) : content);
+    const content = row?.canonicalSame ? row.content : canonical(item, model);
     if (!inBase) {
-      const ref = REFERABLE.has(item.kind) ? refFor(item) : null;
-      if (ref) view.refs.set(item.key, ref);
-      view.lines.set(item.key, content);
-      added.push(`+ ${ref ? `${ref} ` : ''}${shown()}${context(item)}`);
+      added.push({ item, content });
     } else if (base.lines.get(item.key) !== content) {
-      const ref = view.refs.get(item.key);
-      view.lines.set(item.key, content);
-      changed.push(`~ ${ref ? `${ref} ` : ''}${shown()}`);
+      changed.push({ item, content });
     }
   }
   for (const [key] of base.lines) {
     if (model.byKey.has(key)) continue;
     const ref = base.refs.get(key);
-    view.lines.delete(key);
-    view.refs.delete(key);
-    if (!ref) continue;
-    (isGone(key, ref) ? removed : hidden).push(ref);
+    if (!ref) view.lines.delete(key);
+    else (isGone(key, ref) ? removed : hidden).push({ key, ref });
   }
   const counts = { added: added.length, changed: changed.length, removed: removed.length + hidden.length };
   if (!added.length && !changed.length && !removed.length && !hidden.length && !offscreen) {
     return { text: `no change since ${from}`, view, counts, large: false };
   }
-  const lines = [...changed, ...added];
-  if (removed.length) lines.push(`- ${removed.join(' ')}`);
-  if (hidden.length) lines.push(`- ${hidden.join(' ')} (hidden)`);
-  if (offscreen) lines.push(`+${offscreen} new offscreen`);
-  const shown = lines.slice(0, DIFF_LINES);
-  if (lines.length > shown.length) shown.push(`+${lines.length - shown.length} more changes (observe for the full view)`);
+  const shown = [];
+  const display = ({ item, content }) => item.role === 'link' && !item.name
+    ? formatItem(item, { model, showHref: true }) : content;
+  for (const change of changed.slice(0, DIFF_LINES)) {
+    const { item, content } = change;
+    const ref = view.refs.get(item.key);
+    view.lines.set(item.key, content);
+    shown.push(`~ ${ref ? `${ref} ` : ''}${display(change)}`);
+  }
+  for (const addition of added.slice(0, DIFF_LINES - shown.length)) {
+    const { item, content } = addition;
+    const ref = REFERABLE.has(item.kind) ? refFor(item) : null;
+    if (ref) view.refs.set(item.key, ref);
+    view.lines.set(item.key, content);
+    shown.push(`+ ${ref ? `${ref} ` : ''}${display(addition)}${context(item)}`);
+  }
+  const remove = (items, suffix) => {
+    if (!items.length || shown.length >= DIFF_LINES) return;
+    for (const { key } of items) {
+      view.lines.delete(key);
+      view.refs.delete(key);
+    }
+    shown.push(`- ${items.map(({ ref }) => ref).join(' ')}${suffix}`);
+  };
+  remove(removed, '');
+  remove(hidden, ' (hidden)');
+  if (offscreen && shown.length < DIFF_LINES) shown.push(`+${offscreen} new offscreen`);
+  const lineCount = changed.length + added.length + Number(removed.length > 0) + Number(hidden.length > 0) + Number(offscreen > 0);
+  if (lineCount > shown.length) shown.push(`+${lineCount - shown.length} more changes (observe for the full view)`);
+  const text = `diff ${from}→${to} +${counts.added} ~${counts.changed} -${counts.removed}\n${shown.join('\n')}`;
   return {
-    text: `diff ${from}→${to} +${counts.added} ~${counts.changed} -${counts.removed}\n${shown.join('\n')}`,
-    view, counts, large: lines.length > 0.6 * Math.max(1, printed.size),
+    text, view, counts, large: lineCount > 0.6 * Math.max(1, selected.size) || estimateTokens(text) > BUDGETS.default,
   };
 }
 

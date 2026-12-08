@@ -12,7 +12,7 @@ procedure changes.
 | Command | Files | Expected | Needs | Real windows |
 | --- | --- | --- | --- | --- |
 | `npm test` | `tests/shared/*.test.mjs` (case-report, contract, fixture-traffic, inspection-args, inspection-policy, paths, preferences, rpc), `tests/companion/{termination,reverse-http}.test.mjs`, `tests/scripts/*.test.mjs` (install-local, sdk-adapter, session-archive), `tests/setup/camoufox.test.mjs` | 59 | `node_modules` | no |
-| `npm run test:browser` | the 23 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 307 | `node_modules` | no |
+| `npm run test:browser` | the 23 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 309 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | 23 (13 Electron, 10 Camoufox) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
 | `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 40 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
@@ -179,7 +179,7 @@ marker. Camoufox tests run `CamoufoxHost` in the test process on the runtime fro
 | Linux launcher real path, argument validation, normal EOF, forced launcher death and detached descendant cleanup | `tests/native/linux/bridge.test.mjs` on Linux x86_64 with a C compiler |
 | Camoufox setup URL, ZIP entries, SHA-256, platform executable and idempotent reuse (Linux fixtures use Info-ZIP zip and unzip) | `tests/setup/camoufox.test.mjs` |
 | Electron CDP, frames, workers, geometry, `presented()`, `inputReady()` | `tests/browser/frames.test.mjs` |
-| walker composition, model, refs, text projection, diff, find, settle, signals (pure) | `tests/browser/perception.test.mjs` |
+| walker composition, model, refs, text projection, diff, find, settle, signals (pure), including unchanged dense views and truncated diff continuation | `tests/browser/perception.test.mjs` |
 | Electron host: ownership, handoff and Stop, toolbar, popups, permissions, dialogs, uploads, sessions, revoke | `tests/browser/host.test.mjs` |
 | Camoufox host, driver, Juggler, RDP, `#nav-bar` toolbar, profiles, runner sandbox | `tests/browser/camoufox.test.mjs` |
 | native request registry | `tests/browser/requests.test.mjs` |
