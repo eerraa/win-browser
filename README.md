@@ -17,7 +17,7 @@ Download the archive for your platform and its matching `.sha256` file. The setu
 Run these PowerShell commands from the download directory.
 
 ```powershell
-$zip = 'win-browser-v0.13.1-windows-x64.zip'
+$zip = 'win-browser-v0.14.0-windows-x64.zip'
 $expected = ((Get-Content -Raw -LiteralPath "$zip.sha256").Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -34,7 +34,7 @@ $bridge = Join-Path $installRoot 'win-browser\bin\bridge.exe'
 Linux desktop testing covers Ubuntu WSL2 with X11.
 
 ```sh
-archive=win-browser-v0.13.1-linux-x64.tar.gz
+archive=win-browser-v0.14.0-linux-x64.tar.gz
 sha256sum -c "$archive.sha256" &&
   mkdir -p "$HOME/.local/opt" &&
   tar -xzf "$archive" -C "$HOME/.local/opt" &&

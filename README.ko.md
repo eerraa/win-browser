@@ -17,7 +17,7 @@
 다운로드 폴더에서 아래 PowerShell 명령을 실행하세요.
 
 ```powershell
-$zip = 'win-browser-v0.13.1-windows-x64.zip'
+$zip = 'win-browser-v0.14.0-windows-x64.zip'
 $expected = ((Get-Content -Raw -LiteralPath "$zip.sha256").Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -34,7 +34,7 @@ $bridge = Join-Path $installRoot 'win-browser\bin\bridge.exe'
 Linux 데스크톱 검증 범위는 Ubuntu WSL2의 X11 환경입니다.
 
 ```sh
-archive=win-browser-v0.13.1-linux-x64.tar.gz
+archive=win-browser-v0.14.0-linux-x64.tar.gz
 sha256sum -c "$archive.sha256" &&
   mkdir -p "$HOME/.local/opt" &&
   tar -xzf "$archive" -C "$HOME/.local/opt" &&
