@@ -180,5 +180,6 @@ int wmain(int argc, wchar_t** argv) {
     std::fputs("Independent Browser launcher: owned job teardown was not confirmed\n", stderr);
     return 91;
   }
+  if (browserCamoufox) std::fputs("WB_TREE_EXITED\n", stdout);
   return static_cast<int>(exitCode);
 }

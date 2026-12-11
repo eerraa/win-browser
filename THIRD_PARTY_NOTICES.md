@@ -87,8 +87,10 @@ actual JavaScript inputs, including the adapted protocol implementation.
 
 ## Native helpers
 
-The independent native sources (`bridge.cpp`, `consent.cpp`) are included under
+The independent Windows native sources (`bridge.cpp`, `consent.cpp`) are included under
 `sources/native/`.
+The Camoufox launcher reports process-tree teardown after its Windows Job empties or
+its Linux supervisor reaps the children.
 Windows UserConsentVerifier is used through its documented desktop ABI;
 no credential or biometric data is returned to this project.
 Its separate no-prompt input-idle mode uses documented Win32 input, desktop,

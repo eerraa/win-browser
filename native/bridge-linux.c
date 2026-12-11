@@ -91,7 +91,8 @@ static int supervise(int parent, char **argv, const char *entry, int argc) {
     if (worker < 0) return failure("fork worker");
     if (!worker) _exit(launch(argv, entry, argc, &original));
     close(STDIN_FILENO);
-    close(STDOUT_FILENO);
+    int camoufox = !strcmp(argv[1], "--browser");
+    if (!camoufox) close(STDOUT_FILENO);
     int code = 90;
     for (;;) {
         if (poll(watches, 2, -1) < 0) {
@@ -111,7 +112,12 @@ static int supervise(int parent, char **argv, const char *entry, int argc) {
         }
     }
 finished:
-    return drain() == 0 ? code : 91;
+    if (drain() != 0) return 91;
+    if (camoufox) {
+        static const char receipt[] = "WB_TREE_EXITED\n";
+        if (write(STDOUT_FILENO, receipt, sizeof(receipt) - 1) != sizeof(receipt) - 1) return 90;
+    }
+    return code;
 }
 
 int main(int argc, char **argv) {

@@ -21,7 +21,7 @@ test('Linux launcher resolves the release and reaps detached descendants on EOF 
   assert.equal(built.status, 0, built.stderr);
   await symlink(process.execPath, path.join(release, 'runtime/electron'));
   await symlink(release, path.join(dir, 'current'));
-  await writeFile(path.join(release, 'app/mcp.cjs'), `
+  const workerSource = `
     const { spawn } = require('node:child_process');
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
     child.unref();
@@ -29,7 +29,9 @@ test('Linux launcher resolves the release and reaps detached descendants on EOF 
       mode: process.env.ELECTRON_RUN_AS_NODE, preload: process.env.NODE_OPTIONS }));
     process.stdin.resume();
     process.stdin.once('end', () => process.exit(7));
-  `);
+  `;
+  await writeFile(path.join(release, 'app/mcp.cjs'), workerSource);
+  await writeFile(path.join(release, 'app/companion-camoufox.cjs'), workerSource);
   const bridge = path.join(dir, 'current/bin/bridge');
   assert.equal(spawnSync(bridge, ['--unknown']).status, 64);
   for (const terminate of [false, true]) {
@@ -52,4 +54,16 @@ test('Linux launcher resolves the release and reaps detached descendants on EOF 
     }
     lines.close();
   }
+  const companion = spawn(bridge, ['--browser'], { cwd: dir });
+  const closed = once(companion, 'close');
+  t.after(() => { if (companion.exitCode === null && !companion.signalCode) companion.kill('SIGKILL'); });
+  const lines = createInterface({ input: companion.stdout });
+  const [initial] = await once(lines, 'line');
+  const { child, worker } = JSON.parse(initial);
+  const receipt = once(lines, 'line');
+  companion.stdin.end();
+  assert.deepEqual(await receipt, ['WB_TREE_EXITED']);
+  for (const pid of [worker, child]) assert.equal(existsSync(`/proc/${pid}`), false);
+  assert.deepEqual(await closed, [7, null]);
+  lines.close();
 });
