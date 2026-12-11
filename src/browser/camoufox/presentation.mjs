@@ -762,13 +762,14 @@ export class ChromeToolbarClient extends EventEmitter {
 }
 
 export class CamoufoxPresentation {
-  constructor({ id, sessionLabel = 'Default (ctx1)', locale = 'ko-KR', isElevated = () => false, onSync = () => {} }) {
+  constructor({ id, sessionLabel = 'Default (ctx1)', locale = 'ko-KR', isElevated = () => false, onSync = () => {}, onProtect = () => {} }) {
     this.id = id;
     this.sessionLabel = sessionLabel;
     this.locale = locale;
     this.strings = String(locale).toLowerCase().startsWith('ko') ? STRINGS.ko : STRINGS.en;
     this.isElevated = isElevated;
     this.onSync = onSync;
+    this.onProtect = onProtect;
     this.mode = 'automation';
     this.generation = 1;
     this.pausedReason = null;
@@ -793,6 +794,7 @@ export class CamoufoxPresentation {
 
   beginDrain(reason) {
     if (this.closed) return this.generation;
+    this.onProtect();
     this.mode = 'draining';
     this.pausedReason = reason;
     this.generation++;
@@ -829,6 +831,7 @@ export class CamoufoxPresentation {
 
   failReturn(failure) {
     if (this.closed) return;
+    this.onProtect();
     this.mode = 'draining';
     this.pausedReason = 'return-failed';
     this.returnFailure = failure;
@@ -838,12 +841,14 @@ export class CamoufoxPresentation {
 
   pauseInAutomation(reason) {
     if (this.closed) return;
+    this.onProtect();
     this.pausedReason = reason;
     this.refresh();
   }
 
   failClosed(reason) {
     if (this.closed) return;
+    this.onProtect();
     this.mode = 'draining';
     this.pausedReason = reason;
     this.generation++;

@@ -1656,14 +1656,22 @@ test('Camoufox #nav-bar uses Disconnect/연결 종료 with × window-close guida
     assert.equal(existsSync(lockPath), true);
 
     spawned[0].emit('message', 'Browser.detachedFromTarget', { sessionId: 's-1', targetId: 't-1' });
+    const exitConfirmed = Promise.withResolvers();
+    const closing = Promise.withResolvers();
+    spawned[0].close = async () => {
+      closing.resolve();
+      await exitConfirmed.promise;
+      spawned[0].exited = true;
+      return { exited: true };
+    };
     spawned[0].closed = true;
-    spawned[0].exited = true;
     spawned[0].emit('close');
-    const untilReleased = Date.now() + 3000;
-    while (existsSync(lockPath) && Date.now() < untilReleased) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(existsSync(lockPath), false, 'default profile lock releases when last Firefox window exits');
-
-    const second = await host.execute({ action: 'open', url: 'https://ac18.test/2' }, caller);
+    const reopen = host.execute({ action: 'open', url: 'https://ac18.test/2' }, caller);
+    await closing.promise;
+    assert.equal(existsSync(lockPath), true, 'a closed Juggler pipe does not prove browser process exit');
+    assert.equal(spawned.length, 1);
+    exitConfirmed.resolve();
+    const second = await reopen;
     assert.equal(second.disposition, 'executed');
     assert.notEqual(second.tabId, first.tabId);
     assert.equal(spawned.length, 2, 'fresh Camoufox process launched on same channel after last-window ×');
@@ -1679,7 +1687,9 @@ test('Camoufox #nav-bar uses Disconnect/연결 종료 with × window-close guida
     spawned[1].exited = true;
     spawned[1].emit('close');
     const tabsAfterCrash = (await host.execute({ action: 'list_tabs' }, caller)).tabs;
-    assert.equal(tabsAfterCrash.find(t => t.tabId === second.tabId).paused, 'presentation-lost');
+    assert.deepEqual(tabsAfterCrash, []);
+    await assert.rejects(host.execute({ action: 'open', url: 'https://ac18.test/3' }, caller), { code: 'AUTOMATION_PAUSED' });
+    assert.equal(spawned.length, 2, 'a lost runtime under handoff cannot be restarted by open');
 
     await host.close();
   } finally {
@@ -1948,16 +1958,18 @@ test('CamoufoxHost enforces C7 role/name ref drift on read and inspect and keeps
   }
 });
 
-test('CamoufoxProcess detaches startup stdout/stderr listeners once ready and drains cleanly', async () => {
+test('CamoufoxProcess detaches startup readers and keeps only bounded stderr metadata', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'wb-cfx-stdio-'));
   try {
     let fakeChild = null;
     let killCount = 0;
+    const lifecycle = [];
     const proc = new CamoufoxProcess({
       executablePath: 'C:\\fake\\camoufox.exe',
       profileDir: path.join(root, 'profile'),
       headless: true,
       enableRdp: false,
+      onLifecycle: (stage, fields) => lifecycle.push({ stage, ...fields }),
       spawnImpl: () => {
         const child = new EventEmitter();
         child.pid = 0;
@@ -1968,7 +1980,7 @@ test('CamoufoxProcess detaches startup stdout/stderr listeners once ready and dr
         child.stdio = [null, child.stdout, child.stderr, toBrowser, fromBrowser];
         child.kill = () => {
           killCount++;
-          queueMicrotask(() => child.emit('exit', 0, null));
+          queueMicrotask(() => { child.emit('exit', 0, null); child.emit('close', 0, null); });
           return true;
         };
         let buf = '';
@@ -1992,13 +2004,14 @@ test('CamoufoxProcess detaches startup stdout/stderr listeners once ready and dr
     });
     await proc.start();
     assert.equal(fakeChild.stdout.listenerCount('data'), 0, 'startup stdout listener detached after start');
-    assert.equal(fakeChild.stderr.listenerCount('data'), 0, 'startup stderr listener detached after start');
+    assert.equal(fakeChild.stderr.listenerCount('data'), 1, 'only the lifetime byte counter remains after start');
     fakeChild.stdout.write('x'.repeat(80 * 1024));
     fakeChild.stderr.write('e'.repeat(80 * 1024));
     await new Promise(r => setImmediate(r));
     assert.equal(killCount, 0);
     assert.equal(proc.closed, false);
     await proc.close({ force: true });
+    assert.deepEqual(lifecycle.at(-1), { stage: 'exited', pid: 0, code: 0, signal: null, stderrBytes: 80 * 1024 });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

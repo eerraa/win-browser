@@ -15,10 +15,11 @@ import { CamoufoxPresentation } from './presentation.mjs';
 
 export class PageRegistry {
   pages = new Map();
-  #tabSequence = 0;
+  #nextTab;
   #firstWindowCued = false;
 
   constructor(connection) {
+    this.#nextTab = connection.newHandleSequence();
     this.connection = connection;
     this.host = connection.host;
   }
@@ -88,7 +89,10 @@ export class PageRegistry {
       if (params.sessionId) runtime.earlyMessages.delete(params.sessionId);
       if (params.targetId) runtime.bufferedAttaches.delete(params.targetId);
       const p = runtime.bySessionId.get(params.sessionId) ?? runtime.byTargetId.get(params.targetId);
-      if (p && !p.closed) this.closePageRecord(p);
+      if (p && !p.closed) {
+        if (p.paused || p.dialog || p.presentation.mode !== 'automation') runtime.lostProtectedPage = true;
+        this.closePageRecord(p);
+      }
       return;
     }
     if (method === 'Browser.downloadCreated') {
@@ -151,7 +155,7 @@ export class PageRegistry {
   }
 
   #registerPage({ owner, profile, runtime, sessionId, targetId, actor = null }) {
-    const id = `t${++this.#tabSequence}`;
+    const id = `t${this.#nextTab()}`;
     const navListeners = new Set();
     const p = {
       id, owner, profile, runtime, sessionId, targetId, actor,
@@ -170,6 +174,7 @@ export class PageRegistry {
       locale: this.host.locale,
       isElevated: () => this.connection.control.automationMode === 'elevated',
       onSync: () => this.connection.control.syncControlBar(runtime),
+      onProtect: this.host.fenceCrashRecovery,
     });
     p.devtools = new DevToolsRecorder(
       () => inspectionRegistration.enabled && p.paused ? 'paused' : p.presentation.mode,
@@ -196,6 +201,7 @@ export class PageRegistry {
     };
     p.onTrustedInput = kind => {
       if (p.closed || p.presentation.mode !== 'automation') return;
+      this.host.fenceCrashRecovery();
       p.paused = 'unexpected-page-input';
       p.presentation.failClosed('unexpected-page-input');
       this.connection.control.invalidate(p, 'unexpected-page-input');
@@ -203,6 +209,7 @@ export class PageRegistry {
     };
     p.onDialogOpened = evt => {
       if (p.closed) return;
+      this.host.fenceCrashRecovery();
       p.dialog = { ...evt, attempted: false };
       this.connection.analysis.invalidate(p);
       if (p.presentation.mode !== 'automation') return;
@@ -217,6 +224,7 @@ export class PageRegistry {
     };
     p.onFileChooserOpened = evt => {
       if (p.closed || p.presentation.mode !== 'automation') return;
+      this.host.fenceCrashRecovery();
       this.#nativeFilePicker(p, evt);
     };
     this.pages.set(id, p);

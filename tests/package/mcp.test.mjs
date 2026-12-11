@@ -1213,8 +1213,9 @@ test('packaged incident cases publish a verified report that another connection 
   await electron.client.close();
 });
 async function fixture(t) {
-  const state = { count: 0, started: 0, shadowPhase: '', shadowApplies: 0, userAgents: [], nativeResults: [] };
+  const state = { count: 0, started: 0, recoveryRequests: 0, shadowPhase: '', shadowApplies: 0, userAgents: [], nativeResults: [] };
   const server = http.createServer((req, res) => {
+    if (req.url === '/recovery-pending') { state.recoveryRequests++; return; }
     if (req.url.startsWith('/session-api')) {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ account: /(?:^|;\s*)fixtureAccount=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '' }));
@@ -1317,7 +1318,7 @@ async function fixture(t) {
       <output>0</output><output id="identity"></output><script>window.count=0;document.querySelector('#identity').textContent=navigator.userAgent</script>`);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   return { state, url: `http://127.0.0.1:${server.address().port}/` };
 }
 
@@ -1677,6 +1678,104 @@ test('closing the last tab keeps the packaged connection: the same connection op
   assert.equal((await connection.status()).state, 'connected');
   const again = await connection.call({ action: 'open', url: page.url });
   assert.equal(again.isError, false, await diagnostic(connection, again));
+});
+
+async function terminateFixtureWorker(connection, role, directory) {
+  const status = await connection.status();
+  const launcher = status.lifecycle.findLast(event => event.role === 'gateway' && event.stage === 'starting');
+  const worker = status.lifecycle.findLast(event => event.role === role && event.stage === 'ready');
+  assert.ok(worker?.pid, `missing ${role} worker PID`);
+  const owned = (await processes(role === 'companion' ? 'electron.exe' : 'camoufox.exe')).find(proc => {
+    if (proc.ProcessId !== worker.pid) return false;
+    return role === 'companion' ? proc.ParentProcessId === launcher.pid && proc.CommandLine.includes('companion-camoufox.cjs')
+      : proc.CommandLine.includes(directory) && proc.CommandLine.includes('-juggler-pipe');
+  });
+  assert.ok(owned, `the PID must still belong to this test's ${role}`);
+  process.kill(owned.ProcessId, 'SIGKILL');
+  return status;
+}
+
+test('packaged Camoufox recovers after isolated browser and companion exits without replay or handle reuse', { timeout: 90000 }, async t => {
+  const context = await connectionEnvironment(t);
+  Object.assign(context.env, { WB_HEADLESS: '1', WB_AUTOMATION_MODE: 'standard' });
+  const page = await fixture(t);
+  const connection = await plainClient(t, context);
+  const { call, status } = connection;
+  const url = page.url + 'form';
+  const initial = await call({ action: 'open', url });
+  assert.equal(initial.isError, false, textOf(initial));
+  const oldTab = tabOf(initial);
+  const oldRef = refOf(initial, 'button', 'Save');
+  const oldSession = textOf(initial).match(/\bsession=(ctx\d+)/)[1];
+  const initialStatus = await status();
+  assert.equal(dataOf(await call({ action: 'recover', connectionId: initialStatus.connectionId })).code, 'RECOVERY_UNAVAILABLE');
+
+  await terminateFixtureWorker(connection, 'browser', context.directory);
+  await until(async () => (await status()).lifecycle.some(event => event.role === 'browser' && event.stage === 'exited'), 'browser exit diagnostics');
+  assert.deepEqual(dataOf(await call({ action: 'list_tabs' })).tabs, []);
+  assert.match(textOf(await call({ action: 'observe', tabId: oldTab })), /CLOSED_TAB/);
+  const next = await call({ action: 'open', url });
+  assert.equal(next.isError, false, textOf(next));
+  const tab = tabOf(next);
+  assert.notEqual(tab, oldTab);
+  assert.match(textOf(next), new RegExp(`\\bsession=${oldSession}\\b`));
+  assert.equal((await status()).channel, initialStatus.channel);
+
+  const pending = call({ action: 'evaluate', tabId: tab, expression: 'fetch("/recovery-pending").then(r => r.text())' });
+  await until(() => page.state.recoveryRequests === 1, 'one request reaches the fixture before companion exit');
+  await terminateFixtureWorker(connection, 'companion', context.directory);
+  const interrupted = await pending;
+  assert.match(textOf(interrupted), /^uncertain evaluate .*code=CONNECTION_LOST/m);
+  assert.match(textOf(interrupted), /replaySafe=false/);
+  const ended = await until(async () => {
+    const result = await status().catch(() => null);
+    return result?.state === 'connection-ended' && result;
+  }, 'companion exit diagnostics');
+  assert.equal(ended.processRole, 'companion-launcher');
+  assert.deepEqual(ended.recovery, { available: true, teardownConfirmed: true });
+  assert.ok(ended.lifecycle.some(event => event.role === 'gateway' && event.stage === 'exited'));
+  const refused = await call({ action: 'navigate', tabId: tab, url: page.url });
+  assert.match(textOf(refused), /CONNECTION_CLOSED dispatched=false/);
+  const results = await Promise.all([0, 1].map(() => call({ action: 'recover', connectionId: ended.connectionId })));
+  const recovered = dataOf(results.find(result => !result.isError));
+  assert.equal(dataOf(results.find(result => result.isError)).code, 'STALE_CONNECTION');
+  assert.equal(recovered.companionState, 'not-started');
+  assert.notEqual(recovered.connectionId, ended.connectionId);
+  assert.notEqual(recovered.channel, ended.channel);
+  assert.equal((await status()).companionState, 'not-started');
+  const fresh = await call({ action: 'open', url });
+  assert.equal(fresh.isError, false, textOf(fresh));
+  assert.notEqual(tabOf(fresh), oldTab);
+  assert.notEqual(tabOf(fresh), tab);
+  assert.notEqual(refOf(fresh, 'button', 'Save'), oldRef);
+  assert.doesNotMatch(textOf(fresh), new RegExp(`\\bsession=${oldSession}\\b`));
+  assert.match(textOf(await call({ action: 'click', tabId: tabOf(fresh), ref: oldRef })), /STALE_REF/);
+  assert.match(textOf(await call({ action: 'observe', tabId: tab })), /CLOSED_TAB/);
+  assert.equal(page.state.recoveryRequests, 1);
+});
+
+test('packaged Camoufox refuses companion crash recovery after handoff and revocation', { timeout: 90000 }, async t => {
+  const context = await connectionEnvironment(t);
+  Object.assign(context.env, { WB_HEADLESS: '1', WB_AUTOMATION_MODE: 'standard' });
+  const page = await fixture(t);
+  const handed = await plainClient(t, context);
+  const open = await handed.call({ action: 'open', url: page.url });
+  assert.equal(open.isError, false, textOf(open));
+  const handoff = await handed.call({ action: 'handoff', tabId: tabOf(open) });
+  assert.match(textOf(handoff), /mode native-handoff/);
+  await terminateFixtureWorker(handed, 'companion', context.directory);
+  const status = await until(async () => {
+    const result = await handed.status().catch(() => null);
+    return result?.state === 'connection-ended' && result;
+  }, 'companion exit after handoff');
+  assert.deepEqual(status.recovery, { available: false, teardownConfirmed: true });
+  assert.equal(dataOf(await handed.call({ action: 'recover', connectionId: status.connectionId })).code, 'RECOVERY_UNAVAILABLE');
+
+  const revoked = await plainClient(t, context);
+  assert.equal((await revoked.call({ action: 'revoke' })).isError, false);
+  const revokedStatus = await revoked.status();
+  assert.equal(revokedStatus.recovery.available, false);
+  assert.equal(dataOf(await revoked.call({ action: 'recover', connectionId: revokedStatus.connectionId })).code, 'RECOVERY_UNAVAILABLE');
 });
 
 async function raw(t, context) {

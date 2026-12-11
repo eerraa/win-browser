@@ -8,7 +8,7 @@ import { validateArgs, pageURL, addressURL, matchesTarget } from '../../src/shar
 test('analysis discovery and arguments preserve both baseline browse descriptors', async () => {
   const { browserTool, connectionInstructions } = await import('../../src/mcp/tool.mjs');
   const baseline = {
-    camoufox: '52129c62ab732884576738d2f3c854b86a45c53e49e5bc4751a9f203ff4f070b',
+    camoufox: 'ca9930e128d9662af500085e787a692edd944782ca787ebf98b7cf6c2400a11d',
     electron: '3ef165e3277500ec1a497d2306a08f0e123b8921f0f7d25c91f4adc6a32afa16',
   };
   for (const [engine, digest] of Object.entries(baseline)) {
@@ -137,7 +137,8 @@ test('strict action shapes exclude model authority and tool approval/resume alia
 test('every public action has a bounded explicit accepted argument shape', () => {
   const target = { role: 'button', name: 'Continue', exact: true, frame: 'e3' };
   const actions = [
-    { action: 'status' }, { action: 'open', url: 'http://127.0.0.1:9000' },
+    { action: 'status' }, { action: 'recover', connectionId: '412a95d0-422c-4566-9368-e63cbaefee82' },
+    { action: 'open', url: 'http://127.0.0.1:9000' },
     { action: 'open', url: 'http://127.0.0.1:9000', screenshot: true, snapshot: 'none' },
     { action: 'open', url: 'http://127.0.0.1:9000', sessionId: 'ctx2' },
     { action: 'create_session' }, { action: 'create_session', name: 'Reference account' },
@@ -181,6 +182,8 @@ test('every public action has a bounded explicit accepted argument shape', () =>
   ];
   for (const args of actions) assert.equal(validateArgs(args), args);
   for (const args of [
+    { action: 'recover' }, { action: 'recover', connectionId: 't1' },
+    { action: 'status', connectionId: '412a95d0-422c-4566-9368-e63cbaefee82' },
     { action: 'open', url: 'https://example.invalid', sessionId: 'caller-authority' },
     { action: 'open', url: 'https://example.invalid', sessionId: 'ctx0' },
     { action: 'create_session', sessionId: 'ctx2' }, { action: 'create_session', name: '   ' },
@@ -260,7 +263,12 @@ test('the MCP tool schema is static without _channel or _lease and instructions 
   assert.equal(camoufoxTool.inputSchema.additionalProperties, false);
   assert.equal(Object.hasOwn(camoufoxTool.inputSchema.properties, '_channel'), false);
   assert.equal(Object.hasOwn(camoufoxTool.inputSchema.properties, '_lease'), false);
-  assert.deepEqual(electronTool.inputSchema, camoufoxTool.inputSchema, 'camoufox and electron registrations share the exact inputSchema');
+  const { action, connectionId, ...camoufoxProperties } = camoufoxTool.inputSchema.properties;
+  assert.ok(action.enum.includes('recover'));
+  assert.equal(connectionId.type, 'string');
+  assert.deepEqual(electronTool.inputSchema, { ...camoufoxTool.inputSchema,
+    properties: { ...camoufoxProperties, action: { ...action, enum: action.enum.filter(name => name !== 'recover') } },
+  });
   assert.equal(electronTool.name, 'browse');
   assert.match(camoufoxTool.description, /^Primary independent browser \(Camoufox/);
   assert.match(camoufoxTool.description, /win-browser-hid/);
@@ -271,7 +279,7 @@ test('the MCP tool schema is static without _channel or _lease and instructions 
     const instructions = connectionInstructions(engine);
     assert.ok(instructions.length <= 4096, `${engine}: ${instructions.length} characters`);
     assert.doesNotMatch(instructions, /_channel/);
-    assert.match(instructions, /restarted or reconnected server/);
+    assert.match(instructions, engine === 'camoufox' ? /status\.recovery\.available/ : /restarted or reconnected server/);
     assert.match(instructions, /never send _lease/);
     assert.match(instructions, /never choose by list order/);
     assert.match(instructions, /never switch registrations/i);

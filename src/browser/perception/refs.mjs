@@ -9,7 +9,10 @@ export class RefRegistry {
   #dead = new Set();
   #cap;
 
-  constructor({ cap = DEFAULT_CAP } = {}) { this.#cap = cap; }
+  constructor({ cap = DEFAULT_CAP, nextNumber = () => this.#next++ } = {}) {
+    this.#cap = cap;
+    this.nextNumber = nextNumber;
+  }
 
   #frame(tabId, frameId) {
     if (!this.#byTab.has(tabId)) this.#byTab.set(tabId, new Map());
@@ -36,7 +39,7 @@ export class RefRegistry {
     const key = `${tabId}\n${frameId}\n${documentId}\n${id}`;
     const existing = this.#byKey.get(key);
     if (existing && existing.state === 'live' && existing.generation === generation) return existing.ref;
-    const entry = { ref: `e${this.#next++}`, key, tabId, frameId, documentId, id, role, name, generation, state: 'live' };
+    const entry = { ref: `e${this.nextNumber()}`, key, tabId, frameId, documentId, id, role, name, generation, state: 'live' };
     this.#byRef.set(entry.ref, entry);
     this.#byKey.set(key, entry);
     this.#frame(tabId, frameId).add(entry);

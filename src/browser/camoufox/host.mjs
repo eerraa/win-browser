@@ -5,6 +5,7 @@ import { BrowserRequests } from '../common/requests.mjs';
 import { RefRegistry } from '../perception/refs.mjs';
 import { SignalQueue } from '../common/signals.mjs';
 import { devtoolsActions, freshId, validateArgs } from '../../shared/contract.mjs';
+import { browserHandleSequence } from '../../shared/lifecycle.mjs';
 import { slugFromDirName } from '../../shared/profile-lock.mjs';
 import { tagNotDispatchedError } from '../common/host-common.mjs';
 import { createCamoufoxRunnerSandboxFactory } from './runner-sandbox.mjs';
@@ -25,7 +26,6 @@ export class CamoufoxHost {
     queue: new FenceQueue(),
     closed: false,
     revoking: false,
-    refs: new RefRegistry(),
     signals: new SignalQueue(),
     revoke: () => this.#revoke(),
   };
@@ -44,7 +44,10 @@ export class CamoufoxHost {
     headless = false, enableRdp = true, locale = 'ko-KR',
     idleProfileTimeoutMs = undefined, placementHelperPath = null,
     createProcess = null, createRdp = null, createRunnerSandbox = null,
+    onBrowserLifecycle = undefined, fenceCrashRecovery = () => {}, browserGeneration = 0,
   }) {
+    this.#connection.newHandleSequence = () => browserHandleSequence(browserGeneration);
+    this.#connection.refs = new RefRegistry({ nextNumber: this.#connection.newHandleSequence() });
     this.#connection.profiles = new ProfileSessions(this.#connection);
     this.#connection.registry = new PageRegistry(this.#connection);
     this.#connection.traffic = new FixtureTraffic(this.#connection.registry, trafficEndpoint);
@@ -87,6 +90,8 @@ export class CamoufoxHost {
     this.idleProfileTimeoutMs = Number.isFinite(configuredIdle) && configuredIdle >= 0 ? configuredIdle : DEFAULT_IDLE_PROFILE_TIMEOUT_MS;
     this.connectionId = typeof connectionId === 'string' && connectionId ? connectionId : freshId();
     this.onRevokeConnection = onRevokeConnection;
+    this.onBrowserLifecycle = onBrowserLifecycle;
+    this.fenceCrashRecovery = fenceCrashRecovery;
     this.policy = policy;
     this.#connection.control = new AutomationControl(this.#connection, {
       automationMode, automationModeSource, automationModePinned, automationPreferenceReason,
@@ -107,6 +112,7 @@ export class CamoufoxHost {
 
   async #revoke() {
     if (this.#revokeFlight) return this.#revokeFlight;
+    this.fenceCrashRecovery();
     this.#connection.revoking = true;
     this.#connection.analysis.revoke();
     for (const p of this.#connection.registry.pages.values()) {

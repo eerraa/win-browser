@@ -210,7 +210,7 @@ export class CamoufoxProcess extends EventEmitter {
   #rdpPort = null;
 
   constructor({ executablePath, profileDir, headless = false, enableRdp = true, hardenedRunner = false,
-    locale = 'ko-KR', camouConfig = null, extraPrefs = null, env = process.env, spawnImpl = spawn }) {
+    locale = 'ko-KR', camouConfig = null, extraPrefs = null, env = process.env, spawnImpl = spawn, onLifecycle = () => {} }) {
     super();
     this.executablePath = executablePath;
     this.profileDir = profileDir;
@@ -222,6 +222,7 @@ export class CamoufoxProcess extends EventEmitter {
     this.extraPrefs = extraPrefs;
     this.env = env;
     this.spawnImpl = spawnImpl;
+    this.onLifecycle = onLifecycle;
     this.info = null;
     this.launchNonce = randomBytes(24).toString('base64url');
   }
@@ -260,19 +261,29 @@ export class CamoufoxProcess extends EventEmitter {
     });
     this.#child = child;
     this.#processExited = false;
+    this.onLifecycle('starting', { pid: child.pid });
 
     let stdout = '', stderr = '';
+    let stderrBytes = 0, exitInfo = null;
+    child.stderr.on('data', chunk => { stderrBytes += chunk.length; });
+    child.once('close', () => {
+      if (exitInfo) this.onLifecycle('exited', { pid: child.pid, ...exitInfo, stderrBytes });
+    });
     const exit = new Promise(resolve => {
       let settled = false;
       const done = info => {
         if (!settled) {
           settled = true;
           this.#processExited = true;
+          exitInfo = info;
           resolve(info);
         }
       };
       child.once('exit', (code, sig) => done({ code, signal: sig }));
-      child.once('error', error => done({ code: null, signal: null, error: error?.message }));
+      child.once('error', () => {
+        this.onLifecycle('spawn-error', { pid: child.pid });
+        done({ code: null, signal: null });
+      });
     });
     this.#exited = exit;
 
@@ -332,7 +343,10 @@ export class CamoufoxProcess extends EventEmitter {
       const transport = new JugglerTransport(child.stdio[3], child.stdio[4]);
       this.#transport = transport;
       transport.on('message', (method, params, sessionId) => this.emit('message', method, params, sessionId));
-      transport.on('close', error => this.emit('close', error));
+      transport.on('close', error => {
+        if (!this.#closing && !this.#processExited) this.onLifecycle('juggler-lost', { pid: child.pid });
+        this.emit('close', error);
+      });
       child.once('exit', (code, sig) => {
         transport.close(new Error(`Camoufox process exited (${code ?? sig})`));
         this.emit('exit', { code, signal: sig });
@@ -342,6 +356,7 @@ export class CamoufoxProcess extends EventEmitter {
       if (rdpMarker && !rdpResolved) {
         await bounded(rdpReady, 2000, 'Camoufox RDP listener startup', signal ?? undefined).catch(() => false);
       }
+      this.onLifecycle('ready', { pid: child.pid });
       return this;
     } catch (error) {
       await this.close({ force: true });
@@ -362,13 +377,13 @@ export class CamoufoxProcess extends EventEmitter {
   }
 
   async close({ force = false } = {}) {
+    this.#closing = true;
     if (force && this.#child && !this.#processExited) {
       this.#transport?.close('Camoufox process force-closing');
       killProcessTree(this.#child.pid).catch(() => {});
       try { this.#child.kill('SIGKILL'); } catch { try { this.#child.kill(); } catch {} }
     }
     if (this.#closeFlight) return this.#closeFlight;
-    this.#closing = true;
     this.#closeFlight = (async () => {
       try {
         if (!force && this.#transport && !this.#transport.closed) {

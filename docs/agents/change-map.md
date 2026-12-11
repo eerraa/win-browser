@@ -176,7 +176,13 @@ table. R11, R15, R16 and R20 have no steps here.
   `src/mcp/gateway.mjs` (companion startup 20 s, `browse` call 120 s, `analyze` call 35 s,
   teardown exit wait 8 s); `src/shared/rpc.mjs` `RpcPeer` (framing, limits);
   `src/companion/server.mjs` (gateway PSK auth, `terminate`); `src/companion/main.mjs` and
-  `src/companion/camoufox-main.mjs`; `native/bridge.cpp` (kill-on-close Job, D28).
+  `src/companion/camoufox-main.mjs`; `native/bridge.cpp` (kill-on-close Job, D28) and
+  `native/bridge-linux.c` (reaping supervisor) report the `WB_TREE_EXITED` receipt after teardown.
+- `src/shared/lifecycle.mjs` owns the bounded process journal and the crash recovery permit.
+  `gateway.recover` consumes the failed generation using its `connectionId` and the verified
+  teardown receipt. `CamoufoxHost` allocates independent handle sequences per generation and
+  fences the permit at protected controls and native requests. `ProfileSessions.#runtimeDisconnected`
+  retires affected pages and temporary contexts and waits for cleanup before waking a runtime.
 - Host teardown is in `BrowserHost` and `CamoufoxHost` (`close`, `#revoke`). The 25 s
   action bound is in each engine's `actions.mjs` `PageActions.run`.
 - Keep: transport loss reports `replaySafe:false`; a reconnect serves new calls only.

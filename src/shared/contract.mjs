@@ -18,7 +18,7 @@ const filePaths = value => Array.isArray(value) && value.length > 0 && value.len
   && value.every(file => text(file, 32768));
 const R = ['screenshot', 'snapshot'];
 const fields = {
-  status: [], open: ['url', 'sessionId', ...R], navigate: ['url', ...R],
+  status: [], recover: ['connectionId'], open: ['url', 'sessionId', ...R], navigate: ['url', ...R],
   create_session: ['name', 'profile'], list_sessions: [], close_session: ['sessionId'], list_profiles: [],
   observe: ['mode', 'find', 'scope', 'depth', 'screenshot', 'wait'], list_tabs: [],
   close_tab: [], hide: [], show: [], click: ['ref', 'target', 'point', ...R],
@@ -34,6 +34,7 @@ const fields = {
 };
 export const RUN_BOUNDS = Object.freeze({ scriptChars: 100000, minMs: 1000, defaultMs: 60000, maxMs: 100000 });
 export const REF = /^e[1-9]\d{0,9}$/;
+export const CONNECTION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export const PROFILE_SLUG = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const ref = value => typeof value === 'string' && REF.test(value);
 export const devtoolsActions = new Set(['console', 'network', 'inspect', 'performance']);
@@ -88,9 +89,12 @@ export function validateNativeResponse(value) {
 
 export function validateArgs(args, inspection = inspectionRegistration.enabled) {
   if (!record(args) || !Object.hasOwn(fields, args.action)) fail('INVALID_ARGUMENT', 'Unknown browser action');
-  const allowed = new Set(['action', ...(['status', 'list_tabs', 'open', 'revoke', 'create_session', 'list_sessions', 'close_session', 'list_profiles'].includes(args.action) ? [] : ['tabId']), ...fields[args.action]]);
+  const allowed = new Set(['action', ...(['status', 'recover', 'list_tabs', 'open', 'revoke', 'create_session', 'list_sessions', 'close_session', 'list_profiles'].includes(args.action) ? [] : ['tabId']), ...fields[args.action]]);
   if (inspection && args.action === 'network') allowed.add('inspection');
   for (const key of Object.keys(args)) if (!allowed.has(key)) fail('INVALID_ARGUMENT', `Unexpected argument: ${key}`);
+  if (args.action === 'recover' && !(typeof args.connectionId === 'string' && CONNECTION_ID.test(args.connectionId))) {
+    fail('INVALID_ARGUMENT', 'recover requires the ended connectionId from status');
+  }
   if (allowed.has('tabId') && !(args.action === 'run' && args.tabId === undefined) && !text(args.tabId, 128)) fail('INVALID_ARGUMENT', 'tabId is required');
   if ((args.sessionId !== undefined || args.action === 'close_session')
     && !(typeof args.sessionId === 'string' && /^ctx[1-9]\d{0,9}$/.test(args.sessionId))) {

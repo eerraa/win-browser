@@ -25,12 +25,14 @@ export class ProfileSessions {
   #runtimeStartFlights = new Map();
   #slugCoords = new Map();
   #profileBindFlights = new Map();
-  #sessionSequence = 0;
+  #nextSession;
   #permissionGrants = new Map();
+  #blockedRuntimes = new Set();
   defaultProfilePersistence = 'ephemeral';
   #defaultReleaseFlight = Promise.resolve();
 
   constructor(connection) {
+    this.#nextSession = connection.newHandleSequence();
     this.connection = connection;
     this.host = connection.host;
   }
@@ -115,6 +117,7 @@ export class ProfileSessions {
 
   async withProfileRuntime(profile, fn) {
     const coord = profile?.coord;
+    this.#assertRuntimeRecoverable(coord ? `profile:${coord.slug}` : 'default');
     if (!coord) {
       const cur = profile?.runtime;
       if (cur && !cur.closed && cur.proc && !cur.proc.closed) {
@@ -177,6 +180,8 @@ export class ProfileSessions {
   async #startRuntime({ key, profileSlug = null, strictPersistent = false, existingLockHandle = null }) {
     if (this.connection.closed || this.connection.revoking) fail('CONNECTION_CLOSED', 'Browser connection is closed or terminating revocation');
     if (key === 'default') await this.#defaultReleaseFlight;
+    if (this.connection.closed || this.connection.revoking) fail('CONNECTION_CLOSED', 'Browser connection is closed or terminating revocation');
+    this.#assertRuntimeRecoverable(key);
     const connProfilesRoot = path.join(this.host.dataDir, 'profiles');
     await mkdir(connProfilesRoot, { recursive: true });
 
@@ -263,42 +268,11 @@ export class ProfileSessions {
         })
         : new CamoufoxProcess({
           executablePath: this.host.executablePath, profileDir, headless: this.host.headless,
-          enableRdp: this.host.enableRdp, locale: this.host.locale,
+          enableRdp: this.host.enableRdp, locale: this.host.locale, onLifecycle: this.host.onBrowserLifecycle,
         });
       runtime.proc = proc;
       proc.on('message', (method, params, sessionId) => this.connection.registry.onJugglerMessage(runtime, method, params, sessionId));
-      proc.on('close', () => {
-        runtime.closed = true;
-        for (const p of this.connection.registry.pages.values()) {
-          if (!p.closed && p.runtime === runtime) {
-            p.connected = false;
-            this.connection.control.pause(p, 'presentation-lost');
-          }
-        }
-        try { runtime.toolbar?.close(); } catch {}
-        try { runtime.rdp?.close(); } catch {}
-        if (this.runtimes.get(runtime.key) === runtime) this.runtimes.delete(runtime.key);
-        if (!runtime.closeFlight) {
-          if (runtime.key === 'default' && runtime.lockHandle) {
-            const handle = runtime.lockHandle;
-            runtime.lockHandle = null;
-            this.#defaultReleaseFlight = this.#defaultReleaseFlight
-              .catch(() => {})
-              .then(() => releaseProfileLock(handle).catch(() => {}));
-          } else {
-            for (const coord of this.#slugCoords.values()) {
-              if (coord.runtime === runtime) {
-                coord.runtime = null;
-                coord.runtimeGen++;
-                if (coord.profile && coord.profile.state === 'open') {
-                  coord.profile.runtime = null;
-                  coord.profile.runtimeState = 'dormant';
-                }
-              }
-            }
-          }
-        }
-      });
+      proc.on('close', () => this.#runtimeDisconnected(runtime));
       await proc.start();
       if (this.connection.closed || this.connection.revoking) {
         const res = await proc.close().catch(() => ({ exited: false }));
@@ -309,6 +283,7 @@ export class ProfileSessions {
         runtime.rdp = this.host.createRdp ? this.host.createRdp(proc.rdpPort) : new FirefoxRdpClient(proc.rdpPort);
         if (!this.host.headless && process.platform === 'win32') await enableBackgroundWindows(runtime.rdp, proc.launchNonce);
       }
+      if (runtime.closed || proc.closed) fail('ENGINE_EXITED', 'Camoufox disconnected during startup');
       runtime.toolbar = new ChromeToolbarClient({
         getRdp: () => runtime.rdp,
         getExpectedNonce: () => runtime.proc?.launchNonce ?? '',
@@ -325,6 +300,51 @@ export class ProfileSessions {
       const res = await runtime.proc?.close?.().catch(() => ({ exited: false }));
       if (ownsLockOnFailure && res?.exited !== false) await releaseProfileLock(lockHandle);
       throw error;
+    }
+  }
+
+  #assertRuntimeRecoverable(key) {
+    if (this.#blockedRuntimes.has(key)) {
+      fail('AUTOMATION_PAUSED', 'Browser runtime disconnected under protected control or could not be cleaned up; reconnect through the host');
+    }
+  }
+
+  #runtimeDisconnected(runtime) {
+    if (runtime.closed || this.runtimes.get(runtime.key) !== runtime) return;
+    runtime.closed = true;
+    const pages = [...this.connection.registry.pages.values()].filter(p => !p.closed && p.runtime === runtime);
+    if (runtime.lostProtectedPage || pages.some(p => p.paused || p.dialog || p.presentation.mode !== 'automation')) {
+      this.#blockedRuntimes.add(runtime.key);
+    }
+    for (const p of pages) this.connection.registry.closePageRecord(p);
+    for (const { item } of runtime.downloadsByUuid.values()) {
+      if (item.state === 'progressing') item.state = 'interrupted';
+    }
+    runtime.downloadsByUuid.clear();
+    for (const profile of this.#sessions.values()) {
+      if (profile.runtime !== runtime) continue;
+      profile.activeDownloads.clear();
+      if (profile.temporary && profile.state === 'open') profile.state = 'closed';
+    }
+    const coord = runtime.profileSlug && this.#slugCoords.get(runtime.profileSlug);
+    const retire = async () => {
+      const result = await this.#disposeRuntime(runtime, { keepLock: Boolean(coord) });
+      if (!result.clean) this.#blockedRuntimes.add(runtime.key);
+      if (coord && coord.runtime === runtime && result.clean) {
+        coord.runtime = null;
+        coord.runtimeGen++;
+        if (coord.profile?.state === 'open') {
+          coord.profile.runtime = null;
+          coord.profile.runtimeState = 'dormant';
+        }
+      }
+    };
+    if (coord) {
+      this.#cancelProfileIdle(coord);
+      this.#enqueueCoord(coord, retire);
+    } else {
+      this.#defaultReleaseFlight = this.#defaultReleaseFlight.then(retire);
+      this.#defaultReleaseFlight.catch(() => {});
     }
   }
 
@@ -388,13 +408,16 @@ export class ProfileSessions {
           failures.push({ stage: 'lock-release', reason: 'Profile lock token mismatch or unlink failed' });
         }
       }
-      if (this.runtimes.get(runtime.key) === runtime) this.runtimes.delete(runtime.key);
+      if (exited && this.runtimes.get(runtime.key) === runtime) this.runtimes.delete(runtime.key);
       return { clean: failures.length === 0, failures, exited };
     })();
     return runtime.closeFlight;
   }
 
   assertSessionMutationAllowed(owner, targetProfile = null) {
+    if (this.#blockedRuntimes.size) {
+      fail('AUTOMATION_PAUSED', 'Cannot change browser sessions while recovery from a disconnected runtime is blocked');
+    }
     const pages = targetProfile ? this.connection.registry.ownerPages(owner).filter(p => p.profile === targetProfile) : this.connection.registry.ownerPages(owner);
     const blocked = pages.find(p => p.paused || p.presentation.mode !== 'automation');
     if (blocked) {
@@ -408,7 +431,7 @@ export class ProfileSessions {
       const created = [...this.#sessions.values()].filter(s => s.owner === owner && s.temporary).length;
       if (created >= MAX_TEMPORARY_SESSIONS) fail('SESSION_LIMIT', `At most ${MAX_TEMPORARY_SESSIONS} temporary browser sessions may be created per caller`);
     }
-    const id = `ctx${++this.#sessionSequence}`;
+    const id = `ctx${this.#nextSession()}`;
     const downloadDir = path.join(this.host.dataDir, 'downloads', hash(temporary ? `${owner}\0${id}` : profileSlug ? `${owner}\0profile:${profileSlug}` : owner));
     await mkdir(downloadDir, { recursive: true });
 
@@ -642,7 +665,7 @@ export class ProfileSessions {
           rt.byBrowserContext.delete(profile.browserContextId);
         }
       } else {
-        if (rt && !rt.closed) {
+        if (rt) {
           const disposed = await this.#disposeRuntime(rt, { keepLock: false });
           failures.push(...disposed.failures);
           if (coord && disposed.clean) coord.lockHandle = null;
@@ -653,7 +676,7 @@ export class ProfileSessions {
         }
         profile.runtime = null;
         if (coord) {
-          coord.runtime = null;
+          if (!coord.lockHandle) coord.runtime = null;
           if (!coord.lockHandle && this.#slugCoords.get(coord.slug) === coord) {
             this.#slugCoords.delete(coord.slug);
           }
@@ -709,12 +732,14 @@ export class ProfileSessions {
       ...[...this.#slugCoords.values()].map(c => c.transition),
     ]);
     await Promise.allSettled([
-      ...this.runtimes.values().map(runtime => this.#disposeRuntime(runtime)),
+      ...this.runtimes.values().map(runtime => this.#disposeRuntime(runtime, {
+        keepLock: this.#slugCoords.get(runtime.profileSlug)?.runtime === runtime,
+      })),
       this.#defaultReleaseFlight,
       ...closeServices(),
     ]);
     await Promise.allSettled([...this.#slugCoords.values()].map(async coord => {
-      if (coord.lockHandle && (!coord.runtime || coord.runtime.closed)) {
+      if (coord.lockHandle && (!coord.runtime || (await this.#disposeRuntime(coord.runtime, { keepLock: true })).exited)) {
         const released = await releaseProfileLock(coord.lockHandle);
         if (released) coord.lockHandle = null;
       }

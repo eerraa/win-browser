@@ -15,7 +15,7 @@ procedure changes.
 | `npm run test:browser` | the 23 files listed in `tests/browser/run.mjs`, one `node --test` with a 30 s cap; arguments select files | 315 | `node_modules` | no |
 | `npm run test:native` | `tests/native/consent.test.mjs` (compiles `tests/native/input-state.cpp` and `window-placement.cpp`) | 4 | `WB_INPUT_HELPER` or `build/native-consent.exe`; MinGW-w64 `g++` | no |
 | `npm run test:live` | `tests/live/*.test.mjs` (16 files) | Windows 24, Linux 23 (13 Electron on both) | `node_modules/electron/dist`, Camoufox runtime, unlocked desktop; sessions also an input helper (Prerequisites) | yes |
-| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 42 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
+| `npm run test:package` | `tests/package/layout.test.mjs`, `tests/package/mcp.test.mjs` | 44 | `WB_PACKAGE_DIR`, Camoufox runtime | yes |
 
 - Preferences tests exercise a refused save followed by a successful save to the same root. A refused write rejects its caller once and releases the queue.
 - The packaged dense-page fixture checks that both engines show on-screen refs and off-screen counts by default. Explicit full views include the last button. The test reports UTF-8 bytes and estimated tokens. Native request tests on both engines check an empty list fits within 100 bytes and can still resolve pending offers.
@@ -63,6 +63,7 @@ procedure changes.
 - The Camoufox persistence test uses raw MCP stdin EOF for the first owner and checks for a zero
   launcher exit and an absent lock before reopening the profile. The SDK stdio client can terminate
   a child two seconds after EOF while Firefox is still shutting down.
+- The Camoufox recovery tests terminate only the browser and companion PIDs of isolated fixture connections. They check distinct lifecycle records, a fresh open on the surviving connection, uncertain input with one server receipt, single-winner `recover`, stale handles, and refusal after handoff or revocation.
 - The launcher termination test in `mcp.test.mjs` terminates the launcher 48 times during child
   creation. It is probabilistic: one pass is evidence, not proof; a single leftover child is a
   defect.

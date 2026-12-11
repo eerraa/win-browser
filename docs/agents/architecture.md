@@ -24,7 +24,7 @@ CLI setup       bin/bridge.exe --setup-camoufox   → runtime/electron.exe app/s
 
 - Authority (`src/shared/paths.mjs` `authorityMode`): plain MCP stdio connection authority only. `WB_DATA_DIR` (absolute) is required; `WB_AUTHORITY` may be unset, empty or `connection`; `hook` and unknown values fail closed.
 - `native/bridge.cpp` resolves the package root from the final path of its own executable (junctions resolved, so a process tree never loads files of a later install), clears `NODE_OPTIONS` and `NODE_PATH`, and creates the child inside its kill-on-close Job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`, D28).
-- One companion per MCP server process (one connection), spawned on the first operational call. Channel: fresh UUID; key: 32 random bytes (base64url); both passed in process memory as `WB_CHANNEL`/`WB_IPC_KEY`, never written to disk. Ready line `WB_READY <channel>` on stdout within 20 s.
+- One live companion per MCP server process, spawned on the first operational call of each browser generation. Channel: fresh UUID passed as `WB_CHANNEL`; key: 32 random bytes (base64url) passed as `WB_IPC_KEY` and kept in process memory. Ready line `WB_READY <channel>` on stdout within 20 s.
 - Pipe: `\\.\pipe\independent-browser-<sha256(data\0channel)[:32]>`.
 
 ## Call path
@@ -63,6 +63,7 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 
 - Teardown: MCP stdin EOF → `server.close` → `gateway.close` → `shutdown` → companion exits; profiles stay. Closing the last page window never ends the companion (`window-all-closed` in `src/companion/main.mjs`; Camoufox respawns on the next `open`, AC18).
 - Revoke: companion `terminate` aborts the connection caller signal and exits; the gateway waits up to 8 s and reports `processTeardownConfirmed`.
+- Recovery: the Camoufox launcher writes `WB_TREE_EXITED` on its private stdout after its Windows Job or Linux supervisor reaps the process tree. The gateway checks the old generation and permit before `recover` rotates its authenticated pipe and prepares a fresh companion. The protected permit is removed synchronously before a control boundary takes effect. Camoufox uses disjoint ranges for tab, session, element and screenshot handles. Browser-only loss is contained by `ProfileSessions.#runtimeDisconnected`.
 
 ## Source layout
 
@@ -90,8 +91,8 @@ Analysis (`analyze`, opt-in by `WB_ANALYSIS=1`):
 | Path | Role | Key symbols |
 | --- | --- | --- |
 | `src/mcp/main.mjs` | MCP stdio server; env validation fail-closed; `browse`, opt-in `analyze`; `_lease` refusal; error envelope; EOF shutdown | `main` |
-| `src/mcp/tool.mjs` | static `browse` schema (same across engines), result shaping, status line, engine-tuned server instructions | `browserTool`, `connectionInstructions`, `CONNECTION_INSTRUCTIONS`, `toolResult`, `errorResult`, `statusLine` |
-| `src/mcp/gateway.mjs` | owns the companion: frozen policy and preference snapshot, cold `status`/`list_profiles`, shared startup, latched failure and teardown, one PSK pipe, reconnect for new calls only, revoke confirmation, cold report reads | `createGateway`, `CONNECTION_CALLER` |
+| `src/mcp/tool.mjs` | static `browse` schema with Camoufox-only `recover`, result shaping, status line, engine-tuned server instructions | `browserTool`, `connectionInstructions`, `CONNECTION_INSTRUCTIONS`, `toolResult`, `errorResult`, `statusLine` |
+| `src/mcp/gateway.mjs` | owns the companion: frozen policy and preference snapshot, cold `status`/`list_profiles`, shared startup, process diagnostics, one PSK pipe per generation, explicit recovery for new calls, revoke confirmation, cold report reads | `createGateway`, `CONNECTION_CALLER` |
 | `src/companion/server.mjs` | named-pipe RPC server, constant-time key check, one `gateway` role, per-call caller, teardown; Electron-free | `createCompanionServer`, `CONNECTION_CALLER`, `normalizePrefsSnapshot` |
 | `src/companion/camoufox-main.mjs` | default Camoufox companion entry (`ELECTRON_RUN_AS_NODE=1`) | — |
 | `src/companion/main.mjs` | Electron companion entry and lifecycle hooks | — |
@@ -226,6 +227,7 @@ The inspection sources have different fidelity:
 | `policy.mjs` | `browser-policy.json` load, validation and snapshot; engine capabilities and `list_profiles` metadata | `BrowserPolicy`, `ELECTRON_LIST_PROFILES`, `camoufoxCapabilities`, `electronCapabilities` |
 | `preferences.mjs` | `<dataRoot>/user-preferences.json` atomic load and save; `automationMode` precedence `env > policy > user-preferences > standard`; protected data-root paths refused by uploads | `PREFERENCES_FILE`, `loadUserPreferences`, `saveUserPreferences`, `resolveAutomationMode`, `isProtectedInternalPath` |
 | `profile-lock.mjs` | persistent profile discovery, canonical-path guards, serialized stale-lock recovery, token-verified `.lock` (also used cold by the gateway) | `DEFAULT_PROFILES`, `resolveOwnedProfileDir`, `acquireProfileLock`, `releaseProfileLock`, `inspectProfiles` |
+| `lifecycle.mjs` | bounded, projected process events, protected recovery permit, Camoufox handle ranges | `recordLifecycle`, `recentLifecycle`, `fenceRecovery`, `browserHandleSequence` |
 | `ui-strings.mjs` | en/ko toolbar and Disconnect strings for both engines | `CONTROL_STRINGS`, `controlStrings` |
 | `rpc.mjs` | newline-JSON request, response, event and cancel; 16 MiB frames; 256 in flight | `RpcPeer` |
 | `async.mjs` | abortable pause; timeout and signal bound | `pause`, `bounded` |
@@ -436,6 +438,7 @@ Root: `WB_DATA_DIR`, an absolute directory set by the MCP host registration (`sr
 | `connections/<channel>/downloads/<sha256(callerId + NUL + "profile:" + slug)>/` | downloads for a persistent Camoufox profile | kept |
 | `connections/<channel>/downloads/<sha256(callerId + NUL + ctxId)>/` | temporary session downloads | kept; pending downloads cancelled on session close |
 | `connections/<channel>/analysis/<exportId>/` | opt-in exports and case reports (`contracts.md` Analysis) | kept after connection end |
+| `connections/<channel>/lifecycle/` | recovery permit and two bounded process journal segments, refused by uploads | journal kept after connection end |
 | connection memory | masked investigation snapshots, mapped positions, cases and the snapshots they hold | bounded by `INVESTIGATION_LIMITS` and `CASE_LIMITS`; gone at connection end |
 | `analysis-inbox/<slug>.jsonl`, `analysis-scenarios/<slug>.json` | operator server logs and reproduction scenarios | operator-managed, read-only to analysis, refused by uploads |
 | `analysis-library/rpt_<uuid>/` | case reports a person copied to share with later connections | person-managed, read-only to analysis, refused by uploads |

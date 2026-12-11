@@ -37,10 +37,11 @@ async function main() {
         fail('INVALID_ARGUMENT', 'This server does not accept _lease; send the call without _lease',
           { requestedInputDispatched: false });
       }
-      if (args.action === 'status') {
+      if (args.action === 'status' || args.action === 'recover') {
         const { _channel: _c, ...cleaned } = args;
         try { validateArgs(cleaned); }
         catch (error) { throw Object.assign(error, { requestedInputDispatched: false }); }
+        if (args.action === 'recover') return toolResult(await gateway.recover(cleaned.connectionId, extra.signal), 'recover');
         return toolResult({ version: VERSION, ...await gateway.status() }, 'status');
       }
       const result = await gateway.execute(args, extra.signal);

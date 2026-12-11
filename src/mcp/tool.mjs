@@ -1,18 +1,18 @@
 import { inspectionSchema } from '../shared/inspection-args.mjs';
 import { inspectionRegistration } from '../shared/inspection-policy.mjs';
-import { actions, keys } from '../shared/contract.mjs';
+import { actions, CONNECTION_ID, keys } from '../shared/contract.mjs';
 import { analysisSchema, electronAnalysisSchema } from '../shared/analysis/contract.mjs';
 
-export const JSON_ACTIONS = new Set(['status', 'list_tabs', 'create_session', 'list_sessions', 'close_session', 'list_profiles', 'requests', 'respond', 'permissions', 'downloads', 'revoke',
+export const JSON_ACTIONS = new Set(['status', 'recover', 'list_tabs', 'create_session', 'list_sessions', 'close_session', 'list_profiles', 'requests', 'respond', 'permissions', 'downloads', 'revoke',
   'console', 'network', 'inspect', 'performance']);
 
 const CAMOUFOX_INSTRUCTIONS = `Independent Windows Browser (primary: Camoufox/Firefox 158): browse drives real owned Firefox windows with persistent profiles (never shared with other browsers). Use this server for ordinary interactive websites, sign-in flows, named persistent profiles, forms, uploads, downloads, native alert/confirm/prompt dialogs, and HTTP/WebSocket DevTools debugging. Use web fetch/search for plain text research.
 
 Hardware routing: Firefox does not implement WebHID/WebUSB. For physical-device configurators (e.g. VIA/QMK keyboards, USB/HID tools), choose the Electron hardware browser registration (win-browser-hid) before opening the page. Keep every handle (t<n>, ctx<n>, e<n>) on the registration that returned it, because each registration numbers tabs independently; never switch registrations to bypass Stop, denial, cancellation, or uncertain input.
 
-Calls: every call needs action. This connection is its own caller authority: never send _lease. A restarted or reconnected server is a new browser with no tabs: earlier tab ids and refs fail CLOSED_TAB, so open the page again (owned profiles persist in WB_DATA_DIR; see status.profilePersistence and list_profiles).
+Calls: every call needs action. This connection is its own caller authority: never send _lease. After unexpected companion exit, if status.recovery.available is true, recover {connectionId} prepares a fresh browser for new calls. Old handles expire and owned disk profiles persist. Never replay an executed or uncertain call.
 
-Pages & profiles: Windows open behind your work. Page actions preserve OS focus. First open and show cue the taskbar. open {url,sessionId?} (http/https) returns tab t<n>, session ctx<n>, and on-screen refs; sessionId defaults. list_profiles lists persistent profiles (default, work, personal, plus custom slugs) and lock state. create_session {profile,name?} binds a named persistent profile (failing PROFILE_IN_USE if another live process holds it); create_session {name?} makes an empty temporary session. Idle zero-tab non-default persistent profiles automatically reclaim their Firefox process into runtimeState:"dormant" while keeping ctx<n>, disk logins, and the exclusive .lock: open {sessionId} wakes a fresh process transparently, and close_session releases the lock without launching Firefox. Closing the last window via top-right × keeps the connection alive (next open starts a new window); only revoke or confirmed #nav-bar Disconnect (연결 종료) ends the connection (state:"connection-ended", requiring explicit host reconnection). Tabs in one session share login; sessions never copy storage. Refs stay valid while unchanged. observe takes find:"words", scope:"e5", mode:"full"|"text", or screenshot:true. run scripts known flows. console, network, inspect, and performance are DevTools reads.
+Pages & profiles: Windows open behind your work. Page actions preserve OS focus. First open and show cue the taskbar. open {url,sessionId?} (http/https) returns tab t<n>, session ctx<n>, and on-screen refs; sessionId defaults. list_profiles lists persistent profiles (default, work, personal, plus custom slugs) and lock state. create_session {profile,name?} binds a named persistent profile (failing PROFILE_IN_USE if another live process holds it); create_session {name?} makes an empty temporary session. Idle zero-tab non-default persistent profiles automatically reclaim their Firefox process into runtimeState:"dormant" while keeping ctx<n>, disk logins, and the exclusive .lock: open {sessionId} wakes a fresh process transparently, and close_session releases the lock without launching Firefox. Closing the last window keeps the connection alive. After browser exit, open a fresh tab once cleanup succeeds. Revocation and confirmed #nav-bar Disconnect (연결 종료) require host reconnection. Tabs in one session share login; sessions never copy storage. Refs stay valid while unchanged. observe takes find:"words", scope:"e5", mode:"full"|"text", or screenshot:true. run scripts known flows. console, network, inspect, and performance are DevTools reads.
 
 Results & native requests: first line is status. not-executed with dispatched=false means nothing was sent. uncertain or replaySafe=false means input may have run: inspect and never repeat it. STALE_REF after handoff/return: observe the same tab for fresh refs. DevTools withheld counts are cumulative privacy exclusions. Native requests (file chooser, alert/confirm/prompt, notifications, geolocation) appear as request lines or via requests; answer with respond (optionRef, prompt text, explicit files, or cancel:true), never repeat the initiating click, and never choose by list order. Cancelling a permission request is final for that scope in this connection.
 
@@ -69,7 +69,9 @@ export function browserTool({ engine = 'camoufox', inspection = inspectionRegist
       required: ['action'],
       additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: actions },
+        action: { type: 'string', enum: engine === 'electron' ? actions.filter(action => action !== 'recover') : actions },
+        ...(engine === 'electron' ? {} : { connectionId: { type: 'string', pattern: CONNECTION_ID.source,
+          description: 'recover only: the ended connectionId from status when recovery.available is true.' } }),
         tabId: { type: 'string', description: 'Tab id (t<n>) returned by this connection.' },
         sessionId: { type: 'string', pattern: '^ctx[1-9]\\d{0,9}$', description: 'open/close_session: browser session from create_session/list_sessions, never caller authority. Omit on open for the default.' },
         name: { type: 'string', maxLength: 80, description: 'create_session: human-readable display name for a temporary session or named persistent profile binding.' },
@@ -172,6 +174,7 @@ export function toolResult(result, action) {
 export function errorResult(error, args = {}) {
   const notExecuted = error?.requestedInputDispatched === false;
   const code = error?.code ?? 'BROWSER_ERROR';
+  const transportUncertain = !notExecuted && error?.replaySafe === false && ['CONNECTION_LOST', 'RPC_TIMEOUT'].includes(code);
   const recovery = ['STALE_REF', 'STALE_FRAME'].includes(code)
     ? 'Observe this same tab for current element and iframe refs; handoff/return invalidates earlier refs. Never replay an executed or uncertain input.' : null;
   if (!args.action || JSON_ACTIONS.has(args.action) || !actions.includes(args.action)) {
@@ -190,10 +193,11 @@ export function errorResult(error, args = {}) {
     };
   }
   const lines = [statusLine({
-    disposition: notExecuted ? 'not-executed' : 'failed', action: args.action, ref: args.ref, tabId: error?.tabId ?? args.tabId,
+    disposition: notExecuted ? 'not-executed' : transportUncertain ? 'uncertain' : 'failed', action: args.action, ref: args.ref, tabId: error?.tabId ?? args.tabId,
     code, requestedInputDispatched: notExecuted ? false : undefined, preparation: error?.preparation,
   }), `reason ${error?.message ?? 'Browser error'}`];
   if (recovery) lines.push(`note ${recovery}`);
+  if (transportUncertain) lines.push('note replaySafe=false; the call may already have executed');
   if (error?.candidates?.length) lines.push('candidates:', ...error.candidates);
   return { isError: true, content: [{ type: 'text', text: lines.join('\n') }] };
 }

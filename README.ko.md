@@ -63,6 +63,8 @@ Windows에서는 새 브라우저 창이 작업 중인 앱 뒤에 열리고, 페
 
 비밀번호, 일회용 인증 코드, CAPTCHA가 필요하면 툴바의 **직접 조작**을 눌러 같은 창에서 처리한 뒤 **에이전트에게 돌려주기**를 누르세요. 자동화를 멈추려면 **중지**를 누릅니다.
 
+Camoufox 관리 프로세스가 예기치 않게 종료되면 `browse status`를 확인합니다. `recovery.available`이 `true`이면 같은 응답의 `connectionId`로 `browse recover`를 호출해 현재 MCP 세션에서 새 브라우저를 준비할 수 있습니다. 디스크의 프로필은 유지되며 탭은 새로 열어야 합니다. 종료 시 진행 중이던 호출은 이미 실행됐을 수 있습니다. 복구가 불가능한 경우 호스트에서 재연결합니다.
+
 ## 웹 장애 조사
 
 Camoufox 등록에 `WB_ANALYSIS=1`을 설정하고 다시 연결하세요. 문제를 재현한 뒤 에이전트에게 어떤 요청이 실패했는지 찾고, 다른 사람도 근거를 검증할 수 있는 보고서를 만들어 달라고 요청하세요. [DevTools 분석 가이드](https://github.com/eerraa/win-browser/blob/main/docs/usage.ko.md#devtools-분석-켜기)

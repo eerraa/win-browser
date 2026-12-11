@@ -108,7 +108,10 @@ export class AutomationControl extends AutomationMode {
     if (action === 'revert-standard') { return this.#revertToStandard(); }
     if (action === 'set-automation-mode') {
       if (mode === 'standard') return this.#revertToStandard();
-      if (mode === 'elevated') return this.elevateByPerson();
+      if (mode === 'elevated' && this.canElevate()) {
+        this.host.fenceCrashRecovery();
+        return this.elevateByPerson();
+      }
       return false;
     }
     if (action === 'resume-all') {
@@ -147,6 +150,7 @@ export class AutomationControl extends AutomationMode {
 
   #revertToStandard() {
     if (this.connection.closed || this.connection.revoking) return false;
+    this.host.fenceCrashRecovery();
     const wasElevated = this.automationMode === 'elevated';
     this.revertedThisConnection = true;
     if (wasElevated) {
@@ -209,6 +213,7 @@ export class AutomationControl extends AutomationMode {
 
   pause(p, reason) {
     if (p.closed) return;
+    this.host.fenceCrashRecovery();
     p.paused = reason;
     const syncedByPresentation = p.presentation.mode === 'automation' && p.presentation.pausedReason !== reason;
     if (syncedByPresentation) {

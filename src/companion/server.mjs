@@ -20,7 +20,7 @@ export function normalizePrefsSnapshot(snapshot) {
   return { ok, found, automationMode: ok ? mode : null, reason };
 }
 
-export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazyInit = false, buildHost, onExit }) {
+export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazyInit = false, buildHost, onExit, onLifecycle = () => {} }) {
   if (!key || !/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error('Companion launch credential is missing');
   const analysis = analysisEnabled();
   const fixture = fixtureEndpoint();
@@ -40,6 +40,7 @@ export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazy
   function terminate(reason) {
     if (terminating) return;
     terminating = true;
+    onLifecycle('termination');
     connectionController.abort(new Error(`Browser connection ended: ${reason}`));
     try {
       primary?.event('terminating', { reason, channel, scope: 'all pages of this connection' });
@@ -78,7 +79,7 @@ export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazy
             if (snap && typeof snap === 'object') {
               const policy = BrowserPolicy.fromSnapshot(snap.policy);
               const prefs = normalizePrefsSnapshot(snap.prefs) ?? await loadUserPreferences(dataRoot);
-              host = buildHost({ policy, prefs, connectionId: snap.connectionId });
+              host = buildHost({ policy, prefs, connectionId: snap.connectionId, browserGeneration: snap.browserGeneration });
             } else {
               const [policy, prefs] = await loadConfig();
               host = buildHost({ policy, prefs });
@@ -117,13 +118,17 @@ export function createCompanionServer({ root, channel, key, pipe, dataRoot, lazy
         throw new Error('Unsupported local operation for this connection role');
       });
       peers.add(peer);
-      peer.once('closed', () => peers.delete(peer));
+      peer.once('closed', () => {
+        peers.delete(peer);
+        if (primary === peer && !terminating) onLifecycle('ipc-lost');
+      });
     });
 
     await new Promise((resolve, reject) => {
       listener.once('error', reject);
       listener.listen(pipe, resolve);
     });
+    onLifecycle('ready');
     process.stdout.write(`WB_READY ${channel}\n`);
   }
 

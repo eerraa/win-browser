@@ -94,7 +94,7 @@ test('resolveAutomationMode enforces strict precedence: env > policy > user-pref
   assert.equal(badPref.preferenceReason, 'bad json');
 });
 
-test('isProtectedInternalPath blocks profile, preference, and endpoint files while permitting downloads and ordinary files', async t => {
+test('isProtectedInternalPath blocks profile, preference, lifecycle and endpoint files while permitting downloads and ordinary files', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'wb-prot-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const connDir = path.join(root, 'connections', 'chan-1');
@@ -108,6 +108,8 @@ test('isProtectedInternalPath blocks profile, preference, and endpoint files whi
   assert.equal(isProtectedInternalPath(path.join(root, 'profiles', 'camoufox-default', 'cookies.sqlite'), opts), true);
   assert.equal(isProtectedInternalPath(path.join(root, 'profiles', 'camoufox-work.lock'), opts), true);
   assert.equal(isProtectedInternalPath(path.join(connDir, 'endpoint.json'), opts), true);
+  assert.equal(isProtectedInternalPath(path.join(connDir, 'lifecycle', 'events.jsonl'), opts), true);
+  assert.equal(isProtectedInternalPath(path.join(connDir, 'lifecycle', 'recoverable'), opts), true);
   assert.equal(isProtectedInternalPath(path.join(connDir, 'profiles', 'camoufox', 'cookies.sqlite'), opts), true);
   assert.equal(isProtectedInternalPath(path.join(connDir, 'electron', 'Cookies'), opts), true);
 

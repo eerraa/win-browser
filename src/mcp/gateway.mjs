@@ -16,6 +16,10 @@ import { automationMode, bridgeName, connectionPaths, engineMode, persistentProf
 import { BrowserPolicy, ELECTRON_LIST_PROFILES, camoufoxCapabilities, electronCapabilities } from '../shared/policy.mjs';
 import { inspectProfiles } from '../shared/profile-lock.mjs';
 import { loadUserPreferences, resolveAutomationMode, resolveWindowMode } from '../shared/preferences.mjs';
+import {
+  createRecoveryPermit, hasRecoveryPermit, lifecyclePaths, MAX_BROWSER_GENERATION,
+  recentLifecycle, recordLifecycle, recoverableExit,
+} from '../shared/lifecycle.mjs';
 
 export const CONNECTION_CALLER = 'mcp-connection';
 
@@ -53,10 +57,12 @@ function awaitWithSignal(promise, signal) {
 export async function createGateway(root, data, { analysis = false, fixture = null } = {}) {
   const policy = await BrowserPolicy.load(root);
   const engine = engineMode() ?? policy.engine;
-  const channel = randomUUID();
-  const connectionId = randomUUID();
-  const paths = connectionPaths(data, channel);
-  const key = randomBytes(32).toString('base64url');
+  let channel = randomUUID();
+  let connectionId = randomUUID();
+  let paths = connectionPaths(data, channel);
+  let lifecycle = lifecyclePaths(paths.directory);
+  let key = randomBytes(32).toString('base64url');
+  let browserGeneration = 0;
   const flag = engine === 'electron' ? '--browser-electron' : '--browser';
 
   let camoufoxMeta = engine === 'camoufox' ? resolveCamoufox(root) : null;
@@ -65,32 +71,69 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
   const prefs = await loadUserPreferences(data);
   const resolvedMode = resolveAutomationMode({ envMode: automationMode(), policy, prefs });
   const windowSettings = resolveWindowMode(prefs);
-  const initSnapshot = { connectionId, policy: policy.toSnapshot(), prefs };
+  const policySnapshot = policy.toSnapshot();
+  const recoveryEnabled = engine === 'camoufox';
 
   let child = null, exit = null, peer = null;
   let started = false, startFlight = null, startFailed = null;
   let terminated = null, closing = false, terminationReason = null;
+  let completion = null, teardownConfirmed = false, revocationRequested = false;
 
-  const helloBase = { channel, key, role: 'gateway' };
+  const helloBase = () => ({ channel, key, role: 'gateway' });
   const ended = () => Boolean(terminated || closing || terminationReason || startFailed);
   const connectionClosedError = () => Object.assign(
-    new Error('Browser connection ended; reconnect the MCP server explicitly'),
+    new Error(recoveryEnabled
+      ? 'Browser connection ended; check status for recovery availability'
+      : 'Browser connection ended; reconnect the MCP server explicitly'),
     { code: 'CONNECTION_CLOSED', requestedInputDispatched: false },
   );
-  const watch = current => current.on('event', (event, params) => {
-    if (event === 'terminating') terminationReason = params?.reason;
-  });
+  const assertGeneration = expected => {
+    if (ended() || browserGeneration !== expected) throw connectionClosedError();
+  };
+  const watch = (current, expected) => {
+    current.on('event', (event, params) => {
+      if (browserGeneration === expected && event === 'terminating') terminationReason = params?.reason;
+    });
+    current.once('closed', () => {
+      if (browserGeneration === expected && !closing && !terminationReason) {
+        recordLifecycle(lifecycle.journal, 'gateway', 'ipc-lost', { pid: child?.pid });
+      }
+    });
+  };
+
+  function recoveryCandidate() {
+    return recoveryEnabled && browserGeneration < MAX_BROWSER_GENERATION && started && terminated
+      && recoverableExit(terminated.code) && teardownConfirmed && !closing && !terminationReason && !revocationRequested;
+  }
+
+  async function recoveryAvailable() {
+    if (!recoveryCandidate()) return false;
+    const expected = browserGeneration;
+    const permitted = await hasRecoveryPermit(lifecycle.permit, connectionId);
+    return permitted && expected === browserGeneration && Boolean(recoveryCandidate());
+  }
 
   async function startCompanion() {
     if (ended()) throw connectionClosedError();
     await mkdir(path.dirname(paths.directory), { recursive: true });
     await mkdir(paths.directory);
+    if (closing) throw connectionClosedError();
+    createRecoveryPermit(lifecycle, connectionId, recoveryEnabled);
     let startup = '', errors = '';
     const proc = spawn(path.join(root, 'bin', bridgeName), [flag], {
       cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, WB_HANDOFF_HTTP: handoffHttpEnabled ? '1' : '0', WB_INSPECTION: inspectionRegistration.enabled ? '1' : '0', WB_MASK_FIELDS: inspectionRegistration.fields.join(','), WB_CHANNEL: channel, WB_IPC_KEY: key, WB_LAZY_INIT: '1', WB_TRAFFIC_FIXTURE: fixture?.href ?? '', WB_ANALYSIS: analysis ? '1' : '0' },
     });
     child = proc;
+    const journal = lifecycle.journal;
+    recordLifecycle(journal, 'gateway', 'starting', { pid: proc.pid, recovering: browserGeneration > 0 });
+    let stdoutTail = '', stderrBytes = 0;
+    proc.stdout.on('data', bytes => {
+      if (teardownConfirmed) return;
+      stdoutTail = (stdoutTail + bytes.toString('utf8')).slice(-256);
+      teardownConfirmed = /(?:^|\n)WB_TREE_EXITED\r?\n/.test(stdoutTail);
+    });
+    proc.stderr.on('data', bytes => { stderrBytes += bytes.length; });
     const procExit = new Promise(resolve => {
       proc.once('exit', (code, signal) => {
         terminated = { code, signal };
@@ -98,6 +141,12 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
       });
     });
     exit = procExit;
+    completion = new Promise(resolve => {
+      proc.once('close', (code, signal) => {
+        recordLifecycle(journal, 'gateway', 'exited', { pid: proc.pid, code, signal, teardownConfirmed, stderrBytes });
+        resolve();
+      });
+    });
     let cleanupStartup = () => {};
     const ready = new Promise((resolve, reject) => {
       let settled = false;
@@ -107,7 +156,10 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
         cleanupStartup();
         fn(value);
       };
-      const onError = error => done(reject, error);
+      const onError = error => {
+        recordLifecycle(journal, 'gateway', 'spawn-error', { pid: proc.pid });
+        done(reject, error);
+      };
       const onExit = (code, signal) => done(reject, new Error(`Browser companion startup exited (${code ?? signal})${errors ? `\n${errors}` : ''}`));
       const onStderr = bytes => {
         errors = (errors + bytes.toString('utf8')).slice(-16384);
@@ -135,10 +187,11 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
     try {
       await bounded(ready, 20000, 'Browser companion startup', undefined, () => { cleanupStartup(); proc.kill(); });
       if (closing) throw new Error('Browser connection closed during startup');
-      peer = await connect(paths.pipe, { ...helloBase, snapshot: initSnapshot });
-      watch(peer);
+      peer = await connect(paths.pipe, { ...helloBase(), snapshot: { connectionId, policy: policySnapshot, prefs, browserGeneration } });
+      watch(peer, browserGeneration);
       if (closing) throw new Error('Browser connection closed during startup');
       started = true;
+      recordLifecycle(journal, 'gateway', 'ready', { pid: proc.pid });
     } catch (error) {
       peer?.close();
       peer = null;
@@ -164,28 +217,55 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
     if (ended()) throw connectionClosedError();
   }
 
-  const livePeer = async () => {
-    if (ended()) throw connectionClosedError();
+  const livePeer = async expected => {
+    assertGeneration(expected);
     if (!peer || peer.closed) {
-      peer = await connect(paths.pipe, helloBase);
-      watch(peer);
+      const reconnected = await connect(paths.pipe, helloBase());
+      try { assertGeneration(expected); }
+      catch (error) { reconnected.close(); throw error; }
+      peer = reconnected;
+      watch(peer, expected);
     }
     return peer;
   };
 
   return {
-    channel,
+    get channel() { return channel; },
     engine,
+    async recover(expectedId, signal) {
+      if (!recoveryEnabled) fail('RECOVERY_UNAVAILABLE', 'Crash recovery is available on Camoufox registrations', { requestedInputDispatched: false });
+      if (expectedId !== connectionId) fail('STALE_CONNECTION', 'Read status for the current connectionId', { requestedInputDispatched: false });
+      if (terminated && completion) await bounded(completion, 2000, 'Companion exit diagnostics').catch(() => {});
+      const available = await recoveryAvailable();
+      if (signal?.aborted) throw abortError(signal);
+      if (expectedId !== connectionId) fail('STALE_CONNECTION', 'Read status for the current connectionId', { requestedInputDispatched: false });
+      if (!available || !recoveryCandidate()) {
+        fail('RECOVERY_UNAVAILABLE', 'The companion is active or safe recovery could not be confirmed; use the host to reconnect an ended connection', { requestedInputDispatched: false });
+      }
+      peer?.close();
+      browserGeneration++;
+      channel = randomUUID();
+      connectionId = randomUUID();
+      key = randomBytes(32).toString('base64url');
+      paths = connectionPaths(data, channel);
+      lifecycle = lifecyclePaths(paths.directory);
+      child = exit = peer = startFlight = startFailed = terminated = completion = null;
+      started = teardownConfirmed = false;
+      return { disposition: 'executed', state: 'recovered', channel, connectionId, companionState: 'not-started', replaySafe: false };
+    },
     async traffic(unchecked, signal) {
+      const expected = browserGeneration;
       if (!fixture || engine !== 'camoufox') fail('UNSUPPORTED_ON_ENGINE', 'Traffic requires an enabled Camoufox registration', { requestedInputDispatched: false });
       const args = validateTraffic(unchecked);
       signal?.throwIfAborted();
       if (ended()) throw connectionClosedError();
       if (!started) fail('CLOSED_TAB', 'Open the fixture in a temporary session first', { requestedInputDispatched: false });
-      const current = await livePeer();
+      const current = await livePeer(expected);
+      assertGeneration(expected);
       return current.request('call', { tool: 'traffic', args: { ...args, _channel: channel } }, { signal, timeoutMs: 15000 });
     },
     async analyze(unchecked, signal) {
+      const expected = browserGeneration;
       if (!analysis) fail('INVALID_ARGUMENT', 'Unknown browser tool', { requestedInputDispatched: false });
       if (unchecked && Object.hasOwn(unchecked, '_lease')) {
         fail('INVALID_ARGUMENT', 'This server does not accept _lease; send the call without _lease',
@@ -223,12 +303,17 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
         else if (!args.tabId) fail('SNAPSHOT_UNAVAILABLE', 'Unknown or expired investigation snapshot', { requestedInputDispatched: false });
         else fail('CLOSED_TAB', 'Unknown or closed tab', { requestedInputDispatched: false });
       }
-      const current = await livePeer();
+      const current = await livePeer(expected);
+      assertGeneration(expected);
       if (signal?.aborted) throw abortError(signal);
       return current.request('call', { tool: 'analyze', args: { ...args, _channel: channel } }, { signal, timeoutMs: 35000 });
     },
     async status() {
+      const expected = browserGeneration;
       if (terminated || terminationReason || startFailed) {
+        if (terminated && completion) await bounded(completion, 2000, 'Companion exit diagnostics').catch(() => {});
+        const [available, lifecycleEvents] = await Promise.all([recoveryAvailable(), recentLifecycle(lifecycle.journal)]);
+        if (expected !== browserGeneration) return this.status();
         return {
           ...windowSettings,
           channel,
@@ -238,6 +323,9 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
           companionState: 'ended',
           terminationReason: terminationReason ?? (startFailed ? 'startup-failed' : undefined),
           process: terminated,
+          processRole: 'companion-launcher',
+          recovery: { available, teardownConfirmed },
+          lifecycle: lifecycleEvents,
         };
       }
       if (!started) {
@@ -308,12 +396,26 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
           }),
         };
       }
-      return { channel, companionState: 'running', ...await (await livePeer()).request('status', {}), ...windowSettings };
+      const current = await livePeer(expected);
+      assertGeneration(expected);
+      const status = await current.request('status', {});
+      assertGeneration(expected);
+      const lifecycleEvents = await recentLifecycle(lifecycle.journal);
+      assertGeneration(expected);
+      return { channel, companionState: 'running', ...status, ...windowSettings, lifecycle: lifecycleEvents };
     },
     async execute(args, signal) {
+      const expected = browserGeneration;
       if (Object.hasOwn(args, '_lease')) {
         fail('INVALID_ARGUMENT', 'This server does not accept _lease; send the call without _lease',
           { requestedInputDispatched: false });
+      }
+      if (args.action === 'revoke') {
+        const { _channel: _ignored, ...cleaned } = args;
+        try { validateArgs(cleaned); }
+        catch (error) { throw Object.assign(error, { requestedInputDispatched: false }); }
+        if (signal?.aborted) throw abortError(signal);
+        revocationRequested = true;
       }
       if (ended()) throw connectionClosedError();
       const coldProfiles = !started && args?.action === 'list_profiles';
@@ -338,7 +440,8 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
         }
         await ensureStarted(signal);
       }
-      const current = await livePeer();
+      const current = await livePeer(expected);
+      assertGeneration(expected);
       const call = { ...args, _channel: channel };
       if (signal?.aborted) throw abortError(signal);
       try {
@@ -353,6 +456,9 @@ export async function createGateway(root, data, { analysis = false, fixture = nu
         }
         return result;
       } catch (error) {
+        if (current.closed && error?.requestedInputDispatched !== false) {
+          throw Object.assign(new Error('Companion IPC ended before the call result arrived'), { code: 'CONNECTION_LOST', replaySafe: false });
+        }
         throw Object.assign(error, { replaySafe: false });
       }
     },

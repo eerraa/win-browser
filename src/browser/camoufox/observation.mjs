@@ -12,9 +12,10 @@ import {
 const L = DEVTOOLS_LIMITS;
 
 export class PageObservation {
-  #snapshotSequence = 0;
+  #nextSnapshot;
 
   constructor(connection) {
+    this.#nextSnapshot = connection.newHandleSequence();
     this.connection = connection;
     this.host = connection.host;
   }
@@ -54,7 +55,7 @@ export class PageObservation {
       signals: this.connection.signals,
       nativeRequests: this.host.nativeRequests,
       pages: this.connection.registry.pages,
-      nextSnapshotId: () => `s${++this.#snapshotSequence}`,
+      nextSnapshotId: () => `s${this.#nextSnapshot()}`,
       takeScreenshot: (page, m, sid) => this.#screenshot(page, m, sid),
     });
   }
