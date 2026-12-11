@@ -69,6 +69,8 @@ Camoufox 관리 프로세스가 예기치 않게 종료되면 `browse status`를
 
 Camoufox 등록에 `WB_ANALYSIS=1`을 설정하고 다시 연결하세요. 문제를 재현한 뒤 에이전트에게 어떤 요청이 실패했는지 찾고, 다른 사람도 근거를 검증할 수 있는 보고서를 만들어 달라고 요청하세요. [DevTools 분석 가이드](https://github.com/eerraa/win-browser/blob/main/docs/usage.ko.md#devtools-분석-켜기)
 
+Camoufox 콘솔 조회에는 `undefined`, `null` 같은 자바스크립트 값도 표시됩니다.
+
 ## 기여 및 라이선스
 
 소스 빌드와 테스트 방법은 기여 안내를 참고하세요. [기여 안내](https://github.com/eerraa/win-browser/blob/main/CONTRIBUTING.md)

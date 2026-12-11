@@ -58,20 +58,29 @@ function previewText(preview) {
 
 function remoteText(object) {
   if (!object) return '';
-  if (object.type === 'string') return object.value;
-  if (object.unserializableValue !== undefined) return object.unserializableValue;
+  if (typeof object.unserializableValue === 'string') return object.unserializableValue;
   if (object.type === 'undefined') return 'undefined';
-  if (object.subtype === 'null') return 'null';
-  if (object.type !== 'object' && object.type !== 'function' && object.value !== undefined) return String(object.value);
-  return object.preview ? previewText(object.preview) : object.description ?? object.className ?? object.type;
+  if (object.subtype === 'null' || (object.type === undefined && object.value === null)) return 'null';
+  if (object.type !== 'object' && object.type !== 'function'
+    && ['string', 'number', 'boolean'].includes(typeof object.value)) return String(object.value);
+  if (object.preview) {
+    try {
+      const preview = previewText(object.preview);
+      if (typeof preview === 'string') return preview;
+    } catch {}
+  }
+  return [object.description, object.className, object.type].find(value => typeof value === 'string') ?? 'undefined';
 }
 
 export function consoleText(args = []) {
   const part = object => remoteText(object).slice(0, L.message * 2);
-  const values = args.slice(0, 50);
+  const values = Array.isArray(args) ? args.slice(0, 50) : [];
+  const first = values[0];
+  const format = first?.type === 'string' && typeof first.value === 'string' ? part(first) : '';
   const parts = [];
-  if (values[0]?.type === 'string' && /%[sdifoOc]/.test(values[0].value.slice(0, L.message * 2))) {
-    parts.push(values.shift().value.slice(0, L.message * 2).replace(/%([sdifoOc%])/g, (match, kind) => kind === '%' ? '%'
+  if (/%[sdifoOc]/.test(format)) {
+    values.shift();
+    parts.push(format.replace(/%([sdifoOc%])/g, (match, kind) => kind === '%' ? '%'
       : !values.length ? match : kind === 'c' ? (values.shift(), '') : part(values.shift())));
   }
   return [...parts, ...values.map(part)].join(' ');

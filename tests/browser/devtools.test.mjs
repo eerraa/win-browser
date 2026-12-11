@@ -96,6 +96,12 @@ test('console rows are compact: formatted messages, levels, locations, exception
   assert.deepEqual(rows[4], { i: 7, msg: 'tick', n: 3 });
   assert.equal(rows[5].msg, `${'x'.repeat(DEVTOOLS_LIMITS.message)}…(+100)`);
   assert.equal(next, 8);
+
+  devtools.record('Runtime.consoleAPICalled', { type: 'log', timestamp: Date.now(), args: [
+    { type: 'string', value: 'value %s then' }, { type: 'object', description: 'Map', preview: { entries: [null] } },
+    { type: 'undefined' }, { type: 'object', subtype: 'null' }, { type: 'boolean', value: false }, { type: 'number', value: 0 },
+  ] });
+  assert.equal(devtools.consoleRows({ since: next }).rows[0].msg, 'value Map then undefined null false 0');
 });
 
 test('console cursors return only new rows, page forward without gaps and filter server-side', () => {

@@ -19,6 +19,7 @@ procedure changes.
 
 - Preferences tests exercise a refused save followed by a successful save to the same root. A refused write rejects its caller once and releases the queue.
 - The packaged dense-page fixture checks that both engines show on-screen refs and off-screen counts by default. Explicit full views include the last button. The test reports UTF-8 bytes and estimated tokens. Native request tests on both engines check an empty list fits within 100 bytes and can still resolve pending offers.
+- The packaged Camoufox DevTools fixture logs `undefined`, `null`, `false` and `0` during page load. The MCP connection stays active and returns those values in the same console row. Browser units cover the empty Juggler argument on page and worker events and the CDP fallback for an incomplete preview.
 - The packaged investigation corrects an omitted `kind` and lists evidence using the fields in the refusal reason.
 - The live Camoufox toolbar test closes the first window and checks that a surviving toolbar receives current state without a new bootstrap. The packaged MCP test returns control from a window opened before or after that close and obtains fresh refs.
 - The Windows Camoufox focus test counts calls reaching native chrome focus during open, reload, pointer movement and wheel input across several windows, including after closing the first window. All actions complete while the count stays zero on the isolated desktop.

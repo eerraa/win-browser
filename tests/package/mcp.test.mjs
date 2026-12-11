@@ -1277,6 +1277,7 @@ async function fixture(t) {
       res.end(`<!doctype html><title>Packaged DevTools fixture</title><p>DevTools</p><script>
         window.devtoolsGlobal = { answer: 42 };
         console.error('packaged devtools error');
+        console.log('packaged console values', undefined, null, false, 0, 'tail');
         fetch('/devtools-api');
         </script>`);
       return;
@@ -1619,6 +1620,8 @@ test('packaged DevTools reads return compact JSON rows without observations or i
     return body.rows?.some(row => row.msg === 'packaged devtools error') && body;
   }, 'packaged console error');
   assert.ok(consoleRows.next > 0);
+  const values = textOnly(await connection.call({ action: 'console', tabId, filter: 'packaged console values' }));
+  assert.deepEqual(values.rows.map(row => row.msg), ['packaged console values undefined null false 0 tail']);
   const network = await until(async () => {
     const body = textOnly(await connection.call({ action: 'network', tabId, filter: 'status:4xx' }));
     return body.rows?.length && body;

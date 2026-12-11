@@ -69,6 +69,8 @@ After an unexpected Camoufox companion exit, check `browse status`. If `recovery
 
 Set `WB_ANALYSIS=1` on your Camoufox registration and reconnect. After reproducing the problem, ask your agent to find the failing request and produce a report someone else can verify. [DevTools analysis guide](https://github.com/eerraa/win-browser/blob/main/docs/usage.md#opt-in-devtools-analysis)
 
+Camoufox console reads include JavaScript values such as `undefined` and `null`.
+
 ## Contributing and license
 
 The contribution guide covers building from source and running tests. [Contributing](https://github.com/eerraa/win-browser/blob/main/CONTRIBUTING.md)

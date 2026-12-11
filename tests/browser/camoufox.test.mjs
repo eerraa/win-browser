@@ -268,16 +268,21 @@ test('DevToolsRecorder Juggler HTTP, redirects, timing, TLS, WebSockets, RDP ded
   rec.recordJuggler('Runtime.executionContextCreated', { executionContextId: 'ctx-iso', auxData: { frameId: 'f-root', name: 'wb-walker-1' } });
   rec.recordJuggler('Runtime.console', { executionContextId: 'ctx-iso', type: 'error', args: [{ value: 'hidden walker noise' }] });
   rec.recordJuggler('Runtime.console', { executionContextId: 'ctx-page', type: 'error', args: [{ value: 'visible page error Bearer secret12345' }] });
+  rec.recordJuggler('Runtime.console', { executionContextId: 'ctx-page', type: 'log', args: [
+    { value: 'page values' }, {}, { value: null }, { value: false }, { value: 0 }, { unserializableValue: '-0' }, { type: 'symbol', objectId: 's1' },
+  ] });
   rec.recordJuggler('Page.dispatchMessageFromWorker', {
     workerId: 'w1',
-    message: JSON.stringify({ method: 'runtime.runtimeConsole', params: { type: 'log', args: [{ value: 'worker hello' }] } }),
+    message: JSON.stringify({ method: 'runtime.runtimeConsole', params: { type: 'log', args: [{ value: 'worker hello' }, {}] } }),
   });
 
   const con = rec.consoleRows({});
-  assert.equal(con.rows.length, 2);
+  assert.equal(con.rows.length, 3);
   assert.ok(!con.rows[0].msg.includes('secret12345'));
   assert.equal(con.rows[0].in, undefined, 'main-frame console has no iframe tag');
-  assert.equal(con.rows[1].in, 'worker');
+  assert.equal(con.rows[1].msg, 'page values undefined null false 0 -0 symbol');
+  assert.equal(con.rows[2].msg, 'worker hello undefined');
+  assert.equal(con.rows[2].in, 'worker');
 
   rec.recordJuggler('Network.requestWillBeSent', {
     requestId: 'r1', frameId: 'f-root', method: 'POST', url: 'https://api.test/login?token=abc',
