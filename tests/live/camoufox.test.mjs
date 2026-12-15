@@ -52,6 +52,42 @@ async function startFixtureServer() {
   const releasePrivate = () => { for (const fn of state.privWaiters.splice(0)) fn(); };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/actions') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<!doctype html><title>Actions</title>
+        <button id="add">Add</button><p role="status" id="qty">Qty 0</p>
+        <button id="popup" onclick="window.open('/iframe-child')">Popup</button>
+        <button id="go" onclick="setTimeout(() => location.assign('/arrived'), 95)">Go</button>
+        <iframe title="Basket" src="/basket"></iframe>
+        <script>
+          fetch('/private-wait');
+          let hits = 0;
+          document.querySelector('#add').onclick = event => {
+            if (event.isTrusted) document.querySelector('#qty').textContent = 'Qty ' + ++hits;
+          };
+        </script>`);
+      return;
+    }
+    if (u.pathname === '/basket') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<!doctype html><button id="add">In basket</button><p role="status">Empty</p>
+        <script>
+          document.querySelector('#add').onclick = () => setTimeout(() => {
+            const status = document.querySelector('p');
+            status.replaceChildren(document.createElement('b'));
+            setTimeout(() => status.textContent = 'Basket ready', 70);
+          }, 110);
+        </script>`);
+      return;
+    }
+    if (u.pathname === '/arrived') {
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`<!doctype html><title>Arrived</title><p role="status">Loading</p>
+          <script>addEventListener('DOMContentLoaded', () => setTimeout(() => document.querySelector('p').textContent = 'Ready after navigation', 60))</script>`);
+      }, 120);
+      return;
+    }
     if (u.pathname === '/private-wait') {
       state.privWaiters.push(() => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('go'); });
       return;
@@ -267,6 +303,65 @@ async function startFixtureServer() {
     },
   };
 }
+
+test('live Camoufox actions preserve exact clicks, diffs, frame quiet and delayed navigation', { timeout: 45000 }, async t => {
+  const cfx = camoufoxExecutable(process.cwd());
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'wb-cfx-live-'));
+  const srv = await startFixtureServer();
+  const host = new CamoufoxHost({
+    dataDir, executablePath: cfx.executablePath, camoufoxVersion: cfx.version,
+    headless: true, enableRdp: true, automationMode: 'standard', onRevokeConnection: () => {},
+  });
+  t.after(async () => {
+    srv.releasePrivate();
+    await host.close().catch(() => {});
+    await srv.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const caller = makeCaller('action-owner');
+  const { tabId } = await host.execute({ action: 'open', url: srv.url + 'actions' }, caller.next());
+  const act = (action, args = {}) => host.execute({ action, tabId, ...args }, caller.next());
+  const initial = await until(async () => {
+    const view = await act('observe');
+    return view.text.includes('In basket') && srv.state.privWaiters.length && view;
+  }, 'basket frame and unrelated pending request');
+  const add = refOf(initial.text, 'button', 'Add');
+  const frame = refOf(initial.text, 'iframe', 'Basket');
+  await assert.rejects(act('click', { target: { selector: '#add' } }), { code: 'AMBIGUOUS_TARGET', requestedInputDispatched: false });
+  const single = await act('click', { ref: add });
+  assert.equal(single.ref, add);
+  assert.ok(single.text.includes('diff ' + initial.snapshotId + '→'));
+  assert.match(single.text, /Qty 1/);
+  const repeated = await act('run', { script: `
+    const counts = [];
+    for (let i = 0; i < 5; i++) {
+      await page.ref("${add}").click();
+      counts.push(await page.locator('#qty').innerText());
+    }
+    return counts;
+  ` });
+  assert.equal(repeated.status, 'ok', repeated.text);
+  assert.ok(repeated.text.includes('return ["Qty 2","Qty 3","Qty 4","Qty 5","Qty 6"]'), repeated.text);
+  assert.ok(repeated.text.includes('diff ' + single.snapshotId + '→'));
+  assert.match(repeated.text, /~ .*status.*Qty 6/);
+  assert.equal(refOf((await act('observe')).text, 'button', 'Add'), add);
+  const inFrame = await act('click', { target: { frame, selector: '#add' } });
+  assert.match(inFrame.text, /Basket ready/);
+  assert.equal(srv.state.privWaiters.length, 1);
+  srv.releasePrivate();
+  const mutated = await act('evaluate', { expression: `setTimeout(() => {
+    const status = document.querySelector('#qty');
+    status.replaceChildren(document.createElement('i'));
+    setTimeout(() => status.textContent = 'Deferred result', 70);
+  }, 110); 'scheduled'` });
+  assert.equal(mutated.value, 'scheduled');
+  assert.match(mutated.text, /Deferred result/);
+  const popup = await act('click', { target: { selector: '#popup' } });
+  assert.match(popup.text, /signal popup t\d+/);
+  const arrived = await act('click', { target: { selector: '#go' } });
+  assert.match(arrived.text, /Ready after navigation/);
+  await assert.rejects(act('click', { ref: add }), { code: 'STALE_REF', requestedInputDispatched: false });
+});
 
 test('live Camoufox 158: token-saving perception, complete network/WebSocket/worker/SW/RDP debugging, dialogs, sessions, elevated mode and runner', { timeout: 120000 }, async t => {
   const cfx = camoufoxExecutable(process.cwd());

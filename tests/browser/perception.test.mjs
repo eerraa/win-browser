@@ -402,6 +402,33 @@ test('settle: no navigation waits only for quiet; a navigation waits for its doc
   assert.ok(loading.ms >= 190 && loading.ms < 1000, `bounded navigation wait ${loading.ms}`);
 });
 
+test('settle counts only the current document probe and catches navigation while polling requests', async () => {
+  for (const probeMs of [20, 150]) {
+    const source = navigationSource();
+    let clock = 0;
+    const armed = armNavigation(source.subscribe, { now: () => clock });
+    const until = armed.until;
+    armed.until = (predicate, ms) => {
+      if (predicate !== armed.started) return until(predicate, ms);
+      clock += ms;
+      return Promise.resolve(false);
+    };
+    const calls = [];
+    const result = await settle({
+      armed, bounds: { probeMs }, now: () => clock,
+      quiet: async (ms, cap, elapsed) => { calls.push([ms, cap, elapsed]); return { quiet: true }; },
+      pendingRequests: () => armed.started() ? 0 : 1,
+      sleep: async () => {
+        source.emit({ kind: 'start' });
+        source.emit({ kind: 'ready' });
+      },
+    });
+    assert.equal(result.navigated, true);
+    assert.deepEqual(calls, [[100, 1000, Math.min(probeMs, 100)], [100, 1000, 0]]);
+    armed.dispose();
+  }
+});
+
 test('settle: bounded under constant mutation, late navigations, requests, interrupts and aborts', async () => {
   const busy = await settle({ armed: armNavigation(navigationSource().subscribe), bounds: fastBounds,
     quiet: (_ms, cap) => new Promise(resolve => setTimeout(() => resolve({ quiet: false }), cap)) });

@@ -526,13 +526,13 @@ export class CamoufoxFrameDriver {
     return [...activeOut, ...cappedOut];
   }
 
-  async quiet(frameIds, ms, cap, signal = this.actorSignal) {
+  async quiet(frameIds, ms, cap, signal = this.actorSignal, probeElapsed = 0) {
     const want = new Set(Array.isArray(frameIds) ? frameIds : frameIds ? [frameIds] : []);
     const all = await this.refresh(signal).catch(() => []);
     const frames = all.filter(f => f.contextId && (!f.parentId || want.has(f.frameId)));
     if (!frames.length) return { quiet: true, waited: 0 };
     const results = await Promise.all(frames.map(f =>
-      this.evaluate(f, quietExpression(ms, cap), true, signal).catch(() => ({ quiet: false }))));
+      this.evaluate(f, quietExpression(ms, cap, probeElapsed), true, signal).catch(() => ({ quiet: false }))));
     return { quiet: results.every(r => r?.quiet !== false) };
   }
 

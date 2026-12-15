@@ -41,6 +41,7 @@ function pageInstall(U) {
   const observe = root => {
     if (roots.has(root)) return;
     roots.add(root);
+    if (root === document) state.lastSignificant = performance.now();
     new MutationObserver(records => changed(significant(records))).observe(root, observing);
   };
   observe(document);
@@ -309,6 +310,7 @@ function pageInstall(U) {
   };
 
   state.snapshot = (options = {}) => {
+    observe(document);
     const maxScan = options.maxScan || 12000;
     const checkpoint = { documentId: state.documentId, revision: state.revision, w: innerWidth, h: innerHeight,
       x: scrollX, y: scrollY, dpr: devicePixelRatio };
@@ -591,11 +593,12 @@ function pageInstall(U) {
     }
     return out;
   };
-  state.quiet = (ms, cap) => new Promise(resolve => {
+  state.quiet = (ms, cap, probeElapsed = 0) => new Promise(resolve => {
+    observe(document);
     const start = performance.now();
     const tick = () => {
       const now = performance.now();
-      const since = now - Math.max(start, state.lastSignificant);
+      const since = now - Math.max(start - probeElapsed, state.lastSignificant);
       if (since >= ms) return resolve({ quiet: true, waited: Math.round(now - start) });
       if (now - start >= cap) return resolve({ quiet: false, waited: Math.round(now - start) });
       setTimeout(tick, Math.max(1, Math.min(ms - since, cap - (now - start))));
@@ -650,7 +653,7 @@ export const inspectTargetExpression = (id, documentId) => call(`return s.inspec
 export const resolveExpression = (id, documentId) => call(`return s.resolve(${Number(id)});`, documentId, 'null');
 export const matchingIdsExpression = (ids, selector, documentId) =>
   call(`return ${JSON.stringify(ids)}.filter(id => s.resolve(id)?.matches(${JSON.stringify(selector)}));`, documentId);
-export const quietExpression = (ms, cap) => call(`return s.quiet(${Number(ms)}, ${Number(cap)});`);
+export const quietExpression = (ms, cap, probeElapsed = 0) => call(`return s.quiet(${Number(ms)}, ${Number(cap)}, ${Number(probeElapsed)});`);
 export const textIncludesExpression = text => call(`return { found: s.textIncludes(${JSON.stringify(String(text))}) };`);
 export const viewportExpression = () => call('return { documentId: s.documentId, w: innerWidth, h: innerHeight, x: scrollX, y: scrollY };');
 export const privatizeExpression = (since, allNonEmpty = false) => call(`return { marked: s.privatize(${Number(since)}, ${Boolean(allNonEmpty)}) };`);

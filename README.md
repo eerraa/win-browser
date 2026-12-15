@@ -61,6 +61,8 @@ Reconnect your MCP host or start a new session. Ask your agent to **“Open http
 
 On Windows, new browser windows open behind the app you are using and page actions keep focus in that app. Select the browser on the taskbar to bring it forward.
 
+For repeated actions in `run`, use `await page.waitForText("Saved")` for a delayed confirmation or `await page.locator("#status").innerText()` for a visible status control. Camoufox checks navigation and structural changes together. An explicit wait covers changes that start later.
+
 When a page asks for a password, one-time code, or CAPTCHA, use **Take control** to complete it in the same window, then select **Return to agent**. Select **Stop** to pause automation.
 
 After an unexpected Camoufox companion exit, check `browse status`. If `recovery.available` is true, `browse recover` with that `connectionId` prepares a fresh browser in the same MCP session. Open fresh tabs and keep the disk profiles. Calls that were running at the time may already have executed. When recovery is unavailable, the host controls reconnection.

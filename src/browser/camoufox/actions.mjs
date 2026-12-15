@@ -154,7 +154,7 @@ export class PageActions {
         await settle({
           armed, signal: laneSignal, interrupt, short: SHORT_SETTLE.has(args.action),
           bounds: SHORT_PROBE_ACTIONS.has(args.action) ? { probeMs: 20 } : undefined,
-          quiet: (ms, cap) => p.driver.quiet(state.frameId ? [state.frameId] : [], ms, cap, laneSignal),
+          quiet: (ms, cap, probeElapsed) => p.driver.quiet(state.frameId ? [state.frameId] : [], ms, cap, laneSignal, probeElapsed),
           pendingRequests: () => p.devtools?.running(state.wall) ?? 0,
         }).catch(err => { if (laneSignal.aborted) throw err; });
 

@@ -71,7 +71,8 @@ export async function settle({ armed, quiet, pendingRequests, interrupt, signal,
     const quietOnce = async () => {
       deadline = now() + cap;
       try {
-        const outcome = await race(quiet(b.quietMs, cap));
+        const probeElapsed = armed && !result.navigated ? Math.min(b.quietMs, now() - start) : 0;
+        const outcome = await race(quiet(b.quietMs, cap, probeElapsed));
         if (outcome === INTERRUPTED) return false;
         result.quiet = !!outcome?.quiet;
       } catch (error) {
@@ -81,11 +82,12 @@ export async function settle({ armed, quiet, pendingRequests, interrupt, signal,
       return true;
     };
     if (!(await quietOnce())) return finish();
-    if (armed && !result.navigated && armed.started()) {
-      if (!(await awaitDocument())) return finish();
-      if (!(await quietOnce())) return finish();
-    }
-    while (pendingRequests && now() < deadline && pendingRequests() > 0) {
+    while (true) {
+      if (armed && !result.navigated && armed.started()) {
+        if (!(await awaitDocument())) return finish();
+        if (!(await quietOnce())) return finish();
+      }
+      if (!pendingRequests || now() >= deadline || pendingRequests() <= 0) break;
       if ((await race(sleep(b.requestPollMs, signal))) === INTERRUPTED) break;
     }
     return finish();
