@@ -24,12 +24,17 @@ int wmain() {
   HWND below = front;
   while (below && below != browser) below = GetWindow(below, GW_HWNDNEXT);
   assert(below == browser);
+  WINDOWPLACEMENT before{sizeof(WINDOWPLACEMENT)};
+  assert(GetWindowPlacement(browser, &before));
   ShowWindow(browser, SW_SHOWMINNOACTIVE);
   assert(IsWindowVisible(browser) && IsIconic(browser));
   const HRGN shape = CreateRectRgn(5, 5, 250, 250);
   assert(shape && SetWindowRgn(browser, shape, TRUE));
   assert(placeBehind(browser, pid));
   assert(!IsIconic(browser) && GetActiveWindow() == front);
+  WINDOWPLACEMENT after{sizeof(WINDOWPLACEMENT)};
+  assert(GetWindowPlacement(browser, &after));
+  assert(EqualRect(&before.rcNormalPosition, &after.rcNormalPosition));
   below = front;
   while (below && below != browser) below = GetWindow(below, GW_HWNDNEXT);
   RECT region{};

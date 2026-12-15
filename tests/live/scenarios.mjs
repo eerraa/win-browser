@@ -326,8 +326,19 @@ export async function runAdditionalScenarios({ host, caller, tabId, port, check,
     await until(async () => (await state()).paused === 'presentation-minimized', 'minimized frame pause');
     assert.equal(presentationOf(guest).shieldView.getVisible(), true);
     assert.equal(guest.isFocused(), false);
-    await call({ action: 'show', tabId });
-    await assert.rejects(call({ action: 'evaluate', tabId, expression: '1' }), /paused/i);
+    let activated = false;
+    const onFocus = () => { activated = true; };
+    frame.on('focus', onFocus);
+    try {
+      await call({ action: 'show', tabId });
+      assert.equal(frame.isMinimized(), false);
+      assertShielded(guest, 'restored frame');
+      assert.equal((await state()).paused, 'presentation-minimized');
+      await assert.rejects(call({ action: 'evaluate', tabId, expression: '1' }), /paused/i);
+      if (process.platform === 'win32') assert.equal(activated, false, 'background restore must not activate the frame');
+    } finally {
+      frame.removeListener('focus', onFocus);
+    }
     await resume();
     frame.hide();
     await until(async () => (await state()).paused === 'presentation-hidden', 'unintended frame hide pause');

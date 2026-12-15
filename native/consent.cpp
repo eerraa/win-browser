@@ -146,6 +146,9 @@ static bool placeBehind(HWND owner, DWORD ownerPid) {
     return !IsWindowVisible(owner) && SetWindowPos(owner, HWND_BOTTOM, 0, 0, 0, 0, flags);
   }
 
+  WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
+  if (!GetWindowPlacement(owner, &placement)) return false;
+  placement.showCmd = SW_SHOWNOACTIVATE;
   const HRGN original = CreateRectRgn(0, 0, 0, 0);
   const HRGN empty = CreateRectRgn(0, 0, 0, 0);
   const bool hadRegion = original && GetWindowRgn(owner, original) != ERROR;
@@ -155,8 +158,7 @@ static bool placeBehind(HWND owner, DWORD ownerPid) {
     return false;
   }
 
-  ShowWindow(owner, SW_SHOWNOACTIVATE);
-  const bool placed = IsWindowVisible(owner) && !IsIconic(owner)
+  const bool placed = SetWindowPlacement(owner, &placement) && IsWindowVisible(owner) && !IsIconic(owner)
     && GetForegroundWindow() != owner && SetWindowPos(owner, HWND_BOTTOM, 0, 0, 0, 0, flags);
   if (!placed && !IsIconic(owner)) ShowWindow(owner, SW_SHOWMINNOACTIVE);
   const bool restored = SetWindowRgn(owner, hadRegion ? original : nullptr, TRUE);

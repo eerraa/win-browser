@@ -37,7 +37,7 @@ browse({ action: "close_session", sessionId: "ctx2" });
 
 ## Human Handoff, Stop & Return Recovery
 
-- **Background windows.** On Windows, Camoufox and Electron put new windows behind your work. Agent page actions preserve keyboard focus in the working app. The first open and `show` highlight the taskbar. Use the taskbar to raise a window. The `show` action restores a minimized window behind your work.
+- **Background windows.** On Windows, Camoufox and Electron put new windows behind your work. Agent page actions preserve keyboard focus in the working app. The first open and `show` highlight the taskbar. Use the taskbar to raise a window. The `show` action restores a minimized window behind your work at its saved size and position. Only the person can resume paused automation.
 - **Control capsule** (identical across Camoufox `#nav-bar` and Electron toolbar):
   - **Take control** (`직접 조작`) / **Return to agent** (`에이전트에게 돌려주기`) / **Return all** (`모두 반환`) / **Stop** (`중지`) / **Elevate · Revert** (`권한 상승 · 권한 해제`) / **Disconnect** (`연결 종료`, guarded by a native Cancel-default confirmation dialog).
   - Closing a browser window with `×` keeps the MCP connection alive. An unexpected Camoufox browser exit closes its tabs. The next `open` can restart that profile after safe cleanup. After a companion exit, `browse status` reports whether `recover {connectionId}` can prepare a fresh browser. **Disconnect**, `revoke` and loss of the MCP stdio connection are terminal.

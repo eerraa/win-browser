@@ -56,7 +56,8 @@ procedure changes.
 - `test:native` covers the consent availability enum, an unknown input-owner query and the
   high-bit scan fixture; it never raises a prompt or injects a key.
 - The native window placement fixture checks initial placement and a minimized restore behind a
-  working window, preserves the active window and retains a custom window region.
+  working window, preserves the active window and normal bounds, and retains a custom window region.
+- The Electron live `scenarios.mjs` minimize check watches for activation throughout `show` on Windows. The restored frame must stay shielded and paused until trusted Resume.
 - `test:package` drives packaged `bin\bridge.exe` and `bin\native-consent.exe` through the MCP
   SDK client: default Camoufox and `WB_ENGINE=electron`, connection authority, refused
   configurations (including `WB_AUTHORITY=hook` and `bridge.exe --hook`), real pages, launcher

@@ -98,7 +98,8 @@ window and token queries to return only aggregate known/idle booleans. It does
 not install hooks, retain key identities or synthesize input.
 
 The window placement mode uses Win32 SetWindowPos on a PID-checked hidden or minimized browser
-window. It uses a temporary empty GDI window region while restoring a minimized window.
+window. It restores a minimized window with GetWindowPlacement and SetWindowPlacement
+under a temporary empty GDI window region.
 
 The shipped Windows helpers are built with MinGW-w64 GCC. Compiler provenance,
 original GCC GPLv3/Runtime Library Exception 3.1, MinGW-w64 runtime notices and
