@@ -36,6 +36,26 @@ function makeCaller(sessionId = 'caller-1') {
   };
 }
 
+test('selector matching visits each document once, preserving order, frame identity and stale rejection', async () => {
+  const driver = new CamoufoxFrameDriver({});
+  const selector = '[title="a\\\"b"]';
+  const calls = [];
+  for (const frameId of ['root', 'child']) driver.frames.set(frameId, { frameId, documentId: frameId });
+  driver.evaluate = async (frame, expression) => {
+    calls.push(frame.frameId);
+    return runInNewContext(expression, { __independentState: {
+      documentId: frame.documentId,
+      resolve: id => id === 4 ? null : { matches: css => css === selector && (frame.frameId === 'root' || id === 2) },
+    } });
+  };
+  const items = ['root', 'child'].flatMap(frameId => [1, 2, 3, 4].map(id => ({ frameId, documentId: frameId, id })));
+  const order = [items[0], items[4], items[5], items[2], items[3]];
+  assert.deepEqual(await driver.matchSelector(order, selector), [items[0], items[5], items[2]]);
+  assert.deepEqual(calls, ['root', 'child']);
+  driver.frames.get('child').documentId = 'new';
+  await assert.rejects(driver.matchSelector(order, selector), { code: 'STALE_FRAME' });
+});
+
 test('JugglerTransport frames NUL-delimited JSON-RPC across split chunks, routes events and rejects on close', async () => {
   const toBrowser = new PassThrough();
   const fromBrowser = new PassThrough();

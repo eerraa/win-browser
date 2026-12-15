@@ -89,23 +89,7 @@ export class PageObservation {
     const frameId = target.frame ? this.frameOf(p, target.frame).frameId : undefined;
     let matches = model.items.filter(item => item.id !== undefined && ['i', 'c', 'f', 'l', 'm'].includes(item.kind)
       && matchesTarget({ role: item.role, name: item.name, frameId: item.frameId }, { ...target, frameId }));
-    if (target.selector) {
-      const selected = [];
-      for (const item of matches) {
-        const frame = p.driver.frames.get(item.frameId);
-        if (!frame) continue;
-        const resolved = await p.driver.resolveObject(frame.frameId, item.id, item.documentId, signal).catch(() => null);
-        if (!resolved) continue;
-        try {
-          if (await p.driver.callOn(resolved.frame, resolved.objectId, 'function(selector){return this.matches(selector)}', [target.selector], true, signal)) {
-            selected.push(item);
-          }
-        } finally {
-          p.driver.disposeObject(resolved.frame, resolved.objectId);
-        }
-      }
-      matches = selected;
-    }
+    if (target.selector) matches = await p.driver.matchSelector(matches, target.selector, signal);
     const generation = p.presentation.generation;
     const refFor = item => this.connection.refs.ref({
       tabId: p.id, frameId: item.frameId, documentId: item.documentId, id: item.id,

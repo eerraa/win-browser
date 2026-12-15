@@ -648,6 +648,8 @@ export const snapshotExpression = (options = {}) => call(`return s.snapshot(${JS
 export const describeExpression = (id, documentId) => call(`return { described: s.describe(${Number(id)}) };`, documentId);
 export const inspectTargetExpression = (id, documentId) => call(`return s.inspectTarget(${Number(id)});`, documentId);
 export const resolveExpression = (id, documentId) => call(`return s.resolve(${Number(id)});`, documentId, 'null');
+export const matchingIdsExpression = (ids, selector, documentId) =>
+  call(`return ${JSON.stringify(ids)}.filter(id => s.resolve(id)?.matches(${JSON.stringify(selector)}));`, documentId);
 export const quietExpression = (ms, cap) => call(`return s.quiet(${Number(ms)}, ${Number(cap)});`);
 export const textIncludesExpression = text => call(`return { found: s.textIncludes(${JSON.stringify(String(text))}) };`);
 export const viewportExpression = () => call('return { documentId: s.documentId, w: innerWidth, h: innerHeight, x: scrollX, y: scrollY };');

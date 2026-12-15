@@ -10,7 +10,7 @@ import { clip, redactURL } from '../common/redact.mjs';
 import { quote as quoteText } from '../perception/render.mjs';
 import {
   actionTargetExpression, armGuardExpression, coveringExpression, describeExpression, disarmGuardExpression, hitExpression,
-  inViewExpression, inspectTargetExpression, privatizeExpression, quietExpression, resolveExpression, sensitivePresentExpression,
+  inViewExpression, inspectTargetExpression, matchingIdsExpression, privatizeExpression, quietExpression, resolveExpression, sensitivePresentExpression,
   snapshotExpression, targetPointExpression, textIncludesExpression, viewportExpression, walkerInstallSource,
 } from '../perception/walker.mjs';
 
@@ -546,6 +546,23 @@ export class CamoufoxFrameDriver {
     const frame = this.frames.get(frameId);
     if (!frame) return { missing: true };
     return this.evaluate(frame, inspectTargetExpression(id, documentId), true, signal);
+  }
+
+  async matchSelector(items, selector, signal = this.actorSignal) {
+    const selected = new Set();
+    for (const [frameId, candidates] of Map.groupBy(items, item => item.frameId)) {
+      const frame = this.frames.get(frameId);
+      if (!frame) fail('STALE_FRAME', 'Target frame no longer exists');
+      const expression = matchingIdsExpression(candidates.map(item => item.id), selector, candidates[0].documentId);
+      const ids = await this.evaluate(frame, expression, true, signal).catch(error => {
+        if (error.code === 'PAGE_SCRIPT_ERROR') fail('TARGET_CHANGED', error.message);
+        throw error;
+      });
+      if (!Array.isArray(ids)) fail('STALE_FRAME', 'Target document changed during selector matching');
+      const matches = new Set(ids);
+      for (const item of candidates) if (matches.has(item.id)) selected.add(item);
+    }
+    return items.filter(item => selected.has(item));
   }
 
   async resolveObject(frameId, id, documentId, signal = this.actorSignal) {
