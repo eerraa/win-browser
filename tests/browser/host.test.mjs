@@ -2225,9 +2225,14 @@ test('agent windows open inactive; an agent handoff only flashes; focus emulatio
     assert.equal(tab.frame.placements ?? 0, process.platform === 'win32' ? 2 : 0);
     assert.equal(tab.frame.isFocused(), false, 'show never activates the window');
     tab.frame.minimized = true;
-    await call({ action: 'show', tabId });
+    if (process.platform === 'linux') {
+      const restore = tab.frame.restore.bind(tab.frame);
+      tab.frame.restore = () => setImmediate(restore);
+    }
+    const shown = await call({ action: 'show', tabId });
+    assert.match(rendered(shown), /window visible/);
     assert.equal(tab.frame.isMinimized(), false);
-    assert.equal(tab.frame.inactiveShows, process.platform === 'win32' ? 2 : 3);
+    assert.equal(tab.frame.inactiveShows, ['win32', 'linux'].includes(process.platform) ? 2 : 3);
     assert.equal(tab.frame.placements ?? 0, process.platform === 'win32' ? 3 : 0);
     assert.equal(tab.frame.isFocused(), false);
     await call({ action: 'handoff', tabId });

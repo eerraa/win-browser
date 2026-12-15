@@ -1,6 +1,7 @@
 import { handoffHttpEnabled } from '../../shared/inspection-policy.mjs';
 import { app, BrowserWindow, nativeTheme, WebContentsView } from 'electron';
 import { placeWindowBehind } from './window-placement.mjs';
+import { bounded } from '../../shared/async.mjs';
 import { addressURL, fail, freshId } from '../../shared/contract.mjs';
 import { CONTROL_STRINGS } from '../../shared/ui-strings.mjs';
 
@@ -283,6 +284,23 @@ export class PagePresentation {
       if (this.closed || this.generation !== generation) fail('PRESENTATION_UNAVAILABLE', 'Window changed before background display');
       if (this.logicalVisible()) return;
       if (!placed) fail('PRESENTATION_UNAVAILABLE', 'Windows could not place the window behind the working application');
+    } else if (process.platform === 'linux' && this.frame.isMinimized()) {
+      const { promise, resolve } = Promise.withResolvers();
+      this.frame.once('restore', resolve);
+      this.frame.once('closed', resolve);
+      try {
+        this.frame.restore();
+        await bounded(promise, 3000, 'Window restore', signal);
+      } catch {
+        signal?.throwIfAborted();
+        fail('PRESENTATION_UNAVAILABLE', 'Could not restore the minimized window');
+      } finally {
+        this.frame.removeListener('restore', resolve);
+        this.frame.removeListener('closed', resolve);
+      }
+      signal?.throwIfAborted();
+      if (this.generation !== generation || !this.logicalVisible()) fail('PRESENTATION_UNAVAILABLE', 'Window changed during restore');
+      return;
     }
     this.frame.showInactive();
   }

@@ -59,7 +59,7 @@ For other hosts or a stable path across upgrades, see the registration guide. [H
 
 Reconnect your MCP host or start a new session. Ask your agent to **“Open https://example.com/ and tell me the page heading.”**
 
-On Windows, new browser windows open behind the app you are using and page actions keep focus in that app. The `show` action restores a minimized window in the background and preserves any pause. Select the browser on the taskbar to bring it forward.
+On Windows, new browser windows open behind the app you are using and page actions keep focus in that app. The `show` action restores a minimized window in the background and preserves any pause. Select the browser on the taskbar to bring it forward. On Linux, Electron waits for the window manager to confirm restoration of a minimized window.
 
 For repeated actions in `run`, use `await page.waitForText("Saved")` for a delayed confirmation or `await page.locator("#status").innerText()` for a visible status control. Camoufox checks navigation and structural changes together. An explicit wait covers changes that start later.
 

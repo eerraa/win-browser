@@ -57,7 +57,7 @@ procedure changes.
   high-bit scan fixture; it never raises a prompt or injects a key.
 - The native window placement fixture checks initial placement and a minimized restore behind a
   working window, preserves the active window and normal bounds, and retains a custom window region.
-- The Electron live `scenarios.mjs` minimize check watches for activation throughout `show` on Windows. The restored frame must stay shielded and paused until trusted Resume.
+- The Electron live `scenarios.mjs` minimize check watches for activation throughout `show` on Windows. On Linux the host fixture defers the restore event to check the reported visibility. On both platforms the live test requires a visible, non-minimized frame that stays shielded and paused until trusted Resume.
 - `test:package` drives packaged `bin\bridge.exe` and `bin\native-consent.exe` through the MCP
   SDK client: default Camoufox and `WB_ENGINE=electron`, connection authority, refused
   configurations (including `WB_AUTHORITY=hook` and `bridge.exe --hook`), real pages, launcher
